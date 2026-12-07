@@ -76,6 +76,7 @@ jobs:
         with:
           name: web-dist-${{ github.run_id }}-${{ github.run_attempt }}
           path: web/dist
+          include-hidden-files: true
           retention-days: 1
 
   web:
