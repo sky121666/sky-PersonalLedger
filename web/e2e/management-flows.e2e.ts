@@ -59,22 +59,26 @@ for (const width of [390, 1440]) {
       await page.getByPlaceholder('例如：招商银行', { exact: true }).fill(name)
       await modal(page).getByRole('button', { name: '保存卡片', exact: true }).click()
       await expect(page.getByText(name, { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: `编辑账户 ${name}`, exact: true }).click()
+      await page.getByRole('button', { name: `账户操作 ${name}`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
       await page.getByPlaceholder('例如：招商银行', { exact: true }).fill(`${name}改`)
       await modal(page).getByRole('button', { name: '保存卡片', exact: true }).click()
-      await page.getByRole('button', { name: `归档账户 ${name}改`, exact: true }).click()
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '归档', exact: true }).click()
       await expect(page.getByText(`${name}改`, { exact: true })).toHaveCount(0)
       if (width < 768) {
-        const action = (await page.getByRole('button', { name: '查看归档账户', exact: true }).boundingBox())!
+        const action = (await page.getByRole('button', { name: '显示归档账户', exact: true }).boundingBox())!
         for (const close of await page.getByRole('button', { name: /^关闭提示：/ }).all()) {
           const box = await close.boundingBox()
           if (box) expect(box.x + box.width <= action.x || box.x >= action.x + action.width || box.y + box.height <= action.y || box.y >= action.y + action.height).toBe(true)
         }
       }
-      await page.getByRole('button', { name: '查看归档账户', exact: true }).click()
-      await page.getByRole('button', { name: `恢复账户 ${name}改`, exact: true }).click()
-      await page.getByRole('button', { name: '查看在用账户', exact: true }).click()
-      await page.getByRole('button', { name: `删除账户 ${name}改`, exact: true }).click()
+      await page.getByRole('button', { name: '显示归档账户', exact: true }).click()
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '恢复', exact: true }).click()
+      await page.getByRole('button', { name: '显示归档账户', exact: true }).click()
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '删除', exact: true }).click()
       await modal(page).getByRole('button', { name: '销户', exact: true }).click()
       await expect(page.getByText(`${name}改`, { exact: true })).toHaveCount(0)
 

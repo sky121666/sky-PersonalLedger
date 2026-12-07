@@ -89,7 +89,7 @@ test('desktop completes login and transaction CRUD against the real backend', as
   await actions.click()
   await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
   await expect(page.getByRole('heading', { name: '确认删除' })).toBeVisible()
-  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByText('删除成功', { exact: true })).toBeVisible()
   await expect(page.getByText(editedRemark, { exact: true })).toHaveCount(0)
 })
@@ -106,7 +106,7 @@ test.describe('mobile shell', () => {
     await page.getByRole('button', { name: '解锁' }).click()
     await expect(page).toHaveURL(/\/#\/$/)
 
-    for (const label of ['首页', '明细', '统计', '我的']) {
+    for (const label of ['首页', '明细', '统计', '预算', '更多导航']) {
       const navigationButton = page.getByRole('button', { name: label, exact: true })
       await expect(navigationButton).toBeVisible()
       const bounds = await navigationButton.boundingBox()
@@ -121,7 +121,7 @@ test.describe('mobile shell', () => {
     await dialog.getByRole('button', { name: '关闭交易表单' }).click()
     await expect(dialog).toHaveCount(0)
 
-    await page.getByRole('button', { name: '我的', exact: true }).click()
+    await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/#\/settings$/)
     const logoutTrigger = page.getByRole('button', { name: '退出登录' })
     await logoutTrigger.focus()

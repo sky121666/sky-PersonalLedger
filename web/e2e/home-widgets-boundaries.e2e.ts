@@ -1,20 +1,18 @@
+import { financeFixture } from './fixtures/financeApp'
+import { openHomeCanvas } from './homeCanvas'
 import { expect, test, type Page } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await financeFixture(page, 'top', { clock: false, contextRoutes: true, navigation: false })
+})
 
 async function openEditor(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 })
   await page.emulateMedia({ reducedMotion: 'no-preference' })
-  const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'widget-boundaries-isolated-demo'
-  const status = await page.request.get('/api/v1/auth/status')
-  if (!(await status.json()).data?.initialized) {
-    expect((await page.request.post('/api/v1/auth/init', { data: { password } })).ok()).toBeTruthy()
-  }
-  await page.goto('/#/login')
-  await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '解锁', exact: true }).click()
-  await expect(page).toHaveURL(/\/#\/$/)
-  await expect(page.getByRole('article', { name: '净资产', exact: true }).locator('.widget-hero')).toBeVisible()
+  await page.goto('/#/')
+  await expect(page.getByRole('article', { name: '账户净值', exact: true }).locator('.widget-hero')).toBeVisible()
   await expect(page.getByRole('button', { name: '刷新首页数据', exact: true })).toBeEnabled()
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
 }
 const grid = (page: Page) => page.getByRole('region', { name: '首页小组件' })
 const order = (page: Page) => grid(page).locator('[data-widget-id]').evaluateAll(elements => elements.map(element => element.getAttribute('data-widget-id')))

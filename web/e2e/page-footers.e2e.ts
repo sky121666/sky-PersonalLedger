@@ -134,7 +134,7 @@ for (const width of [390, 1440]) {
         }
       }
       for (const item of [
-        { path: 'transactions', trigger: '全部类型', action: '应用筛选' },
+        { path: 'transactions', trigger: '筛选明细', action: '应用筛选' },
         { path: 'family', trigger: '管理成员', action: '关闭' },
         { path: 'accounts', trigger: '添加新账户', action: '保存卡片' },
         { path: 'categories', trigger: '添加分类', action: '保存' },

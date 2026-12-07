@@ -76,14 +76,17 @@ for (const width of [320, 390, 768, 820, 900, 1440]) {
       } },
     }))
     await page.goto('/#/accounts')
-    const label = page.getByText(name, { exact: true })
+    const label = page.locator('.wallet-card-name span').filter({ hasText: name })
     await expect(label).toBeVisible()
     expect(await label.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
-    const archive = page.getByRole('button', { name: `归档账户 ${name}`, exact: true })
-    // Firefox can report 44px as 43.999969px after card transforms.
+    await page.getByRole('button', { name: `账户操作 ${name}`, exact: true }).click()
+    const archive = page.getByRole('menuitem', { name: '归档', exact: true })
+    await expect(archive.locator('..')).toHaveCSS('transform', 'none')
+    // Allow fractional-pixel rounding at different browser device scales.
     expect(Number((await archive.boundingBox())!.height.toFixed(2))).toBeGreaterThanOrEqual(44)
     await expect(archive.locator('..')).toHaveCSS('opacity', '1')
-    const card = label.locator('xpath=ancestor::div[contains(@class, "card-premium")]')
+    await page.keyboard.press('Escape')
+    const card = page.locator('.card-premium').filter({ hasText: name })
     const bounds = (await card.boundingBox())!
     for (const action of await card.getByRole('button').all()) {
       const box = (await action.boundingBox())!
@@ -109,14 +112,18 @@ for (const width of [390, 1440]) {
       json: { code: 0, data: { list: accounts, total_assets: 3000, total_liabilities: 3000, net_assets: 0 } },
     }))
     await page.goto('/#/accounts')
-    await expect(page.locator('.card-premium')).toHaveCount(60)
+    await expect(page.locator('.card-premium')).toHaveCount(1)
     await page.getByRole('button', { name: '添加新账户', exact: true }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await page.screenshot({ path: test.info().outputPath(`long-accounts-top-${width}.png`), animations: 'disabled' })
-    const edit = page.getByRole('button', { name: '编辑账户 长列表模拟账户 59', exact: true })
+    await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+    await page.getByRole('dialog').getByRole('searchbox').fill('长列表模拟账户 59')
+    await page.getByRole('dialog').getByRole('button', { name: '选择账户 长列表模拟账户 59', exact: true }).click()
+    const edit = page.getByRole('button', { name: '账户操作 长列表模拟账户 59', exact: true })
     await edit.click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
     await expect(page.getByPlaceholder('例如：招商银行', { exact: true })).toHaveValue('长列表模拟账户 59')
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -124,7 +131,7 @@ for (const width of [390, 1440]) {
     await page.screenshot({ path: test.info().outputPath(`long-accounts-${width}.png`), animations: 'disabled' })
   })
 
-  test(`accounts without a configured color retain a card background at ${width}px`, async ({ page }) => {
+  test(`accounts keep the theme card material and expose saved color as an accent at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     await page.route(/\/api\/v1\/accounts(?:\?|$)/, route => route.fulfill({
@@ -139,17 +146,23 @@ for (const width of [390, 1440]) {
       } },
     }))
     await page.goto('/#/accounts')
-    const missing = page.locator('.card-premium').filter({ hasText: '未配置颜色的账户' })
-    const configured = page.locator('.card-premium').filter({ hasText: '已配置颜色的账户' })
+    const missing = page.locator('.account-card-face').filter({ hasText: '未配置颜色的账户' })
+    const configured = page.locator('.account-card-face').filter({ hasText: '已配置颜色的账户' })
+    const missingCard = page.locator('.account-card').filter({ hasText: '未配置颜色的账户' })
+    const configuredCard = page.locator('.account-card').filter({ hasText: '已配置颜色的账户' })
     for (const theme of ['浅色', '深色']) {
       await page.goto('/#/appearance')
       await page.getByRole('button', { name: theme, exact: true }).click()
       await page.goto('/#/accounts')
       await expect(missing).toBeVisible()
       await expect(missing).not.toHaveCSS('background-image', 'none')
+      const missingBackground = await missing.evaluate(el => getComputedStyle(el).backgroundImage)
+      const missingAccent = await missingCard.evaluate(el => getComputedStyle(el).getPropertyValue('--account-accent').trim())
+      await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+      await page.getByRole('dialog').getByRole('button', { name: '选择账户 已配置颜色的账户', exact: true }).click()
       await expect(configured).not.toHaveCSS('background-image', 'none')
-      expect(await missing.evaluate(el => getComputedStyle(el).backgroundImage))
-        .not.toBe(await configured.evaluate(el => getComputedStyle(el).backgroundImage))
+      expect(missingBackground).toBe(await configured.evaluate(el => getComputedStyle(el).backgroundImage))
+      expect(missingAccent).not.toBe(await configuredCard.evaluate(el => getComputedStyle(el).getPropertyValue('--account-accent').trim()))
       await page.screenshot({ path: test.info().outputPath(`account-colors-${width}-${theme}.png`), animations: 'disabled' })
     }
   })
@@ -166,6 +179,11 @@ test('category editor and expanded icons fit a small phone with reachable save',
   const input = (await name.boundingBox())!
   expect(input.x + input.width).toBeLessThanOrEqual(bounds.x + bounds.width - 16)
   await name.locator('..').getByRole('button').click()
+  const iconDialog = page.getByRole('dialog', { name: '选择图标', exact: true })
+  await fitsPhoneDialog(iconDialog)
+  await iconDialog.getByRole('button', { name: '关闭选择图标', exact: true }).click()
+  await expect(iconDialog).toHaveCount(0)
+  await expect(dialog).toBeVisible()
   await fitsPhoneDialog(dialog)
   await dialog.getByRole('button', { name: '保存', exact: true }).scrollIntoViewIfNeeded()
   const save = (await dialog.getByRole('button', { name: '保存', exact: true }).boundingBox())!
@@ -237,7 +255,7 @@ test('debt and lending actions stay visible and repayments fit a short screen', 
   await page.goto('/#/reminders?view=reminders')
   const debt = page.locator('.group').filter({ hasText: '模拟分期' }).first()
   // The action row is independent from the always-visible repayment button.
-  const actions = debt.locator('button[title="禁用提醒"]').locator('..')
+  const actions = debt.locator('button[title="暂停提醒"]').locator('..')
   await expect(actions).toHaveCSS('opacity', '1')
   await debt.getByRole('button', { name: '+ 记录还款', exact: true }).click()
   const repayment = page.getByRole('dialog', { name: '记录还款', exact: true })
@@ -257,13 +275,13 @@ test('debt and lending actions stay visible and repayments fit a short screen', 
   await fitsPhoneDialog(page.getByRole('dialog', { name: '记录还款', exact: true }))
 })
 
-test('account log pages belong to accounts in the common navigation directory', async ({ page }) => {
+test('account log pages keep the account-log entry current in the common navigation directory', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/#/account-logs')
   await expect(page.getByRole('heading', { name: '账户流水', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '我的', exact: true })).not.toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: '设置', exact: true })).not.toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: '更多导航', exact: true }).click()
-  await expect(page.getByRole('region', { name: '更多功能' }).getByRole('link', { name: '账户', exact: true })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('region', { name: '更多功能' }).getByRole('link', { name: '账户流水', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
 test('account hover effects respect reduced motion and do not expand the scroll area', async ({ page }) => {

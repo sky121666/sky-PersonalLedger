@@ -1,3 +1,4 @@
+import { openHomeCanvas } from './homeCanvas'
 import { expect, test, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
 
@@ -86,7 +87,7 @@ test('optional AI failure leaves core assets visible and refresh reports partial
   await mockAccounts(page)
   await page.route(/\/api\/v1\/ai\/reports(?:\?|$)/, route => route.fulfill({ status: 503, json: { code: 500, message: 'controlled AI failure' } }))
   await login(page)
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
   await page.getByRole('button', { name: '添加小组件', exact: true }).click()
   const gallery = page.getByRole('dialog', { name: '组件画廊' })
   await gallery.getByRole('button', { name: '预览AI 分析', exact: true }).click()

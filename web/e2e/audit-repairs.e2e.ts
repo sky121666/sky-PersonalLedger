@@ -1,3 +1,4 @@
+import { openHomeCanvas } from './homeCanvas'
 import { expect, test, type Page } from '@playwright/test'
 
 const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
@@ -46,7 +47,7 @@ test('calendar exposes the full daily count and its next page', async ({ page })
     return route.fulfill({ json: { code: 0, data: { list, total: date ? 101 : 0, page: second ? 2 : 1, page_size: 100 } } })
   })
   await page.reload()
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
   await page.getByRole('button', { name: '添加小组件', exact: true }).click()
   const gallery = page.getByRole('dialog', { name: '组件画廊' })
   await gallery.getByRole('button', { name: '预览收支日历', exact: true }).click()

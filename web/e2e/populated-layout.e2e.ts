@@ -125,8 +125,8 @@ for (const width of [320, 390, 1440]) {
     await page.getByRole('searchbox', { name: '搜索', exact: true }).fill('手机套餐')
     const heading = page.getByRole('heading', { name: '账单明细', exact: true })
     await expect.poll(async () => (await heading.boundingBox())!.height).toBeLessThanOrEqual(30)
-    const trigger = page.getByRole('button', { name: '全部类型', exact: true })
-    await expect(trigger).toHaveAccessibleName('全部类型')
+    const trigger = page.getByRole('button', { name: '筛选明细', exact: true })
+    await expect(trigger).toHaveAccessibleName('筛选明细')
     expect((await trigger.boundingBox())!.height).toBeGreaterThanOrEqual(44)
     if (width >= 768) await expect(trigger.locator('span')).toBeVisible()
     await trigger.click()
@@ -233,7 +233,7 @@ test('category ranking orders the displayed amounts without changing the total',
 test('narrow date filters leave room for the complete date and native picker', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 844 })
   await page.goto('/#/transactions')
-  await page.getByRole('button', { name: '全部类型', exact: true }).click()
+  await page.getByRole('button', { name: '筛选明细', exact: true }).click()
   await page.getByLabel('开始日期', { exact: true }).fill('2026-10-01')
   await page.getByLabel('结束日期', { exact: true }).fill('2026-10-31')
   for (const label of ['开始日期', '结束日期']) {

@@ -146,7 +146,7 @@ for (const width of [390, 1440]) {
       await page.goto('/#/lendings')
       await page.getByRole('button', { name: '编辑借款 审计借款人' }).click()
       const dialog = editDialog(page)
-      const input = dialog.getByLabel('上传凭证附件')
+      const input = dialog.locator('input[type="file"][aria-label="上传凭证附件"]')
       await input.setInputFiles([file('first.txt'), file('failed.txt'), file('last.txt')])
       await expect.poll(() => uploaded).toEqual(['first.txt', 'failed.txt'])
       await expect(dialog.getByText('first.txt', { exact: true })).toBeVisible()

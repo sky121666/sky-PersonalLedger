@@ -1,0 +1,168 @@
+import { expect, test, type Page } from '@playwright/test'
+import { financeFixture } from './fixtures/financeApp'
+
+async function settled(page: Page, name: string) {
+  const dialog = page.getByRole('dialog', { name, exact: true })
+  await expect(dialog).toBeVisible()
+  await expect(page.locator('.finance-dialog-enter-active')).toHaveCount(0)
+  return dialog
+}
+
+for (const size of [{ name: 'phone', width: 390, height: 844 }, { name: 'ipad', width: 834, height: 1194 }, { name: 'desktop', width: 1440, height: 900 }]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`Chinese icon selection, preview and failure recovery ${size.name} ${theme}`, async ({ page }) => {
+      await page.setViewportSize(size)
+      const errors = await financeFixture(page, 'top', { clock: false })
+      await page.addInitScript(theme => localStorage.setItem('theme', theme), theme)
+      const writes: Record<string, unknown>[] = []
+      await page.route(/\/api\/v1\/accounts(?:\?|$)/, async route => {
+        if (route.request().method() === 'GET') return route.fallback()
+        writes.push(route.request().postDataJSON())
+        await route.fulfill({ status: 503, json: { code: 1, message: '模拟保存失败' } })
+      })
+      await page.goto('/#/accounts?account_id=bank')
+      const add = page.getByRole('button', { name: '添加新账户', exact: true })
+      await add.click()
+      const editor = await settled(page, '添加新卡')
+      await editor.getByPlaceholder('例如：招商银行').fill('只读图标走查')
+      await expect(editor.locator('input[name=icon]')).toHaveCount(0)
+      const trigger = editor.getByRole('button', { name: /^选择图标，当前/ })
+      await trigger.click()
+      let picker = await settled(page, '选择图标')
+      await expect(picker.getByRole('button', { name: '使用现金图标', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await page.screenshot({ path: test.info().outputPath(`${size.name}-${theme}-icons.png`) })
+      expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      for (const item of await picker.locator('.shared-icon-grid>button').all()) {
+        const box = (await item.boundingBox())!
+        expect(box.width).toBeGreaterThanOrEqual(44)
+        expect(box.height).toBeGreaterThanOrEqual(44)
+      }
+      const search = picker.getByRole('searchbox', { name: '搜索图标' })
+      await search.fill('银行卡')
+      await expect(picker.getByRole('button', { name: '使用银行图标', exact: true })).toBeVisible()
+      await search.fill('没有这个图标')
+      await expect(picker.getByRole('status')).toHaveText('没有匹配的图标清除搜索')
+      await picker.getByRole('button', { name: '清除搜索', exact: true }).click()
+      await expect(search).toBeFocused()
+      await search.fill('钱包')
+      const wallet = picker.getByRole('button', { name: '使用钱包图标', exact: true })
+      await wallet.focus()
+      await page.keyboard.press('Enter')
+      await expect(picker).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await expect(trigger).toHaveText('钱包')
+      await expect(editor.locator('.account-card-icon svg')).toHaveCount(1)
+      await expect(editor.getByPlaceholder('例如：招商银行')).toHaveValue('只读图标走查')
+      expect(writes).toEqual([])
+      await trigger.click()
+      picker = await settled(page, '选择图标')
+      await expect(picker.getByRole('button', { name: '使用钱包图标', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await page.keyboard.press('Escape')
+      await expect(picker).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+      await expect(editor).toBeVisible()
+      await trigger.click()
+      picker = await settled(page, '选择图标')
+      await picker.getByRole('button', { name: '表情', exact: true }).click()
+      await picker.getByRole('searchbox').fill('工资')
+      await picker.getByRole('button', { name: '使用工资图标', exact: true }).click()
+      await expect(trigger).toContainText('💰')
+      await expect(editor.locator('.account-card-icon')).toHaveText('💰')
+      await page.screenshot({ path: test.info().outputPath(`${size.name}-${theme}-preview.png`) })
+      await trigger.click()
+      picker = await settled(page, '选择图标')
+      await picker.getByRole('button', { name: '常用', exact: true }).click()
+      await picker.getByRole('searchbox').fill('钱包')
+      await picker.getByRole('button', { name: '使用钱包图标', exact: true }).click()
+      await editor.getByRole('button', { name: '保存卡片', exact: true }).click()
+      await expect(page.getByText('模拟保存失败', { exact: true })).toBeVisible()
+      expect(writes[0]?.icon).toBe('wallet')
+      await expect(trigger).toHaveText('钱包')
+      await expect(trigger).toBeDisabled()
+      await editor.getByRole('button', { name: '使用原请求确认结果', exact: true }).click()
+      await expect.poll(() => writes.length).toBe(2)
+      expect(writes[1]).toEqual(writes[0])
+      await editor.getByRole('button', { name: '取消', exact: true }).click()
+      await expect(add).toBeFocused()
+      expect(writes).toHaveLength(2)
+      expect(errors).toEqual([])
+    })
+  }
+}
+
+for (const icon of ['credit_card', '🦊', '★', 'old-custom-icon']) {
+  test(`editing preserves existing icon until explicit selection: ${icon}`, async ({ page }) => {
+    await page.setViewportSize({ width: 834, height: 1194 })
+    const errors = await financeFixture(page, 'top', { clock: false })
+    const account = { id: 'bank', name: '日常银行卡', type: 'bank_card', icon, color: '#007aff', initial_balance: 800, current_balance: 800, is_archived: false }
+    const writes: Record<string, unknown>[] = []
+    await page.route(/\/api\/v1\/accounts(?:\/bank)?(?:\?|$)/, async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: { code: 0, data: { list: [account], total_assets: 800, total_liabilities: 0 } } })
+      writes.push(route.request().postDataJSON())
+      await route.fulfill({ status: 503, json: { code: 1, message: '模拟保存失败' } })
+    })
+    await page.goto('/#/accounts?account_id=bank')
+    if (icon === '★') await expect(page.locator('.wallet-side .account-card-icon')).toHaveText('★')
+    await page.getByRole('button', { name: '账户操作 日常银行卡', exact: true }).click()
+    await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
+    const editor = await settled(page, '编辑卡片')
+    const trigger = editor.getByRole('button', { name: /^选择图标，当前/ })
+    await trigger.click()
+    let picker = await settled(page, '选择图标')
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await editor.getByRole('button', { name: '保存卡片', exact: true }).click()
+    await expect.poll(() => writes.length).toBe(1)
+    expect(writes[0]?.icon).toBe(icon)
+    await trigger.click()
+    picker = await settled(page, '选择图标')
+    await picker.getByRole('button', { name: '常用', exact: true }).click()
+    await picker.getByRole('searchbox').fill(' ＣＲＥＤＩＴ ')
+    await picker.getByRole('button', { name: '使用信用卡图标', exact: true }).click()
+    await editor.getByRole('button', { name: '保存卡片', exact: true }).click()
+    await expect.poll(() => writes.length).toBe(2)
+    expect(writes[1]?.icon).toBe('credit-card')
+    expect(Object.keys(writes[1]!).sort()).toEqual(['color', 'icon', 'name'])
+    await editor.getByRole('button', { name: '取消', exact: true }).click()
+    expect(errors).toEqual([])
+  })
+}
+
+test.describe('touch icon picker', () => {
+  test.use({ hasTouch: true })
+  for (const viewport of [{ width: 320, height: 568 }, { width: 1024, height: 768 }]) {
+    test(`scroll, focus and compact viewport ${viewport.width}`, async ({ page }) => {
+      await page.setViewportSize(viewport)
+      const errors = await financeFixture(page, 'top', { clock: false })
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await page.addInitScript(() => localStorage.setItem('theme', 'dark'))
+      await page.goto('/#/accounts')
+      await page.getByRole('button', { name: '添加新账户', exact: true }).tap()
+      const editor = await settled(page, '添加新卡')
+      const trigger = editor.getByRole('button', { name: /^选择图标，当前/ })
+      await trigger.tap()
+      const picker = await settled(page, '选择图标')
+      // Opening the chooser does not summon a mobile keyboard before the user searches.
+      await expect(picker.getByRole('heading', { name: '选择图标', exact: true })).toBeFocused()
+      await page.setViewportSize({ width: viewport.width, height: 400 })
+      const last = picker.getByRole('button', { name: '使用标签图标', exact: true })
+      await last.scrollIntoViewIfNeeded()
+      const box = (await last.boundingBox())!, clip = (await picker.locator('.shared-icon-results').boundingBox())!
+      expect(box.y).toBeGreaterThanOrEqual(clip.y - 1)
+      expect(box.y + box.height).toBeLessThanOrEqual(clip.y + clip.height + 1)
+      await last.focus()
+      await page.keyboard.press('Tab')
+      await expect(picker.getByRole('button', { name: '关闭选择图标', exact: true })).toBeFocused()
+      const search = (await picker.getByRole('searchbox').boundingBox())!
+      expect(search.y).toBeGreaterThanOrEqual(0)
+      expect(search.y + search.height).toBeLessThanOrEqual(400)
+      expect(await picker.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
+      await page.screenshot({ path: test.info().outputPath(`compact-${viewport.width}.png`) })
+      await last.tap()
+      await expect(trigger).toBeFocused()
+      await expect(trigger).toHaveText('标签')
+      await editor.getByRole('button', { name: '取消', exact: true }).tap()
+      expect(errors).toEqual([])
+    })
+  }
+})
