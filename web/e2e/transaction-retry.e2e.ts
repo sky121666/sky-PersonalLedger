@@ -61,7 +61,7 @@ for (const width of [1440, 390]) {
     await dialog.getByRole('button', { name: /^选择.+分类$/ }).first().click()
     await dialog.locator('select').filter({ has: page.locator(`option[value="${accountId}"]`) }).selectOption(accountId)
     await dialog.getByRole('button', { name: '保存记录', exact: true }).click()
-    await expect(dialog.getByRole('status')).toContainText('上次记账结果尚未确认')
+    await expect(dialog.getByRole('status').filter({ hasText: '上次记账结果尚未确认' })).toBeVisible()
     await expect(dialog.locator('#transaction-amount')).toBeDisabled()
     await page.reload()
     await page.getByRole('button', { name: '记一笔' }).click()
@@ -132,8 +132,11 @@ for (const width of [1440, 390]) {
       keys.push(route.request().postDataJSON().idempotency_key)
       const response = await route.fetch()
       if (calls === 1) {
-        const transactionId = (await response.json()).data.id
-        expect((await request.delete(`/api/v1/transactions/${transactionId}`, { headers })).ok()).toBeTruthy()
+        const createdTx = (await response.json()).data
+        expect((await request.delete(`/api/v1/transactions/${createdTx.id}`, {
+          headers,
+          data: { expected_revision: createdTx.edit_version },
+        })).ok()).toBeTruthy()
         await route.abort('connectionreset')
       } else {
         await route.fulfill({ response })
@@ -142,7 +145,7 @@ for (const width of [1440, 390]) {
     await unlock(page)
     const dialog = await fillTransaction(page, accountId)
     await dialog.getByRole('button', { name: '保存记录', exact: true }).click()
-    await expect(dialog.getByRole('status')).toBeVisible()
+    await expect(dialog.getByRole('status').filter({ hasText: '上次记账结果尚未确认' })).toBeVisible()
     await dialog.getByRole('button', { name: '确认上次记账结果' }).click()
     await expect(dialog.getByRole('alert')).toContainText('结束确认不会新增或撤销交易')
     expect((await (await request.get(`/api/v1/accounts/${accountId}`, { headers })).json()).data.current_balance).toBe(100)
@@ -175,7 +178,25 @@ for (const width of [390, 1440]) {
     const dialog = await fillTransaction(page, accountId)
     await dialog.getByRole('button', { name: '保存记录', exact: true }).click()
     await expect(dialog.getByRole('link', { name: '查看明细', exact: true })).toBeVisible()
-    const journal = () => page.evaluate(() => Object.fromEntries(Object.entries(sessionStorage).filter(([key]) => key.startsWith('personal-ledger:transaction-write:'))))
+    const journal = () => page.evaluate(() => new Promise<Record<string, unknown>>((resolve, reject) => {
+      const opening = indexedDB.open('personal-ledger-transaction-drafts', 1)
+      opening.onupgradeneeded = () => { if (!opening.result.objectStoreNames.contains('records')) opening.result.createObjectStore('records') }
+      opening.onerror = () => reject(opening.error)
+      opening.onsuccess = () => {
+        const db = opening.result
+        const tx = db.transaction('records', 'readonly')
+        const store = tx.objectStore('records')
+        const out: Record<string, unknown> = {}
+        const req = store.openCursor()
+        req.onerror = () => { db.close(); reject(req.error) }
+        req.onsuccess = () => {
+          const cursor = req.result
+          if (!cursor) { db.close(); resolve(out); return }
+          if (String(cursor.key).endsWith(':write')) out[String(cursor.key)] = cursor.value
+          cursor.continue()
+        }
+      }
+    }))
     const before = await journal()
     expect(Object.keys(before)).toHaveLength(1)
     await dialog.getByRole('link', { name: '查看明细', exact: true }).click()
@@ -184,7 +205,7 @@ for (const width of [390, 1440]) {
     expect(await page.locator('#app').evaluate(el => (el as HTMLElement).inert)).toBe(false)
     expect(await journal()).toEqual(before)
     await page.getByRole('button', { name: '记一笔', exact: true }).click()
-    await expect(dialog.getByRole('status')).toContainText('上次记账结果尚未确认')
+    await expect(dialog.getByRole('status').filter({ hasText: '上次记账结果尚未确认' })).toBeVisible()
     await expect(dialog.locator('#transaction-amount')).toHaveValue('10')
   })
 }

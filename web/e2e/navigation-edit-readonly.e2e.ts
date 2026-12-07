@@ -55,6 +55,7 @@ for (const width of [390, 1440]) {
     const preview = dialog.getByRole('group', { name: width === 1440 ? '侧栏预览' : '手机底栏预览' })
     await expect(preview).toHaveText(width === 1440 ? '首页统计预算明细负债家庭AI 分析' : '首页统计预算明细')
     await dialog.getByRole('button', { name: '保存导航', exact: true }).press('Enter')
+    await expect(dialog).toHaveCount(0)
     expect(await pins(page)).toEqual(['home', 'statistics', 'budgets', 'transactions', 'reminders', 'family', 'ai', 'more'])
   })
 }

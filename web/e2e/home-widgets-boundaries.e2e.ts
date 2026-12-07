@@ -20,7 +20,7 @@ const order = (page: Page) => grid(page).locator('[data-widget-id]').evaluateAll
 test('grabbing a moving card preserves its painted position and a stationary release does not reorder', async ({ page }) => {
   await openEditor(page)
   const cell = grid(page).locator('[data-widget-id="net-assets"]')
-  const handle = cell.getByRole('button', { name: '拖动净资产', exact: true })
+  const handle = cell.getByRole('button', { name: '拖动账户净值', exact: true })
   await handle.press('ArrowDown')
   await expect.poll(() => cell.evaluate(element => element.getAnimations().length)).toBeGreaterThan(0)
   await grid(page).evaluate(async element => {
@@ -77,9 +77,9 @@ test('a menu closes with focus restored when its anchor is clipped by the main s
   await gallery.getByRole('button', { name: '预览收支日历', exact: true }).click()
   await gallery.getByRole('button', { name: '添加到首页', exact: true }).click()
   await page.keyboard.press('Escape'); await expect(gallery).toHaveCount(0)
-  const trigger = grid(page).getByRole('button', { name: '净资产选项', exact: true })
+  const trigger = grid(page).getByRole('button', { name: '账户净值选项', exact: true })
   await trigger.click()
-  const menu = page.getByRole('region', { name: '净资产选项菜单', exact: true })
+  const menu = page.getByRole('region', { name: '账户净值选项菜单', exact: true })
   await expect(menu).toBeVisible()
   const anchorBottom = await trigger.evaluate(element => element.getBoundingClientRect().bottom)
   await page.getByRole('main').evaluate((element, bottom) => {

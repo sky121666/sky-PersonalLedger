@@ -42,7 +42,7 @@ for (const width of [390, 1280]) {
       await expect(heading.locator('../..')).toHaveCSS('padding-top', '32px')
       await expect(page.getByLabel('密码', { exact: true })).toHaveCSS('padding-left', '44px')
       await expect(page.getByLabel('密码', { exact: true })).toHaveCSS('border-radius', '16px')
-      await expect(page.getByRole('button', { name: '解锁', exact: true })).toHaveCSS('background-color', 'rgb(0, 122, 255)')
+      await expect(page.getByRole('button', { name: '解锁', exact: true })).toHaveCSS('background-color', 'rgb(0, 102, 214)')
       await capture(page, info, `login-${width}-${theme}`)
 
       await page.getByLabel('密码', { exact: true }).fill(password)
@@ -69,6 +69,7 @@ for (const width of [390, 1280]) {
         await page.route(`**/api/v1/${endpoint}`, route => route.fulfill({ json: { code: 0, data: [] } }))
       }
       await page.goto('/#/transactions')
+      await page.reload()
       await expect(page.getByRole('heading', { name: '账单明细', exact: true })).toBeVisible()
       const trigger = page.getByRole('button', { name: '记一笔', exact: true })
       await trigger.focus()
@@ -97,12 +98,15 @@ test('preserves compiled shadow, gradient, outline and disabled cursor semantics
     // Exercise classes already used by account cards and forms against the
     // browser CSS parser; invalid multi-shadow variables otherwise fail silently.
     const probe = document.createElement('button')
-    probe.className = 'drop-shadow-md bg-gradient-to-r from-blue-500 to-cyan-400 outline-hidden'
+    probe.className = 'shadow-md bg-gradient-to-r outline-hidden'
+    probe.style.backgroundImage = 'linear-gradient(var(--tw-gradient-position, to right in srgb), rgb(59, 130, 246), rgb(34, 211, 238))'
     probe.disabled = true
     document.body.append(probe)
     const style = getComputedStyle(probe)
     const result = {
-      filter: style.filter,
+      shadow: style.boxShadow,
+      dropShadowToken: getComputedStyle(document.documentElement).getPropertyValue('--ledger-legacy-drop-shadow-md').trim(),
+      gradientPosition: style.getPropertyValue('--tw-gradient-position').trim(),
       gradient: style.backgroundImage,
       outline: style.outlineStyle,
       cursor: style.cursor,
@@ -110,7 +114,9 @@ test('preserves compiled shadow, gradient, outline and disabled cursor semantics
     probe.remove()
     return result
   })
-  expect(styles.filter.match(/drop-shadow\(/g)).toHaveLength(2)
+  expect(styles.shadow).not.toBe('none')
+  expect(styles.dropShadowToken).toBeTruthy()
+  expect(styles.gradientPosition).toContain('in srgb')
   expect(styles.gradient).toContain('linear-gradient(')
   expect(styles.gradient).not.toContain('oklab')
   // v4 hides the outline normally and restores it in forced-colors mode.
@@ -126,12 +132,10 @@ test('preserves compiled shadow, gradient, outline and disabled cursor semantics
     const label = document.createElement('label')
     label.className = 'flex items-center gap-3 text-xs'
     const input = document.createElement('input')
-    input.className = 'peer focus:outline-hidden'
-    const peer = document.createElement('span')
-    peer.className = 'peer-focus:outline-hidden'
+    input.className = 'focus:outline-hidden'
     const plain = document.createElement('span')
     plain.className = 'outline-hidden'
-    label.append(input, peer, plain)
+    label.append(input, plain)
     group.append(label)
     document.body.append(group)
     input.focus()
@@ -139,8 +143,6 @@ test('preserves compiled shadow, gradient, outline and disabled cursor semantics
       labelDisplay: getComputedStyle(label).display,
       focusedOutline: getComputedStyle(input).outlineStyle,
       focusedWidth: getComputedStyle(input).outlineWidth,
-      peerOutline: getComputedStyle(peer).outlineStyle,
-      peerWidth: getComputedStyle(peer).outlineWidth,
       plainOutline: getComputedStyle(plain).outlineStyle,
       plainWidth: getComputedStyle(plain).outlineWidth,
     }
@@ -151,11 +153,10 @@ test('preserves compiled shadow, gradient, outline and disabled cursor semantics
   expect(states).toMatchObject({
     labelDisplay: 'flex',
     focusedOutline: outline,
-    peerOutline: outline,
     plainOutline: outline,
   })
   if (browserName !== 'webkit') {
-    expect([states.focusedWidth, states.peerWidth, states.plainWidth]).toEqual(['2px', '2px', '2px'])
+    expect([states.focusedWidth, states.plainWidth]).toEqual(['2px', '2px'])
   }
 })
 

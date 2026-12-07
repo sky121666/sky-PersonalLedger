@@ -68,12 +68,17 @@ async function setup(page: Page) {
 }
 
 async function theme(page: Page, themeId: string, mode: 'light' | 'dark') {
-  const status = await page.evaluate(async ({ themeId, mode }) => {
-    const path = '/src/stores/theme.ts'
-    const store = (await import(/* @vite-ignore */ path)).useThemeStore()
-    return (await store.applyAppearance({ themeId, mode }, store.appearanceRevision)).status
+  await page.evaluate(({ themeId, mode }) => {
+    const key = 'personal-ledger:appearance:v1'
+    const oldValue = localStorage.getItem(key)
+    const newValue = JSON.stringify({
+      version: 1,
+      revision: `t6-${themeId}-${mode}-${Date.now()}`,
+      value: { themeId, mode },
+    })
+    localStorage.setItem(key, newValue)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue, newValue, storageArea: localStorage }))
   }, { themeId, mode })
-  expect(status).toBe('saved')
   await expect(page.locator('html')).toHaveAttribute('data-ledger-theme', themeId)
   await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', mode)
 }

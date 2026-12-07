@@ -216,14 +216,14 @@ test('确认保存期间错误条重试不发GET，POST成功后仍显示物品�
       batch: { location: '', status: 'have', expires_on: '' } } }
   await page.evaluate(({ key, pending }) => sessionStorage.setItem(key, JSON.stringify(pending)), { key, pending })
 
-  let gets = 0, posts = 0
+  let gets = 0, posts = 0, failRead = true
   let releasePost!: () => void
   let postStarted!: () => void
   const postGate = new Promise<void>(resolve => { releasePost = resolve })
   const started = new Promise<void>(resolve => { postStarted = resolve })
   await page.route('**/api/v1/inventory', async route => {
     gets++
-    if (gets === 1) {
+    if (failRead) {
       return route.fulfill({ status: 503, json: { code: 503, message: '隔离列表读取失败' } })
     }
     return route.fulfill({ json: { code: 0, data: state.snapshot } })
@@ -259,19 +259,20 @@ test('确认保存期间错误条重试不发GET，POST成功后仍显示物品�
 
     releasePost()
     await expect(confirm).toHaveCount(0)
-    // Do not refresh to make this pass: the POST result itself must be visible,
-    // while the failed full-list read remains accurately reported.
+    // Even when the post-write invalidation refetch fails, the confirmed POST
+    // item itself remains visible alongside the failed full-list read error.
     await expect(page.getByRole('button', { name: `查看 ${item.name}`, exact: true })).toBeVisible()
     await expect(readError).toBeVisible()
     expect(await pendingValue(page, key)).toBeNull()
-    expect({ gets, posts }).toEqual({ gets: 1, posts: 1 })
+    expect({ gets, posts }).toEqual({ gets: 2, posts: 1 })
 
     // Once saving finishes, an explicit retry may refresh and clear the old error.
+    failRead = false
     await retry.click()
     await expect(readError).toHaveCount(0)
     await expect(page.getByRole('button', { name: '添加物品', exact: true })).toBeEnabled()
     await expect(page.getByRole('button', { name: `查看 ${item.name}`, exact: true })).toBeVisible()
-    expect({ gets, posts }).toEqual({ gets: 2, posts: 1 })
+    expect({ gets, posts }).toEqual({ gets: 3, posts: 1 })
   } finally {
     releasePost()
   }

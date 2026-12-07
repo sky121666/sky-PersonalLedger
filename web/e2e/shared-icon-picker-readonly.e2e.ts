@@ -76,7 +76,7 @@ for (const size of sizes) for (const theme of ['light', 'dark']) for (const kind
     const editDialog = page.getByRole('dialog', { name: `编辑${title}`, exact: true })
     state.fail = true
     await editDialog.getByRole('button', { name: category ? '保存' : '保存标签', exact: true }).click()
-    await expect(page.getByText('模拟图标保存失败', { exact: true })).toBeVisible()
+    await expect(editDialog.getByRole('alert')).toHaveText('模拟图标保存失败')
     await expect(editDialog.locator(`[data-icon="${chosen}"]`)).toHaveAttribute('data-state', 'ready')
     state.fail = false
     await editDialog.getByRole('button', { name: category ? '保存' : '保存标签', exact: true }).click()

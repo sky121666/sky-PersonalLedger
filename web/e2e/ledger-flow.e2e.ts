@@ -56,9 +56,10 @@ test('desktop completes login and transaction CRUD against the real backend', as
   await createDialog.getByRole('button', { name: '选择餐饮分类' }).click()
   await expect(createDialog.getByLabel('账户')).not.toHaveValue('')
   await createDialog.getByLabel('备注').fill(remark)
-  // Prior debt scenarios create second-precision rows. Give this fixture an
-  // explicit later occurrence so it belongs in the home's latest 20 rows.
-  await createDialog.locator('input[type="datetime-local"]').fill(dayjs().add(2, 'minute').format('YYYY-MM-DDTHH:mm'))
+  // Prior scenarios may seed rows later in the current month; place this fixture
+  // at the latest slot so it reliably appears in the home's recent-transaction card.
+  const latest = Math.max(Date.now() + 2 * 60_000, dayjs().endOf('month').hour(23).minute(50).valueOf())
+  await createDialog.locator('input[type="datetime-local"]').fill(dayjs(latest).format('YYYY-MM-DDTHH:mm'))
   await createDialog.getByRole('button', { name: '保存记录' }).click()
   await expect(page.getByText('记账成功', { exact: true })).toBeVisible()
   await expect(page.getByText(remark, { exact: true })).toBeVisible()

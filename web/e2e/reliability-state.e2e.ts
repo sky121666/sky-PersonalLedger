@@ -25,6 +25,7 @@ const transaction = (id: string, amount: number) => ({
   member_id: 'child-A', paid_by_member_id: 'parent-B', source: 'manual',
   transaction_date: '2026-10-06T10:00:00+08:00', remark: `受控交易${id}`, images: '', tags: '[]',
   account: { id: account.id, name: account.name }, category: { id: 'reliable-food', name: '餐饮' },
+  edit_version: `fixture-reliability-version-${id}`,
 })
 
 async function mockAccounts(page: Page) {
@@ -33,7 +34,7 @@ async function mockAccounts(page: Page) {
 
 test('late editor A cannot replace B and remark editing retains its separate payer', async ({ page }) => {
   await mockAccounts(page)
-  await page.route(/\/api\/v1\/categories(?:\?|$)/, route => route.fulfill({ json: { code: 0, data: { list: [{ id: 'reliable-food', name: '餐饮', type: 'expense', color: '#3B82F6' }] } } }))
+  await page.route(/\/api\/v1\/categories(?:\?|$)/, route => route.fulfill({ json: { code: 0, data: { list: [{ id: 'reliable-food', name: '餐饮', type: 'expense', icon: 'utensils', color: '#3B82F6' }] } } }))
   await page.route('**/api/v1/family/members', route => route.fulfill({ json: { code: 0, data: [
     { id: 'child-A', name: '孩子A', is_enabled: true }, { id: 'parent-B', name: '家长B', is_enabled: true },
   ] } }))

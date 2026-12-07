@@ -67,21 +67,20 @@ for (const width of [320, 390, 1440]) {
     const menu = await openMore(page)
     await expect(menu.getByRole('button', { name: /钉住|排序导航/ })).toHaveCount(0)
     const before = await storedNavigation(page, navKey)
+    const liveNavButtons = page.locator('nav[aria-label="主导航"] button')
     const dialog = await openNavigationDisplay(page)
-    if (width < 768) {
-      await showNavigationItem(dialog, '物品')
-      await dialog.getByRole('group', { name: '选择替换的导航入口' }).getByRole('button', { name: '替换预算', exact: true }).click()
-    }
     await orderNavigation(dialog)
     await expect(dialog.getByRole('button', { name: '上移物品', exact: true })).toBeEnabled()
-    await orderNavigation(dialog)
     await dialog.getByRole('button', { name: '上移物品', exact: true }).click()
+    if (width < 768) {
+      await dialog.getByRole('button', { name: '上移物品', exact: true }).click()
+    }
     const selected = width < 768
-      ? ['home', 'transactions', 'inventory', 'statistics']
-      : ['home', 'transactions', 'statistics', 'inventory', 'budgets']
+      ? ['home', 'transactions', 'inventory', 'statistics', 'budgets', 'account-logs']
+      : ['home', 'transactions', 'statistics', 'inventory', 'budgets', 'account-logs']
     expect(await navigationDraft(dialog)).toEqual(selected)
     expect(await storedNavigation(page, navKey)).toBe(before)
-    await expect(nav.getByRole('button')).toHaveText(liveBefore)
+    await expect(liveNavButtons).toHaveText(liveBefore)
     await dialog.getByRole('button', { name: '保存导航', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     expect(JSON.parse((await storedNavigation(page, navKey))!).value.pinned).toEqual([...selected, 'more'])
@@ -114,7 +113,7 @@ test('failed navigation save detects another tab and requires reselecting after 
   await dialog.getByRole('button', { name: '保存导航', exact: true }).click()
   await expect(dialog.getByRole('alert')).toContainText('尚未保存')
   expect(await storedNavigation(page, navKey)).toBe(before)
-  expect(await navigationDraft(dialog)).toEqual(['home', 'transactions', 'statistics', 'inventory'])
+  expect(await navigationDraft(dialog)).toEqual(['home', 'transactions', 'statistics', 'inventory', 'account-logs'])
 
   const other = await context.newPage()
   await fixture(other)
@@ -128,15 +127,15 @@ test('failed navigation save detects another tab and requires reselecting after 
   const latest = await storedNavigation(other, navKey)
   await expect(dialog.getByRole('button', { name: '保存导航', exact: true })).toBeDisabled()
   await expect(dialog.getByRole('alert').filter({ hasText: '导航或窗口布局已变化' })).toBeVisible()
-  expect(await navigationDraft(dialog)).toEqual(['home', 'transactions', 'statistics', 'inventory'])
+  expect(await navigationDraft(dialog)).toEqual(['home', 'transactions', 'statistics', 'inventory', 'account-logs'])
   await dialog.getByRole('button', { name: '载入最新设置', exact: true }).first().click()
-  expect(await navigationDraft(dialog)).toEqual(['home', 'lendings', 'transactions', 'statistics', 'budgets'])
+  expect(await navigationDraft(dialog)).toEqual(['home', 'lendings', 'transactions', 'statistics', 'budgets', 'inventory', 'account-logs'])
   expect(await storedNavigation(page, navKey)).toBe(latest)
   await expect(dialog.getByRole('button', { name: '保存导航', exact: true })).toBeEnabled()
   await hideNavigationItem(dialog, '预算')
   await dialog.getByRole('button', { name: '保存导航', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  expect(JSON.parse((await storedNavigation(page, navKey))!).value.pinned).toEqual(['home', 'lendings', 'transactions', 'statistics', 'more'])
+  expect(JSON.parse((await storedNavigation(page, navKey))!).value.pinned).toEqual(['home', 'lendings', 'transactions', 'statistics', 'inventory', 'account-logs', 'more'])
   await page.reload()
   const menu = await openMore(page)
   await expect(menu.getByRole('link', { name: '预算', exact: true })).toBeVisible()
@@ -155,7 +154,7 @@ for (const width of [320, 1440]) {
     await expect(dialog.getByRole('button', { name: /显示设置|不显示首页|[上下]移首页/ })).toHaveCount(0)
     await orderNavigation(dialog)
     await expect(dialog.getByRole('button', { name: '上移明细', exact: true })).toBeDisabled()
-    await expect(dialog.getByRole('button', { name: width < 768 ? '下移预算' : '下移物品', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: '下移账户流水', exact: true })).toBeDisabled()
     await showNavigationItem(dialog, '模板')
     const replacement = dialog.getByRole('group', { name: '选择替换的导航入口' })
     await expect(replacement.getByRole('button', { name: '替换明细', exact: true })).toBeFocused()
@@ -173,14 +172,13 @@ for (const width of [320, 1440]) {
     await showNavigationItem(dialog, '模板')
     await replacement.getByRole('button', { name: '替换明细', exact: true }).click()
     const nav = page.getByRole('navigation', { name: '主导航' })
-    await expect(nav.getByRole('button').nth(1)).toHaveText('明细')
+    const liveNavButtons = page.locator('nav[aria-label="主导航"] button')
+    await expect(liveNavButtons.nth(1)).toHaveText('明细')
     await orderNavigation(dialog)
     await expect(dialog.getByRole('button', { name: '上移模板', exact: true })).toBeDisabled()
     await orderNavigation(dialog)
     await dialog.getByRole('button', { name: '下移模板', exact: true }).press('Enter')
-    const selected = width < 768
-      ? ['home', 'statistics', 'templates', 'budgets']
-      : ['home', 'statistics', 'templates', 'budgets', 'inventory']
+    const selected = ['home', 'statistics', 'templates', 'budgets', 'inventory', 'account-logs']
     expect(await navigationDraft(dialog)).toEqual(selected)
     expect(await storedNavigation(page, navKey)).toBe(before)
     await page.screenshot({ path: info.outputPath(`editing-${width}.png`) })
@@ -192,18 +190,19 @@ for (const width of [320, 1440]) {
       await page.getByRole('button', { name: '切换到侧栏导航', exact: true }).click()
       await expect(nav).toHaveAttribute('data-projection', 'rail')
       const railDialog = await openNavigationDisplay(page)
-      await showNavigationItem(railDialog, '账户流水')
       await showNavigationItem(railDialog, '借贷')
       await expect(railDialog.getByRole('group', { name: '选择替换的导航入口' })).toHaveCount(0)
-      expected = [...selected, 'account-logs', 'lendings', 'more']
+      expected = [...selected, 'lendings', 'more']
       expect(await navigationDraft(railDialog)).toEqual(expected.slice(0, -1))
-      await expect(nav.getByRole('button', { name: '账户流水', exact: true })).toHaveCount(0)
+      await expect(liveNavButtons.filter({ hasText: /^借贷$/ })).toHaveCount(0)
       await railDialog.getByRole('button', { name: '保存导航', exact: true }).click()
+      await expect(railDialog).toHaveCount(0)
       await expect(nav.getByRole('button', { name: '账户流水', exact: true })).toHaveAttribute('aria-current', 'page')
       await expect(nav.locator('[aria-current]')).toHaveCount(1)
       await page.getByRole('button', { name: '展开侧边栏', exact: true }).click()
       await page.screenshot({ path: info.outputPath('expanded-rail.png') })
       await page.getByRole('button', { name: '切换到顶部导航', exact: true }).click()
+      await expect(nav).toHaveAttribute('data-projection', 'top')
     }
     await page.reload()
     expect(JSON.parse((await storedNavigation(page, navKey))!).value).toEqual({ mode: 'top', pinned: expected })
@@ -296,7 +295,7 @@ test('cancel a failed adjustment and leave editing using only keyboard', async (
   await failNextNavigationSave(page, navKey)
   await dialog.getByRole('button', { name: '保存导航', exact: true }).press('Enter')
   await expect(dialog.getByRole('alert')).toContainText('尚未保存')
-  expect(await navigationDraft(dialog)).toEqual(['home', 'statistics', 'transactions', 'budgets'])
+  expect(await navigationDraft(dialog)).toEqual(['home', 'statistics', 'transactions', 'budgets', 'inventory', 'account-logs'])
   await dialog.getByRole('button', { name: '取消', exact: true }).press('Enter')
   await expect(dialog).toHaveCount(0)
   expect(await storedNavigation(page, navKey)).toBe(before)

@@ -17,6 +17,7 @@
     ".github/workflows/mobile-platform-e2e.yml",
     ".github/workflows/mobile-quality.yml",
     ".github/workflows/public-git-safety.yml",
+    ".github/workflows/quality-gate.yml",
     ".github/workflows/release-web-recovery.yml",
     ".github/workflows/release-web.yml",
     ".github/workflows/release.yml",

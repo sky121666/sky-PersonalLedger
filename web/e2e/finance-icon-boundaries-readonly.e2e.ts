@@ -16,7 +16,10 @@ test('long tag labels and unavailable icon images remain usable without changing
   })
   await page.route('**/api/v1/tags', route => {
     if (route.request().method() !== 'GET') throw Error('Read only')
-    return route.fulfill({ json: { code: 0, data: [{ id: 'long', name, icon: 'mdi:tag' }, { id: 'plain', name: '无自定义图标', icon: '' }] } })
+    return route.fulfill({ json: { code: 0, data: [
+      { id: 'long', user_id: 928, name, color: '#007aff', icon: 'mdi:tag', is_system: false, used_count: 0, created_at: '2026-10-28T04:00:00Z', updated_at: '2026-10-28T04:00:00Z' },
+      { id: 'plain', user_id: 928, name: '无自定义图标', color: '#007aff', icon: '', is_system: false, used_count: 0, created_at: '2026-10-28T04:00:00Z', updated_at: '2026-10-28T04:00:00Z' },
+    ] } })
   })
   await page.goto('/#/transactions')
   await page.getByRole('button', { name: '记一笔', exact: true }).click()
@@ -33,6 +36,8 @@ test('long tag labels and unavailable icon images remain usable without changing
   await page.screenshot({ path: info.outputPath('long-tag-offline.png') })
   state.offline = false
   await dialog.getByRole('button', { name: '关闭交易表单', exact: true }).click()
+  await page.getByRole('dialog', { name: '放弃未保存的修改？', exact: true }).getByRole('button', { name: '放弃修改', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
   await page.getByRole('button', { name: '记一笔', exact: true }).click()
   await expect(tag.locator('.iconify-glyph')).toHaveAttribute('data-state', 'ready')
   await expect(tag).toHaveText(name)

@@ -104,7 +104,7 @@ for (const width of [320, 390, 768, 1440]) {
         await footerFits(page, '.finance-list-footer')
         empty = true
         await page.reload()
-        await expect(page.getByText(kind === 'transactions' ? '暂无交易记录' : '暂无流水记录', { exact: true })).toBeVisible()
+        await expect(page.getByText(kind === 'transactions' ? '暂无交易记录' : '暂无余额流水', { exact: true })).toBeVisible()
         await expect(footer).toHaveCount(0)
         await page.unroute(new RegExp(`/api/v1/${kind}(?:\\?|$)`))
       }

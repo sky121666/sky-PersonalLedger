@@ -50,7 +50,7 @@ async function login(page: Page) {
 }
 
 async function fits(page: Page) {
-  await expect(page.locator('.finance-page')).not.toHaveClass(/fade-(enter|leave)-/)
+  await expect(page.locator('.finance-page')).not.toHaveClass(/(fade|page-continuity[^ ]*)-(enter|leave)-/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   await expect(page.locator('h1:visible')).toHaveCount(1)

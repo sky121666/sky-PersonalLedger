@@ -53,6 +53,8 @@ test('home CSS does not change the transaction list after client navigation', as
   await page.getByRole('button', { name: '首页', exact: true }).click()
   await expect(page.getByRole('heading', { name: '首页', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '明细', exact: true }).click()
+  await expect(page).toHaveURL(/\/#\/transactions$/)
+  await expect(page.getByRole('heading', { name: '账单明细', exact: true })).toBeVisible()
   await expect(row).toBeVisible()
   expect(await readStyle()).toEqual(direct)
   verify()

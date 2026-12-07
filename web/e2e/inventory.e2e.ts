@@ -86,7 +86,8 @@ for (const width of [390,1440]) {
     await expect(page.getByRole('dialog',{name,exact:true})).toContainText('2099-11-02')
     await page.getByRole('button',{name:'恢复物品',exact:true}).click()
     await page.getByRole('button',{name:'确认恢复',exact:true}).click()
-    await page.getByRole('checkbox',{name:'已归档',exact:true}).uncheck()
+    await page.getByRole('checkbox',{name:'已归档',exact:true}).click()
+    await expect(page.getByRole('checkbox',{name:'已归档',exact:true})).toHaveCount(0)
     await expect(row).toBeVisible()
     await page.getByLabel('搜索物品').fill('')
     for(const view of ['expiry','medicines','all']) { await page.goto(`/#/inventory${view==='all'?'':`?view=${view}`}`); await expect(page.getByRole('button',{name:'添加物品',exact:true})).toBeEnabled(); await fits(page) }

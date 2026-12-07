@@ -61,11 +61,13 @@ test('populated mobile budgets keep the header compact and editing reachable', a
 for (const width of [320, 390, 1280]) {
   test(`long transaction notes preserve amount and actions at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     const remark = '合成数据：家庭聚餐预订与水果采购，较长备注用于验证窄屏不会挤出金额和删除按钮'
     const transaction = {
       id: 'long-note', type: 'expense', amount: 268.8,
       account_id: 'account', category_id: 'food',
       transaction_date: '2026-10-15T08:30:00+08:00', remark, source: 'manual',
+      edit_version: 'fixture-long-note-v1',
       account: { id: 'account', name: '较长名称的合成支付宝账户', type: 'alipay' },
       category: { id: 'food', name: '餐饮', icon: 'wallet' },
     }
@@ -169,7 +171,7 @@ for (const width of [390, 1440]) {
     await page.getByRole('button', { name: '统计', exact: true }).click()
     await expect(page.getByRole('heading', { name: '统计分析', exact: true })).toBeVisible()
     await expect.poll(() => page.locator('main').evaluate(el => el.scrollTop)).toBe(0)
-    const summary = page.getByText('本月总支出', { exact: true })
+    const summary = page.getByText('所选月总支出', { exact: true })
     const bounds = (await summary.boundingBox())!
     expect(bounds.y).toBeGreaterThan(80)
     expect(bounds.y).toBeLessThan(250)
@@ -263,6 +265,7 @@ test('dense trend values stay inside the chart visible area', async ({ page }) =
     } },
   }))
   await page.goto('/#/statistics')
+  await expect(page.locator('.finance-page')).not.toHaveClass(/(fade|page-continuity[^ ]*)-(enter|leave)-/)
   const chart = page.locator('.statistics-chart-card')
   for (const [label, value] of [[/^10月8日，收入/, '收入 ¥800.00'], [/^10月16日，收入/, '收入 ¥1,600.00']] as const) {
     await chart.getByRole('button', { name: label }).focus()

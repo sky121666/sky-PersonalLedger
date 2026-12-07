@@ -178,7 +178,7 @@ test('a committed restore invalidates an open editor in another cooperating tab'
 })
 
 test('IndexedDB fallback prevents cross-tab preference writes while another transaction owns the guard', async ({ page, context }) => {
-  test.skip(Boolean(process.env.LEDGER_WEB_E2E_DIST_DIR), '该切片验证 Vite 主开发环境中的存储适配。')
+  test.skip(Boolean(process.env.LEDGER_WEB_E2E_DIST_DIR || process.env.LEDGER_WEB_E2E_ISOLATED), '该切片验证 Vite 主开发环境中的存储适配。')
   const errors = await financeFixture(page, 'top', { clock: false, contextRoutes: true })
   await context.addInitScript(() => Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined }))
   const second = await context.newPage()

@@ -8,7 +8,10 @@ const categories = [
   { id: 'health', name: '医疗', icon: '🩼' },
   { id: 'star', name: '星标', icon: '★' },
 ].map(c => ({ ...c, color: '#007aff', type: 'expense', is_system: false, sort_order: 0 }))
-const tags = categories.map(c => ({ ...c, name: `${c.name}标签`, used_count: 1 }))
+const tags = categories.map(c => ({
+  ...c, user_id: 928, name: `${c.name}标签`, used_count: 1,
+  created_at: '2026-10-28T04:00:00Z', updated_at: '2026-10-28T04:00:00Z',
+}))
 const mono = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="black" d="M2 4h20v16H2z"/></svg>'
 const colorful = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#ef4147" d="M2 4h10v16H2z"/><path fill="#26935f" d="M12 4h10v16H12z"/></svg>'
 
@@ -30,7 +33,7 @@ async function fixture(page: Page, theme: string) {
   })
   const account = { id: 'bank', name: '日常银行卡', type: 'bank_card', icon: 'landmark', current_balance: 8800 }
   const transactions = categories.map((category, i) => ({ id: `tx-${i}`, type: 'expense', amount: 100, account_id: account.id, account, category_id: category.id, category,
-    transaction_date: '2026-10-28T12:00:00+08:00', tags: JSON.stringify([tags[i]!.name]), remark: `${category.name}图标验证`, source: 'manual', attachments: '' }))
+    transaction_date: '2026-10-28T12:00:00+08:00', tags: JSON.stringify([tags[i]!.name]), remark: `${category.name}图标验证`, source: 'manual', attachments: '', edit_version: `fixture-icon-version-${i}` }))
   await page.route(/\/api\/v1\/(categories|tags|transactions|statistics\/categories|budgets)(?:\/[^?]+)?(?:\?|$)/, route => {
     if (route.request().method() !== 'GET') throw Error('Icon display suite must not write ledger data')
     const path = new URL(route.request().url()).pathname.replace('/api/v1', '')
@@ -71,6 +74,8 @@ for (const size of [{ name: 'phone', width: 390, height: 844 }, { name: 'ipad', 
     }
     await page.screenshot({ path: info.outputPath('stored-icons-light.png') })
     await dialog.getByRole('button', { name: '关闭交易表单', exact: true }).click()
+    await page.getByRole('dialog', { name: '放弃未保存的修改？', exact: true }).getByRole('button', { name: '放弃修改', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
     await page.getByRole('button', { name: '查看交易 交通图标验证', exact: true }).click()
     await expect(remark).toHaveValue('交通图标验证')
     await expect(tag).toHaveAttribute('aria-pressed', 'true')
@@ -111,6 +116,8 @@ for (const size of [{ name: 'phone', width: 390, height: 844 }, { name: 'ipad', 
     }
     await page.screenshot({ path: info.outputPath('entry.png') })
     await entry.getByRole('button', { name: '关闭交易表单', exact: true }).click()
+    await page.getByRole('dialog', { name: '放弃未保存的修改？', exact: true }).getByRole('button', { name: '放弃修改', exact: true }).click()
+    await expect(entry).toHaveCount(0)
     await page.getByRole('button', { name: '筛选明细', exact: true }).click()
     const filter = page.getByRole('dialog', { name: '筛选明细', exact: true })
     for (const kind of ['分类', '标签']) {

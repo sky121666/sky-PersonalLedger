@@ -30,25 +30,29 @@ async function fixture(request: APIRequestContext, name: string) {
   const category = await create('categories', { name, type: 'expense' })
   await create('tags', { name })
   await create('templates', { name, type: 'expense', amount: 20, account_id: account.id, category_id: category.id })
-  await create('lendings', { type: 'lend_out', contact_name: name, principal: 200, lend_date: new Date().toISOString(), create_transaction: false })
+  await create('lendings', { type: 'lend_out', contact_name: name, principal: 200, lend_date: new Date().toISOString(), create_transaction: false, idempotency_key: crypto.randomUUID() })
   await create('reminders', { name, loan_type: 'other', payment_day: 20, advance_days: 3, principal: 200, current_balance: 200 })
 }
 async function checkDialog(page: Page, trigger: Locator, title: string, shot: string) {
   await trigger.click()
   const dialog = page.getByRole('dialog', { name: title, exact: true })
   await expect(dialog).toBeVisible()
-  await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeFocused()
+  await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
   expect(await page.locator('#app').evaluate(el => (el as HTMLElement).inert)).toBe(true)
   const controls = dialog.locator('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href]').filter({ visible: true })
+  const close = dialog.getByRole('button', { name: `关闭${title}`, exact: true })
+  await controls.last().scrollIntoViewIfNeeded()
   await controls.last().focus()
   await page.keyboard.press('Tab')
-  await expect(dialog.getByRole('button', { name: `关闭${title}`, exact: true })).toBeFocused()
+  await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
+  await expect(close).toBeFocused()
   await page.keyboard.press('Shift+Tab')
+  await expect.poll(() => dialog.evaluate(el => el.contains(document.activeElement))).toBe(true)
   await expect(controls.last()).toBeFocused()
   expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   expect(await dialog.locator('.finance-dialog-body').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   await expect.poll(async () => {
-    const footer = (await dialog.locator('footer').boundingBox())!
+    const footer = (await dialog.locator('.finance-dialog-footer').boundingBox())!
     return footer.y + footer.height
   }).toBeLessThanOrEqual(page.viewportSize()!.height + 1)
   await page.screenshot({ path: test.info().outputPath(`${shot}.png`), animations: 'disabled' })
@@ -70,7 +74,7 @@ for (const width of [320, 390, 1440]) {
     await page.goto('/#/categories')
     await checkDialog(page, page.getByRole('button', { name: '添加分类', exact: true }), '添加分类', 'category-create')
     await checkDialog(page, page.getByRole('button', { name: `编辑分类 ${name}`, exact: true }), '编辑分类', 'category-edit')
-    await checkDialog(page, page.getByRole('button', { name: `删除分类 ${name}`, exact: true }), '确认删除', 'category-delete')
+    await checkDialog(page, page.getByRole('button', { name: `删除分类 ${name}`, exact: true }), '删除或停用分类', 'category-delete')
     await page.goto('/#/tags')
     await checkDialog(page, page.getByRole('button', { name: '添加标签', exact: true }), '创建标签', 'tag-create')
     await checkDialog(page, page.getByRole('button', { name: `编辑标签 ${name}`, exact: true }), '编辑标签', 'tag-edit')

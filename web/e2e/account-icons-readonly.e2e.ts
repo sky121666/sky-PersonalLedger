@@ -75,7 +75,7 @@ for (const size of [{ name: 'phone', width: 390, height: 844 }, { name: 'ipad', 
       await picker.getByRole('searchbox').fill('钱包')
       await picker.getByRole('button', { name: '使用钱包图标', exact: true }).click()
       await editor.getByRole('button', { name: '保存卡片', exact: true }).click()
-      await expect(page.getByText('模拟保存失败', { exact: true })).toBeVisible()
+      await expect(editor.getByRole('alert')).toContainText('上次账户创建结果待确认，请使用原内容重试。')
       expect(writes[0]?.icon).toBe('wallet')
       await expect(trigger).toHaveText('钱包')
       await expect(trigger).toBeDisabled()
