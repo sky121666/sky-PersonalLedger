@@ -1,8 +1,14 @@
 # Backup Scope
 
-## Full backup contract (v2.4)
+## Full backup contract (v2.8 / v2.9 / v2.10 / v2.11)
 
-CreateBackup currently emits FullBackupData version 2.4 through an explicit backup codec, independent
+CreateBackup emits FullBackupData version 2.8, or 2.9 when completed account-creation,
+template-application or lending-creation claims exist. When a transaction has spending-policy
+facts or a reminder has an explicit principal-spending default, it emits 2.10 instead, including
+when those facts belong only to soft-deleted rows. Budget revision or net worth decision facts
+require 2.11. Version selection finishes after debt, inventory, import and new fact capture so
+those collections cannot downgrade the resulting envelope.
+New exports use an explicit backup codec, independent
 of the business API model JSON. It contains the authenticated user's
 ledger data:
 
@@ -12,6 +18,184 @@ ledger data:
 - optional `repayment_requests` holding completed reminder/lending idempotency claims
 - notification preferences represented by the credential-free portable DTO
 - an explicit attachments value describing whether file data is included
+- complete budget revision and net worth decision histories when either exists (2.11)
+
+Version 2.9 adds `account_create`, `template_apply` and `lending_create` to `repayment_requests`.
+Their target IDs refer to accounts, transactions and lendings respectively, including soft-deleted targets. Claim ownership
+is rebound during restore, while key/payload hashes and target IDs remain unchanged. Replaying the
+same creation request returns the restored target instead of creating another financial effect;
+replaying a deleted target is rejected instead of reviving it.
+
+A 2.9 envelope must explicitly contain an array of `repayment_requests`, including at least one of
+these creation claims. Missing, null or empty claim collections are rejected before replacement.
+Duplicate operation/key scopes pointing to different targets are also rejected. This validates
+structural completeness, not authenticity against a deliberately rewritten backup. Do not edit
+or downgrade backup version labels. 2.9 retains 2.8 import fingerprints and the existing inventory,
+debt and attachment semantics; it adds no database schema migration. Older versions remain readable,
+but older application builds cannot restore 2.9 files.
+
+Version 2.10 preserves the new reminder-payment spending policy through explicit transaction and
+reminder DTOs. Every transaction, including legacy rows and tombstones, explicitly contains:
+
+- `spending_policy_version`: 0 for legacy or 1 for the new payment policy;
+- `spending_amount`: null for legacy, or an exact nonnegative decimal contribution for version 1;
+  zero is a recorded zero contribution and must not be omitted or converted to null;
+- `principal_spending_mode`: `repayment` or `on_payment` for version 1, empty for legacy;
+- `interest_spending_mode`: `new_expense` or `already_recorded` for version 1, empty for legacy.
+
+Every reminder explicitly contains its `principal_spending_mode`; empty retains an unconfirmed
+legacy default. Saving a nonempty reminder default requires 2.10 even before any new payment exists.
+For version 1 transactions, restore verifies the reminder-expense origin, payment account,
+nonnegative exact-cent amounts, principal-plus-interest equality, valid resolved modes and the stored
+contribution formula. It rejects managed-debt origins and unknown policy versions. The actual
+transaction amount, principal, interest, dates, categories, members, balances and rollback logs retain
+their original meanings. Export and restore never derive a new policy or recompute historical rows.
+
+2.10 retains 2.8 import fingerprints, optional complete inventory snapshots, inventory deletion
+evidence, managed-debt collections, attachments, tombstones and every 2.9 creation claim. It requires
+an explicit `repayment_requests` array and a nonnegative integer `repayment_request_count` equal to
+its length; zero requests are represented by `[]` and count 0. Missing/null arrays and missing or
+inconsistent counts fail before replacement. The count detects structural loss of claims, not
+authenticity against a deliberately rewritten file. Existing claim validation still rejects malformed
+hashes, duplicate scopes, missing targets and mixed ownership. Cross-user restore rebinds the owner
+while preserving key/payload hashes and all business IDs, including payment `AccountID` references.
+Same-key replay therefore uses the original request payload, before resolving a reminder's current
+default; changing that payload remains a conflict.
+
+Versions 2.1-2.9 cannot contain any new spending-policy field, even an explicit zero, empty string or
+null. Noncanonical aliases and duplicate spending-policy keys are rejected. Export also rejects
+relabelling data with new spending facts as an older version; unknown backup versions are rejected
+for both encoding and decoding. Genuine old backups retain version 0 and null contribution without
+backfilling. Upgrade an older application before restoring 2.10 rather than editing the version label.
+Restoring 2.10 requires the new application and spending-policy schema migration 15. Once that schema
+is installed, the schema guard rejects an older schema-14 binary; recovery uses a forward fix rather
+than simply replacing the executable with the old build.
+
+Version 2.8 preserves each transaction's original `import_fingerprint` (including soft-deleted
+transactions). It is either the original 64-character lowercase SHA-256 value or explicit null;
+missing fields, malformed values and duplicate fingerprints in the restored owner are rejected.
+No fingerprint is inferred from amounts, descriptions or the new owner. This retains the existing
+importer's same-file/same-row duplicate detection, not semantic deduplication of edited files.
+2.8 re-exports of old data may still contain null fingerprints; the UI warns about that gap.
+
+Versions 2.1–2.7 remain readable but do not promise import deduplication preservation. Old-format
+files that happen to include an unrecognized fingerprint are still treated as old backups. The
+restore UI warns before submission and the server returns warnings with the final result. No
+historical fingerprints or balances are automatically reconstructed. Older applications reject
+2.8: upgrade before restoring a new backup rather than relabelling its version.
+
+2.8 includes the debt collections added in 2.5. Inventory fields (2.6/2.7) remain a complete optional
+group: omission preserves target inventory, whereas an explicit empty snapshot replaces it. Existing
+inventory category-deletion evidence remains valid. These are unchanged inventory restore semantics.
+
+## Budget and net worth facts (v2.11)
+
+Version 2.11 adds two explicit, authoritative arrays, `budget_revisions` and
+`net_worth_decisions`. Both must be present, including an empty array for a collection with no
+facts. Missing or null collections are rejected. Either nonempty collection selects 2.11;
+exports without either retain their existing 2.8/2.9/2.10 selection. Version 2.11 inherits every
+2.10 spending, repayment claim/count, import, inventory, managed-debt, tombstone and attachment
+guarantee. It requires the application supporting migration 16's two new tables.
+
+`budget_revisions` records every append-only revision, not just the latest allowance. Its explicit
+DTO preserves `id`, `user_id`, `budget_id`, `revision`, `effective_month`, `legacy_trial_month`,
+`amount`, `alert_threshold`, `is_active` and `created_at`. Revision chains start at 1 and remain
+complete per budget identity. Effective months must be valid `YYYY-MM`; inactive rules can
+explicitly contain zero allowance, active rules require a positive allowance, and thresholds are
+1..100. Restore retains past and future months, same-month revisions, zero and false values.
+It does not require the latest revision to equal the legacy budget's amount: a future rule and
+the current legacy trial may intentionally differ.
+
+`legacy_trial_month` is explicit even when empty in the backup DTO. A nonempty value is permitted
+only on revision 1 and must be the month immediately before `effective_month`. The domain writes
+it for an existing legacy scope whose first recorded rule begins next month. Restore preserves
+that declaration and the original `Budget.Amount`/threshold; it never infers legacy status from
+timestamps, creates an earlier revision or grants a trial month to a new scope. The domain model's
+API `omitempty` tag does not remove this field from the backup contract.
+
+`net_worth_decisions` preserves every append-only revision per source, including
+`source_revision` and all three `represented_by_*` evidence fields. Source kinds are `lending`,
+`debt_plan` and `reminder`; representation additionally permits `account`. Decision values are
+`pending`, `include` and `represented`. Include/pending have explicit empty representation fields.
+Stored SHA-256 evidence remains opaque: stale values are valid history and are never regenerated
+from current balances. Missing historical sources or canonical targets remain missing and pending
+in the current read model; backup does not recreate them or turn their unknown values into zero.
+Their stored identities still cannot reference another owner's existing rows.
+
+Both new row schemas reject unknown fields, case/Go-name aliases, duplicate keys in either order,
+missing fields, nulls and wrong scalar types before replacement. Raw budget amounts must be exact
+decimal cents, so a positive or negative subcent value cannot be rounded into an accepted amount.
+This strictness is local to the new collections; genuine old-format amount rounding is unchanged.
+Versions 2.1-2.10 reject either new top-level key even with `[]`, null, zero or an empty string;
+aliases and duplicates are also rejected irrespective of where the version occurs. Encoding
+cannot relabel new facts as an older version, and unknown versions are rejected in both directions.
+
+Cross-user restore changes ownership and upload paths while preserving business IDs, revision
+numbers, effective/trial months, timestamps, decisions and their original evidence. The net worth
+domain uses explicit portable fingerprints of economic state; owner IDs, attachment owner paths
+and loaded associations must not invalidate an otherwise unchanged confirmation. Restore does
+not translate an old fingerprint to make it current. Current include/represented confirmations
+remain effective after a genuine cross-user round trip; stale or unavailable evidence stays pending.
+
+Financial replacement clears the target's budget revisions and net worth decisions even when
+restoring a genuine 2.1-2.10 file. Absence of historical facts in an old file must not silently merge
+with target facts. No migration, export or restore backfills history. Both new table deletions and
+insertions share the existing ledger/profile replacement transaction and attachment activation
+protocol. Invalid histories, ownership/ID conflicts or pre-commit insertion failures leave the
+target ledger, facts, profile and files unchanged. Post-commit attachment outcomes retain the
+existing committed/pending recovery contract.
+
+## Restore outcome and response-loss contract
+
+Web submits a stable UUID in `X-Restore-Operation-ID` and retains that identifier, filename and any
+explicit non-commit result in browser storage scoped to origin/API/user (never the backup contents).
+A repeat with the same ID and file returns its outcome
+without replaying replacement. Reusing the ID with another file is rejected. Legacy clients without
+the header remain accepted, but cannot reconcile a response they never received.
+
+`GET /restore/:operationID` is authenticated, user-scoped, no-store and read-only. It reports:
+
+- `not_committed`: the attempt was recorded and no ledger replacement committed;
+- `committed_pending`: ledger replacement committed, attachment finalization is not durably complete;
+- `completed`: replacement and any required attachment finalization completed;
+- `unknown`: no confirmed outcome is available; absence of a record is not proof that a request
+  still in transit will never arrive.
+
+The commitment marker is written in the same database transaction as replacement. Operational
+records use the existing SystemSetting table, keys no longer than 49 bytes, and are excluded from
+portable backups. No schema migration is required. Normal attachment finalization and startup
+recovery persist completion before another restore may replace that attachment generation. Merely
+seeing a generation file is not durable-completion evidence. These guarantees share the existing
+single-writer-instance requirement. Operation records are retained; retention/cleanup is not changed
+by this repair.
+
+After timeout/network loss, Web offers result reconciliation instead of resubmission. Closing or
+reloading retains the pending ID. An unknown or committed-pending result blocks a new restore in
+that browser/user until reconciled; no automatic file retry or paid/external operation is triggered.
+The same-origin tabs serialize claiming and clearing an operation with a short IndexedDB readwrite
+transaction; HTTP work is not held inside that transaction. IndexedDB is used on both HTTPS and LAN
+HTTP. If browser storage is unavailable, Web refuses to send a new restore. Error responses retain
+only a matching operation ID, state and textual warnings, never transport headers or credentials.
+An explicit validation rejection remains non-committed when reopening the dialog. Clearing browser
+storage, switching browser profiles or another device bypasses this local journal; it is not a global
+restore permission lock. Server-side same-ID replay protection still applies.
+
+## CSV and complete backups are different
+
+The current six-column CSV is a human-readable analysis export, not a round-trip backup. It does
+not contain transfer destinations, identities, attachments, debt relationships or the full state.
+Its amount remains the original transaction/payment amount: for example, a payment of principal
+1000 plus interest 20 exports 1020.00 even if only 20.00 contributes to spending. CSV does not carry
+the new policy version, contribution or modes; importing it cannot preserve those facts. Use a
+complete 2.10 or 2.11 JSON backup for that purpose. Budget rule and net worth confirmation histories
+require 2.11; CSV cannot preserve them.
+The transaction importer accepts income/expense rows and transfers with an explicit destination;
+it previews errors and refuses invalid commits. Thus a current exported transfer row cannot simply
+be imported back. Use complete JSON backup for restoring a ledger; use transaction import for
+validated external transaction rows. This repair clarifies the boundary without changing the CSV
+columns or pretending a partial export is a complete exchange format.
+
+## Ledger replacement semantics
 
 Restore replaces the user-owned ledger rows represented by the backup. Ownership is rebound to the
 authenticated target user, and stored upload references are remapped from source_user_id to that
@@ -164,7 +348,8 @@ test notification credentials separately on the target instance.
 - A manifest may contain at most 10,000 files. A relative path may contain at most 4 KiB,
   32 segments, and 255 bytes per segment.
 - Streaming JSON preflight allows at most 100,000 total collection records. Transactions,
-  account logs, notification logs and repayment requests are individually capped at 100,000; lending records at
+  account logs, notification logs, repayment requests, budget revisions and net worth decisions
+  are individually capped at 100,000; lending records at
   50,000; every other collection, including attachments, at 10,000. Backup creation applies the
   same preflight, so it cannot emit a file restore would reject.
 - Absolute paths, traversal, backslashes, NUL bytes, leading user-ID segments, Windows-reserved or
@@ -181,7 +366,7 @@ Full backups do not contain or overwrite:
 - refresh tokens
 - API-token rows, including hashes and prefixes
 - AI-provider configuration or encrypted API keys
-- internal AI-report ProviderRevision and transaction import fingerprints
+- internal AI-report ProviderRevision (original transaction import fingerprints are included in 2.8)
 - notification endpoints, webhook secrets or SMTP passwords
 - system-wide settings
 - another user's database rows or upload files

@@ -11,7 +11,7 @@ Node 26 不依赖内置 Corepack，可先安装对应版本的 pnpm：
     pnpm install --frozen-lockfile
     pnpm dev
 
-Web API 使用同源 /api/v1；Vite 开发服务器把 /api 代理到 http://localhost:8080。
+Web API 使用同源 `/api/v1`；本地唯一主环境由 Vite `30550` 代理到 Go API `30551`，详见 [开发预览](dev-preview.md)。
 
 非交互式脚本也必须使用项目版本，不能只依赖交互式 `.zshrc` 初始化 NVM。
 运行 `./scripts/check-toolchain-consistency.sh --runtime` 可同时核对实际 Node/pnpm；
@@ -50,7 +50,7 @@ resolver 或自动组件注册。Lucide 沿用原图标体系，包名迁移到�
     pnpm install --frozen-lockfile --strict-peer-dependencies
     pnpm test
     pnpm build
-    pnpm verify:bundle
+    pnpm verify:loading
     pnpm verify:brace-depth
     pnpm verify:attachments
     pnpm audit --prod --audit-level=high
@@ -58,6 +58,9 @@ resolver 或自动组件注册。Lucide 沿用原图标体系，包名迁移到�
     pnpm exec playwright install chromium firefox webkit
     cd ..
     ./scripts/verify-web-e2e.sh
+
+本地浏览器回归复用 `30550`，使用[加载与缓存检查](web-loading.md)中的只读命令。
+`scripts/verify-web-e2e.sh` 会启动临时后端，仅用于 CI 或明确批准的独立演练。
 
 Vitest 只执行 `src/**/*.test.ts`；应用、Node 工具配置、测试代码分别设置 TypeScript
 类型环境。`pnpm build` 同时检查应用和测试类型。配置编译产物写入 `node_modules/.cache/tsc`。

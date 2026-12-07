@@ -49,10 +49,13 @@ pnpm --dir web audit --prod --audit-level=high
 pnpm --dir web audit --audit-level=moderate
 pnpm --dir web test
 pnpm --dir web build
-pnpm --dir web verify:bundle
+pnpm --dir web verify:loading
 pnpm --dir web verify:attachments
 ./scripts/verify-web-e2e.sh
 ```
+
+其中真实后端 E2E 脚本会启动临时实例，适用于 CI 或明确批准的独立演练；
+当前本地主环境的只读浏览器检查见[加载与缓存检查](web-loading.md)。
 
 生产依赖审计与包含构建依赖的完整审计分别报告，以当次命令结果为准。通过审计不等于
 所有安全风险均被排除；版本锁定、真实消费链检查、浏览器回归和隔离 Docker 构建仍是

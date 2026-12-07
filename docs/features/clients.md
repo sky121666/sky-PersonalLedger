@@ -12,9 +12,12 @@ Web 是 Vue 3 + TypeScript + Vite 应用：
 
     pnpm test
     pnpm build
-    pnpm verify:bundle
+    pnpm verify:loading
     cd ..
     ./scripts/verify-web-e2e.sh
+
+以上真实后端 E2E 脚本会启动临时实例，适用于 CI 或明确批准的独立演练。
+当前本地开发使用 `30550` 主环境，浏览器只读回归见[加载与缓存检查](../development/web-loading.md)。
 
 Web E2E 会启动隔离 Go 后端和临时 SQLite，覆盖登录、错误密码、交易新增/编辑/删除，以及移动视口主导航和快速记账。另用受控 API 响应覆盖账户/明细加载失败与重试、AI Provider 编辑、延迟生成、报告选择保持和过期刷新；这些用例不连接真实 AI 供应商。
 

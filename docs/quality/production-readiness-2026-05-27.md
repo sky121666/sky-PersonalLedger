@@ -62,6 +62,8 @@ runtime smoke remain tag-workflow evidence and are not claimed by this pre-tag s
 | Final release gate | Docker/Web has source and published phases; signed-mobile retains artifact/device/accessibility requirements | SCOPE-AWARE | `RELEASE_SCOPE=docker-web RELEASE_PHASE=source STRICT_FINAL_RELEASE=1 ./scripts/check-final-release-gates.sh` |
 | Local final acceptance gate | Source readiness plus strict local-only proof while external release evidence is deferred | PASS 2026-08-24 | `LOCAL_FINAL_RELEASE=1 ./scripts/check-final-release-gates.sh` |
 
+> 2026-10-28：Web 已取消全站体积硬上限与体积报告，当前加载检查见 [Web 加载与缓存](../development/web-loading.md)。上表历史 PASS 不代表这次未提交源码已通过发布验收。
+
 ## Docker/Web Release Completion Definition
 
 v1.0.9 is complete for its declared Docker/Web scope only when all of these are true:
