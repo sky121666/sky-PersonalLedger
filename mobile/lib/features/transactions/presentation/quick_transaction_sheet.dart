@@ -7,6 +7,7 @@ import 'quick_transaction_page.dart';
 Future<void> showQuickTransactionSheet(
   BuildContext context, {
   TransactionItem? transaction,
+  String heroScope = 'default',
   WidgetBuilder? builder,
 }) {
   return showModalBottomSheet<void>(
@@ -22,6 +23,10 @@ Future<void> showQuickTransactionSheet(
     ),
     builder: (context) =>
         builder?.call(context) ??
-        QuickTransactionPage(embedded: true, editingTransaction: transaction),
+        QuickTransactionPage(
+          embedded: true,
+          editingTransaction: transaction,
+          heroScope: heroScope,
+        ),
   );
 }

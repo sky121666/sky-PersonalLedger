@@ -14,7 +14,7 @@ RUN pnpm run build
 # ============================================
 # Stage 2: 构建后端
 # ============================================
-FROM golang:1.26.10-alpine3.24@sha256:27f2d3b83cfc5803c8078f8e730af0f7c431bf067afaec8f60a36fb763187cba AS backend-builder
+FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS backend-builder
 
 WORKDIR /app/backend
 

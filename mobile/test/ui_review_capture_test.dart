@@ -537,7 +537,10 @@ class _FakeHomeRepository implements home_data.HomeRepository {
 
 class _FakeTransactionRepository implements TransactionRepository {
   @override
-  Future<void> batchDelete(List<String> ids, {Map<String, String>? expectedRevisions}) async {}
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {}
 
   @override
   Future<TransactionItem> create(TransactionFormData form) async {

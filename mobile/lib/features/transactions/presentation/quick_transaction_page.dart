@@ -26,11 +26,13 @@ class QuickTransactionPage extends ConsumerStatefulWidget {
   const QuickTransactionPage({
     this.editingTransaction,
     this.embedded = false,
+    this.heroScope = 'default',
     super.key,
   });
 
   final TransactionItem? editingTransaction;
   final bool embedded;
+  final String heroScope;
 
   @override
   ConsumerState<QuickTransactionPage> createState() =>
@@ -153,6 +155,7 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
                     Hero(
                       tag: quickTransactionHeroTag(
                         widget.editingTransaction!.id,
+                        scope: widget.heroScope,
                       ),
                       child: IconBadge(
                         icon: Icons.receipt_long_outlined,

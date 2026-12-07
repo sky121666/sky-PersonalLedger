@@ -1056,7 +1056,10 @@ class _FakeTransactionRepository implements TransactionRepository {
   Completer<void>? createGate;
 
   @override
-  Future<void> batchDelete(List<String> ids, {Map<String, String>? expectedRevisions}) async {}
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {}
 
   @override
   Future<List<LedgerAccount>> listAccounts() async {

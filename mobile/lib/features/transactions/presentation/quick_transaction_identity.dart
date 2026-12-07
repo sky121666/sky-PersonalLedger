@@ -1,3 +1,6 @@
-/// The row and the expanded form share one Hero identity for the transaction.
-String quickTransactionHeroTag(String transactionId) =>
-    'quick-transaction-$transactionId';
+/// The row and the expanded form share one Hero identity per list scope so
+/// IndexedStack branches displaying the same transaction never share a tag.
+String quickTransactionHeroTag(
+  String transactionId, {
+  String scope = 'default',
+}) => 'quick-transaction-$scope-$transactionId';

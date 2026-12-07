@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/network/idempotency_key.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../accounts/application/account_controller.dart';
 import '../../accounts/data/account.dart';
@@ -51,9 +52,11 @@ class LendingRepository {
   }
 
   Future<LendingItem?> create(CreateLendingRequest request) {
+    final data = request.toJson();
+    data.putIfAbsent('idempotency_key', newIdempotencyKey);
     return _apiClient.post<LendingItem>(
       '/lendings',
-      data: request.toJson(),
+      data: data,
       fromJsonT: LendingItem.fromJson,
     );
   }
@@ -383,6 +386,7 @@ class CreateLendingRequest {
     this.remark = '',
     this.evidence = '',
     this.createTransaction = false,
+    this.idempotencyKey,
   });
 
   final LendingType type;
@@ -397,9 +401,12 @@ class CreateLendingRequest {
   final String remark;
   final String evidence;
   final bool createTransaction;
+  final String? idempotencyKey;
 
   Map<String, dynamic> toJson() {
     return {
+      if (idempotencyKey != null && idempotencyKey!.isNotEmpty)
+        'idempotency_key': idempotencyKey,
       'type': type.value,
       'contact_name': contactName,
       'principal': principal,

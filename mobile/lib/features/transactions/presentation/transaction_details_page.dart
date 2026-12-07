@@ -195,7 +195,11 @@ class _TransactionDetailsPageState
             isLast: itemIndex == state.items.length - 1,
             selectionMode: _selectedIds.isNotEmpty,
             selected: _selectedIds.contains(item.id),
-            onTap: () => showQuickTransactionSheet(context, transaction: item),
+            onTap: () => showQuickTransactionSheet(
+              context,
+              transaction: item,
+              heroScope: 'transactions',
+            ),
             onSelectionToggle: () => _toggleSelection(item.id),
             onDelete: () => _confirmDelete(item),
           );
@@ -1034,7 +1038,10 @@ class _TransactionListTileState extends ConsumerState<_TransactionListTile> {
                             item.isManagedTransaction
                                 ? transactionIcon
                                 : Hero(
-                                    tag: quickTransactionHeroTag(item.id),
+                                    tag: quickTransactionHeroTag(
+                                      item.id,
+                                      scope: 'transactions',
+                                    ),
                                     child: transactionIcon,
                                   ),
                           const SizedBox(width: 9),

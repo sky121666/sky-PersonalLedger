@@ -380,7 +380,11 @@ class _HomeTransactionRow extends StatelessWidget {
       key: ValueKey('home-transaction-${item.id}'),
       onTap: item.isManagedTransaction
           ? null
-          : () => showQuickTransactionSheet(context, transaction: item),
+          : () => showQuickTransactionSheet(
+              context,
+              transaction: item,
+              heroScope: 'home',
+            ),
       borderRadius: BorderRadius.circular(12),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
@@ -394,7 +398,7 @@ class _HomeTransactionRow extends StatelessWidget {
                   item.isManagedTransaction
                       ? transactionIcon
                       : Hero(
-                          tag: quickTransactionHeroTag(item.id),
+                          tag: quickTransactionHeroTag(item.id, scope: 'home'),
                           child: transactionIcon,
                         ),
                   const SizedBox(width: 10),

@@ -75,16 +75,24 @@ void main() {
   testWidgets('AnimatedMoneyText handles non-finite amounts without looping', (
     tester,
   ) async {
-    for (final value in [double.nan, double.infinity, double.negativeInfinity]) {
+    for (final value in [
+      double.nan,
+      double.infinity,
+      double.negativeInfinity,
+    ]) {
       await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: AnimatedMoneyText(amount: value))),
+        MaterialApp(
+          home: Scaffold(body: AnimatedMoneyText(amount: value)),
+        ),
       );
       await tester.pump();
       expect(find.text('—'), findsOneWidget);
 
       // Rebuilding with NaN/Infinity again must stay settled with zero active frames.
       await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: AnimatedMoneyText(amount: value))),
+        MaterialApp(
+          home: Scaffold(body: AnimatedMoneyText(amount: value)),
+        ),
       );
       expect(tester.binding.hasScheduledFrame, isFalse);
       expect(find.text('—'), findsOneWidget);
@@ -119,7 +127,9 @@ void main() {
 
     for (final next in [50.0, 120.0, 80.0, 999.99]) {
       await tester.pumpWidget(
-        MaterialApp(home: Scaffold(body: AnimatedMoneyText(amount: next))),
+        MaterialApp(
+          home: Scaffold(body: AnimatedMoneyText(amount: next)),
+        ),
       );
       await tester.pump(const Duration(milliseconds: 40));
     }
