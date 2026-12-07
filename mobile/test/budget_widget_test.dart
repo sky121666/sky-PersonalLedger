@@ -71,19 +71,24 @@ void main() {
       expect(find.text('餐饮'), findsOneWidget);
     });
 
-    testWidgets('保存总预算时提交金额和提醒阈值', (tester) async {
+    testWidgets('确认本月生效后提交总预算版本、金额和提醒阈值', (tester) async {
       final budgetRepository = _FakeBudgetRepository();
       await _pumpPage(tester, budgetRepository);
 
       await tester.tap(find.byKey(const ValueKey('budget-total-edit')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '3500');
+      await _chooseCurrentMonth(tester);
       await tester.tap(find.widgetWithText(FilledButton, '保存预算'));
       await tester.pumpAndSettle();
+      await _confirmRevision(tester);
 
-      expect(budgetRepository.setTotalCalls, hasLength(1));
-      expect(budgetRepository.setTotalCalls.single.amount, 3500);
-      expect(budgetRepository.setTotalCalls.single.alertThreshold, 80);
+      expect(budgetRepository.revisionCalls, hasLength(1));
+      expect(budgetRepository.revisionCalls.single.amount, 3500);
+      expect(budgetRepository.revisionCalls.single.alertThreshold, 80);
+      expect(budgetRepository.revisionCalls.single.effectiveMonth, '2026-11');
+      expect(budgetRepository.revisionCalls.single.expectedRevision, 0);
+      expect(budgetRepository.setTotalCalls, isEmpty);
     });
 
     testWidgets('添加分类预算时使用尚未设置预算的支出分类', (tester) async {
@@ -93,15 +98,16 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('budget-category-add')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '500');
+      await _chooseCurrentMonth(tester);
       await tester.tap(find.widgetWithText(FilledButton, '保存预算'));
       await tester.pumpAndSettle();
+      await _confirmRevision(tester);
 
-      expect(budgetRepository.setCategoryCalls, hasLength(1));
-      expect(
-        budgetRepository.setCategoryCalls.single.categoryId,
-        'cat-traffic',
-      );
-      expect(budgetRepository.setCategoryCalls.single.amount, 500);
+      expect(budgetRepository.revisionCalls, hasLength(1));
+      expect(budgetRepository.revisionCalls.single.categoryId, 'cat-traffic');
+      expect(budgetRepository.revisionCalls.single.amount, 500);
+      expect(budgetRepository.revisionCalls.single.expectedRevision, 0);
+      expect(budgetRepository.setCategoryCalls, isEmpty);
     });
 
     testWidgets('添加成员预算时提交成员范围', (tester) async {
@@ -119,15 +125,19 @@ void main() {
         findsOneWidget,
       );
       await tester.enterText(find.byType(TextFormField), '900');
+      await _chooseCurrentMonth(tester);
       await tester.tap(find.widgetWithText(FilledButton, '保存预算'));
       await tester.pumpAndSettle();
+      await _confirmRevision(tester);
 
-      expect(budgetRepository.setTotalCalls, hasLength(1));
-      expect(budgetRepository.setTotalCalls.single.amount, 900);
-      expect(budgetRepository.setTotalCalls.single.memberId, 'member-family');
+      expect(budgetRepository.revisionCalls, hasLength(1));
+      expect(budgetRepository.revisionCalls.single.amount, 900);
+      expect(budgetRepository.revisionCalls.single.memberId, 'member-family');
+      expect(budgetRepository.revisionCalls.single.categoryId, '');
+      expect(budgetRepository.setTotalCalls, isEmpty);
     });
 
-    testWidgets('删除分类预算前需要确认', (tester) async {
+    testWidgets('停用分类预算须选月份并确认，历史预算不删除', (tester) async {
       final budgetRepository = _FakeBudgetRepository();
       await _pumpPage(tester, budgetRepository);
 
@@ -147,12 +157,17 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(deleteButton);
       await tester.pumpAndSettle();
-      expect(find.text('删除「餐饮」？'), findsOneWidget);
-      expect(find.text('预算记录将移除。'), findsNothing);
-      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      expect(find.text('停用餐饮预算'), findsOneWidget);
+      await _chooseCurrentMonth(tester);
+      await tester.tap(find.widgetWithText(FilledButton, '停用预算'));
       await tester.pumpAndSettle();
+      await _confirmRevision(tester, stopping: true);
 
-      expect(budgetRepository.deleteCalls, ['budget-food']);
+      expect(budgetRepository.deleteCalls, isEmpty);
+      expect(budgetRepository.revisionCalls, hasLength(1));
+      expect(budgetRepository.revisionCalls.single.isActive, isFalse);
+      expect(budgetRepository.revisionCalls.single.categoryId, 'cat-food');
+      expect(budgetRepository.revisionCalls.single.effectiveMonth, '2026-11');
     });
 
     testWidgets('加载失败时展示错误并可重试', (tester) async {
@@ -254,11 +269,13 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('budget-total-edit')));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextFormField), '3500');
+      await _chooseCurrentMonth(tester);
       await tester.tap(find.widgetWithText(FilledButton, '保存预算'));
       await tester.pumpAndSettle();
+      await _confirmRevision(tester);
 
-      expect(budgetRepository.setTotalCalls, hasLength(1));
-      expect(budgetRepository.setTotalCalls.single.amount, 3500);
+      expect(budgetRepository.revisionCalls, hasLength(1));
+      expect(budgetRepository.revisionCalls.single.amount, 3500);
       expect(find.text('预算保存失败'), findsOneWidget);
       expect(find.text('总预算已保存'), findsNothing);
       expect(find.text('¥1,800.00'), findsAtLeastNWidgets(1));
@@ -278,6 +295,23 @@ void main() {
       expect(surfaces.length, greaterThanOrEqualTo(1));
     });
   });
+}
+
+Future<void> _chooseCurrentMonth(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('budget-effective-month')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('本月（2026-11）').last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _confirmRevision(
+  WidgetTester tester, {
+  bool stopping = false,
+}) async {
+  await tester.tap(
+    find.widgetWithText(FilledButton, stopping ? '确认停用' : '确认生效'),
+  );
+  await tester.pumpAndSettle();
 }
 
 Future<void> _pumpPage(
@@ -341,6 +375,13 @@ Future<void> _pumpPage(
 
 class _FakeBudgetRepository implements BudgetRepository {
   BudgetListResponse budgetList = const BudgetListResponse(
+    metadata: BudgetMetadata(
+      contractVersion: 1,
+      month: '2026-11',
+      currentMonth: '2026-11',
+      nextMonth: '2026-12',
+      monthTimezone: 'Local',
+    ),
     totalBudget: BudgetItem(
       id: 'total',
       categoryId: null,
@@ -386,6 +427,22 @@ class _FakeBudgetRepository implements BudgetRepository {
   final List<_SetTotalCall> setTotalCalls = [];
   final List<_SetCategoryCall> setCategoryCalls = [];
   final List<String> deleteCalls = [];
+  final List<BudgetRevisionRequest> revisionCalls = [];
+
+  @override
+  Future<BudgetRevision> saveRevision(BudgetRevisionRequest request) async {
+    revisionCalls.add(request);
+    if (setTotalError != null) throw StateError(setTotalError!);
+    return BudgetRevision(
+      id: 'revision-1',
+      budgetId: 'synthetic-budget',
+      revision: 1,
+      effectiveMonth: request.effectiveMonth,
+      amount: request.amount,
+      alertThreshold: request.alertThreshold,
+      isActive: request.isActive,
+    );
+  }
 
   @override
   Future<void> deleteBudget(String id) async {

@@ -1,13 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/theme/motion_tokens.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
+import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
+import '../../../core/network/api_exception.dart';
 import '../../attachments/data/attachment_cleanup.dart';
 import '../../attachments/data/attachment_models.dart';
 import '../../attachments/data/attachment_repository.dart';
@@ -16,6 +19,7 @@ import '../../family/data/family_repository.dart';
 import '../application/ledger_refresh.dart';
 import '../data/transaction_models.dart';
 import '../data/transaction_repository.dart';
+import 'quick_transaction_identity.dart';
 import 'widgets/quick_transaction_pickers.dart';
 
 class QuickTransactionPage extends ConsumerStatefulWidget {
@@ -56,13 +60,20 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
   List<AttachmentUploadProgress> _uploadProgress = const [];
   Set<String> _originalAttachmentPaths = const <String>{};
   String? _persistedTransactionId;
+  String _persistedRevision = '';
   TransactionFormData? _persistedCoreFormData;
+  TransactionItem? _persistedCoreTransaction;
+  ({String revision, String images})? _pendingAttachmentWrite;
+  bool _attachmentResponseUnknown = false;
   String _persistedAttachmentImages = '[]';
   bool _attachmentRetryPending = false;
   bool _allowAttachmentRetryDismissal = false;
   bool _dismissalPromptOpen = false;
   final Set<String> _selectedTags = {};
   bool _loading = true;
+  bool _detailReady = false;
+  bool _revisionConflict = false;
+  bool _reloadPromptOpen = false;
   bool _submitting = false;
   bool _showMoreOptions = false;
   bool _showCustomTagInput = false;
@@ -74,6 +85,11 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
 
   bool get _isEditing => widget.editingTransaction != null;
   bool get _isEmbedded => widget.embedded;
+  bool get _fieldsLocked =>
+      _submitting ||
+      _attachmentRetryPending ||
+      _revisionConflict ||
+      !_detailReady;
 
   /// 初始化交易表单基础数据。
   @override
@@ -133,6 +149,20 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
               const SizedBox(height: 6),
               Row(
                 children: [
+                  if (_isEditing) ...[
+                    Hero(
+                      tag: quickTransactionHeroTag(
+                        widget.editingTransaction!.id,
+                      ),
+                      child: IconBadge(
+                        icon: Icons.receipt_long_outlined,
+                        color: Theme.of(context).colorScheme.primary,
+                        size: 30,
+                        iconSize: 16,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                  ],
                   Expanded(
                     child: Text(
                       _isEditing ? '编辑交易' : '记一笔',
@@ -286,10 +316,100 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
   }
 
   Widget _buildErrorSurface() {
-    return PremiumSurface(
-      accentColor: Theme.of(context).colorScheme.error,
-      child: Text(_errorMessage!),
+    return Semantics(
+      liveRegion: true,
+      container: true,
+      child: PremiumSurface(
+        accentColor: Theme.of(context).colorScheme.error,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(_errorMessage!),
+            if (_revisionConflict || !_detailReady)
+              TextButton(
+                onPressed: _submitting ? null : _reloadTransaction,
+                style: TextButton.styleFrom(minimumSize: const Size(44, 44)),
+                child: const Text('重新读取交易'),
+              ),
+          ],
+        ),
+      ),
     );
+  }
+
+  Future<void> _reloadTransaction() async {
+    if (_submitting || _reloadPromptOpen) return;
+    if (!_detailReady) {
+      setState(() => _loading = true);
+      await _initializeForm();
+      return;
+    }
+    setState(() => _submitting = true);
+    try {
+      final latest = await ref
+          .read(transactionRepositoryProvider)
+          .getById(_persistedTransactionId!);
+      if (latest.editVersion.isEmpty) {
+        throw const FormatException('交易详情缺少版本');
+      }
+      if (!mounted) return;
+      _reloadPromptOpen = true;
+      setState(() => _submitting = false);
+      final replaceDraft = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('最新交易'),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SelectableText(
+                  '金额：${latest.amount.toStringAsFixed(2)}\n'
+                  '备注：${latest.remark}\n'
+                  '附件：${decodeAttachmentPaths(latest.images).map((path) => LedgerAttachment.fromPath(path).filename).join('、')}',
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  '当前草稿和上传成果仍保留。选择重新编辑会放弃当前草稿及待确认请求，完整载入最新交易；不会删除已上传文件。',
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('保留草稿'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('放弃草稿并重新编辑'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || replaceDraft != true) return;
+      setState(() {
+        _applyTransaction(latest);
+        _persistedCoreTransaction = null;
+        _persistedCoreFormData = null;
+        _pendingAttachmentWrite = null;
+        _attachmentResponseUnknown = false;
+        _pendingAttachmentFiles = const [];
+        _uploadProgress = const [];
+        _attachmentRetryPending = false;
+        _allowAttachmentRetryDismissal = false;
+        _revisionConflict = false;
+        _errorMessage = null;
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _errorMessage = '重新读取交易失败，草稿和已上传附件保持不变。');
+      }
+    } finally {
+      _reloadPromptOpen = false;
+      if (mounted) setState(() => _submitting = false);
+    }
   }
 
   List<Widget> _quickTransactionRows({required bool includeSaveButton}) {
@@ -298,17 +418,22 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
         _buildErrorSurface(),
         const SizedBox(height: 12),
       ],
-      _buildPrimaryAmountSection(),
+      _lockFields(_buildPrimaryAmountSection()),
       const SizedBox(height: 8),
-      _buildRequiredPickersSection(),
+      _lockFields(_buildRequiredPickersSection()),
       const SizedBox(height: 8),
-      _buildOptionalFieldsSection(),
+      _lockFields(_buildOptionalFieldsSection()),
       if (includeSaveButton) ...[
         const SizedBox(height: 12),
         _buildSaveButton(),
       ],
     ];
   }
+
+  Widget _lockFields(Widget child) => AbsorbPointer(
+    absorbing: _fieldsLocked,
+    child: ExcludeFocus(excluding: _fieldsLocked, child: child),
+  );
 
   Widget _buildPrimaryAmountSection() {
     final colorScheme = Theme.of(context).colorScheme;
@@ -325,6 +450,7 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
           TextFormField(
             key: const ValueKey('transaction-amount'),
             controller: _amountController,
+            readOnly: _fieldsLocked,
             autofocus: false,
             decoration: InputDecoration(
               labelText: '金额',
@@ -423,6 +549,7 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
                     TextFormField(
                       key: const ValueKey('transaction-remark'),
                       controller: _remarkController,
+                      readOnly: _fieldsLocked,
                       decoration: _fieldDecoration(
                         labelText: '备注',
                         icon: Icons.notes_outlined,
@@ -436,7 +563,7 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
                       attachments: _attachments,
                       pendingFiles: _pendingAttachmentFiles,
                       uploadProgress: _uploadProgress,
-                      enabled: !_submitting,
+                      enabled: !_fieldsLocked,
                       onAttachmentsChanged: (attachments) {
                         setState(() => _attachments = attachments);
                       },
@@ -457,7 +584,9 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
   Widget _buildSaveButton() {
     return FilledButton(
       key: const ValueKey('transaction-save'),
-      onPressed: _submitting ? null : _submit,
+      onPressed: _submitting || !_detailReady || _revisionConflict
+          ? null
+          : _submit,
       style: FilledButton.styleFrom(
         minimumSize: const Size.fromHeight(50),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -847,32 +976,12 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
   }
 
   Future<void> _initializeForm() async {
-    final transaction = widget.editingTransaction;
-    if (transaction != null) {
-      _persistedTransactionId = transaction.id;
-      _type = transaction.type;
-      _amountController.text = transaction.amount.toStringAsFixed(2);
-      _remarkController.text = transaction.remark;
-      _transactionDate = transaction.transactionDate;
-      _accountId = transaction.accountId;
-      _toAccountId = transaction.toAccountId;
-      _categoryId = transaction.categoryId;
-      _memberId = transaction.memberId;
-      _paidByMemberId = transaction.paidByMemberId;
-      _paidByMemberChosen = true;
-      _selectedTags.addAll(transaction.tags);
-      final attachmentPaths = decodeAttachmentPaths(transaction.images);
-      _originalAttachmentPaths = attachmentPaths.toSet();
-      _attachments = attachmentPaths.map(LedgerAttachment.fromPath).toList();
-      _persistedAttachmentImages = encodeAttachmentPaths(attachmentPaths);
-      _showMoreOptions = false;
-    }
-
     try {
       final repository = ref.read(transactionRepositoryProvider);
       final results = await Future.wait([
         repository.listAccounts(),
         repository.listCategories(),
+        if (_isEditing) repository.getById(widget.editingTransaction!.id),
       ]);
       if (!mounted) {
         return;
@@ -880,9 +989,18 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
 
       final accounts = results[0] as List<LedgerAccount>;
       final categories = results[1] as List<LedgerCategory>;
+      if (_isEditing) {
+        final detail = results[2] as TransactionItem;
+        if (detail.editVersion.isEmpty) {
+          throw const FormatException('交易详情缺少版本');
+        }
+        _applyTransaction(detail);
+      }
       setState(() {
         _accounts = accounts;
         _categories = categories;
+        _detailReady = true;
+        _errorMessage = null;
         _accountId ??= _accounts.isNotEmpty ? _accounts.first.id : null;
         _loading = false;
       });
@@ -892,10 +1010,32 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
         return;
       }
       setState(() {
-        _errorMessage = '记账信息加载失败';
+        _errorMessage = _isEditing ? '无法读取交易最新版本，请重新读取后编辑' : '记账信息加载失败';
         _loading = false;
       });
     }
+  }
+
+  void _applyTransaction(TransactionItem transaction) {
+    _persistedTransactionId = transaction.id;
+    _persistedRevision = transaction.editVersion;
+    _type = transaction.type;
+    _amountController.text = transaction.amount.toStringAsFixed(2);
+    _remarkController.text = transaction.remark;
+    _transactionDate = transaction.transactionDate;
+    _accountId = transaction.accountId;
+    _toAccountId = transaction.toAccountId;
+    _categoryId = transaction.categoryId;
+    _memberId = transaction.memberId;
+    _paidByMemberId = transaction.paidByMemberId;
+    _paidByMemberChosen = true;
+    _selectedTags
+      ..clear()
+      ..addAll(transaction.tags);
+    final paths = decodeAttachmentPaths(transaction.images);
+    _originalAttachmentPaths = paths.toSet();
+    _attachments = paths.map(LedgerAttachment.fromPath).toList();
+    _persistedAttachmentImages = encodeAttachmentPaths(paths);
   }
 
   Future<void> _ensureSecondaryDataLoaded() async {
@@ -934,9 +1074,13 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_submitting ||
+        !_detailReady ||
+        _revisionConflict ||
+        !_formKey.currentState!.validate()) {
       return;
     }
+    FocusScope.of(context).unfocus();
     setState(() {
       _submitting = true;
       _errorMessage = null;
@@ -951,20 +1095,14 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
     final isAttachmentRetry =
         _attachmentRetryPending && _persistedTransactionId != null;
     var coreSaveSucceeded = isAttachmentRetry;
-    var retryCoreSaveAttempted = false;
-    var retryCoreSaveSucceeded = false;
     try {
       final repository = ref.read(transactionRepositoryProvider);
       late final String transactionId;
       if (isAttachmentRetry) {
         transactionId = _persistedTransactionId!;
-        if (!_matchesPersistedCoreForm(formData)) {
-          retryCoreSaveAttempted = true;
-          await repository.update(transactionId, formData);
-          retryCoreSaveSucceeded = true;
-          _persistedCoreFormData = formData;
-          _persistedAttachmentImages = formData.images;
-          ref.invalidateLedgerMutationViews();
+        // Settle the exact uncertain request before uploading any remaining file.
+        if (_pendingAttachmentWrite != null) {
+          await _persistAttachmentTarget(repository);
         }
       } else {
         final savedTransaction = _persistedTransactionId == null
@@ -972,10 +1110,19 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
             : await repository.update(_persistedTransactionId!, formData);
         transactionId = savedTransaction.id;
         _persistedTransactionId = transactionId;
-        _persistedCoreFormData = formData;
-        _persistedAttachmentImages = formData.images;
+        _persistedRevision = savedTransaction.editVersion;
+        _persistedCoreTransaction = savedTransaction;
+        _persistedCoreFormData = TransactionFormData.fromTransaction(
+          savedTransaction,
+        );
+        _persistedAttachmentImages = encodeAttachmentPaths(
+          decodeAttachmentPaths(savedTransaction.images),
+        );
         coreSaveSucceeded = true;
         ref.invalidateLedgerMutationViews();
+      }
+      if (_persistedRevision.isEmpty) {
+        throw const ApiException(message: '交易响应缺少版本', code: 42801);
       }
 
       final uploadResult = await _uploadPendingAttachments(transactionId);
@@ -992,14 +1139,12 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
       final attachmentImages = encodeAttachmentPaths(
         allAttachments.map((item) => item.path).toList(),
       );
-      // A previous metadata request may have committed even if its response
-      // was lost. Every attachment retry must therefore write the current
-      // target state, including when the user removed an uncertain upload and
-      // the local value happens to match the last confirmed baseline.
-      if (isAttachmentRetry || attachmentImages != _persistedAttachmentImages) {
-        await repository.updateAttachments(transactionId, attachmentImages);
-        _persistedAttachmentImages = attachmentImages;
-        ref.invalidateLedgerMutationViews();
+      if (attachmentImages != _persistedAttachmentImages) {
+        _pendingAttachmentWrite = (
+          revision: _persistedRevision,
+          images: attachmentImages,
+        );
+        await _persistAttachmentTarget(repository);
       }
       if (uploadResult.failedFiles.isNotEmpty) {
         _showAttachmentRetryMessage(
@@ -1028,10 +1173,34 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
       }
     } catch (error) {
       if (mounted) {
-        if (retryCoreSaveAttempted && !retryCoreSaveSucceeded) {
-          _showAttachmentRetryMessage('原交易已保存，但本次表单修改未保存。请再次重试附件。');
+        if (error is ApiException &&
+            (error.code == 40914 ||
+                error.code == 42801 ||
+                error.statusCode == 404)) {
+          setState(() {
+            _revisionConflict = true;
+            _attachmentRetryPending = coreSaveSucceeded;
+            _errorMessage = error.statusCode == 404
+                ? '交易已不可用。草稿和已上传附件已保留，请重新读取交易。'
+                : error.code == 42801
+                ? '缺少交易版本。草稿和已上传附件已保留，请重新读取交易。'
+                : '交易已被其他操作修改。草稿和已上传附件已保留，请重新读取交易。';
+          });
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(_errorMessage!),
+                action: SnackBarAction(
+                  label: '重新读取',
+                  onPressed: _reloadTransaction,
+                ),
+              ),
+            );
         } else if (coreSaveSucceeded && _persistedTransactionId != null) {
-          _showAttachmentRetryMessage('交易已保存，但附件信息同步失败。请点击“重试附件”，不会重复创建交易。');
+          _showAttachmentRetryMessage(
+            '交易已保存，但附件信息同步失败。表单已锁定，请点击“重试附件”确认原请求，不会重复创建交易或上传成功文件。',
+          );
         } else {
           setState(() {
             _errorMessage = _isEditing ? '交易保存失败' : '记账失败';
@@ -1042,6 +1211,50 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
       if (mounted) {
         setState(() => _submitting = false);
       }
+    }
+  }
+
+  Future<void> _persistAttachmentTarget(
+    TransactionRepository repository,
+  ) async {
+    final pending = _pendingAttachmentWrite!;
+    final mayConfirm = _attachmentResponseUnknown;
+    TransactionItem confirmed;
+    try {
+      try {
+        confirmed = await repository.updateAttachments(
+          _persistedTransactionId!,
+          pending.images,
+          expectedRevision: pending.revision,
+        );
+      } on ApiException catch (error) {
+        if (error.code != 40914 || !mayConfirm) rethrow;
+        // A GET can confirm the submitted state, never rebase an old draft.
+        confirmed = await repository.getById(_persistedTransactionId!);
+        final savedCore = _persistedCoreTransaction!;
+        if (confirmed.id != savedCore.id ||
+            !mapEquals(confirmed.coreSnapshot, savedCore.coreSnapshot) ||
+            !_matchesPersistedCoreForm(
+              TransactionFormData.fromTransaction(confirmed),
+            ) ||
+            encodeAttachmentPaths(decodeAttachmentPaths(confirmed.images)) !=
+                pending.images) {
+          rethrow;
+        }
+      }
+      if (confirmed.id != _persistedTransactionId ||
+          confirmed.editVersion.isEmpty) {
+        throw const FormatException('附件响应缺少交易或版本');
+      }
+      _persistedRevision = confirmed.editVersion;
+      _persistedAttachmentImages = pending.images;
+      _pendingAttachmentWrite = null;
+      _attachmentResponseUnknown = false;
+      ref.invalidateLedgerMutationViews();
+    } catch (_) {
+      // Retain both values even when the response was lost after commit.
+      _attachmentResponseUnknown = true;
+      rethrow;
     }
   }
 
@@ -1058,6 +1271,9 @@ class _QuickTransactionPageState extends ConsumerState<QuickTransactionPage> {
       tags: _selectedTags.toList(),
       memberId: _memberId,
       paidByMemberId: _paidByMemberId,
+      expectedRevision: _persistedTransactionId == null
+          ? null
+          : _persistedRevision,
     );
   }
 

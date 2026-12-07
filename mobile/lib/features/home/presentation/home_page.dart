@@ -12,6 +12,9 @@ import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/ledger_icon.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../transactions/data/transaction_models.dart';
+import '../../transactions/presentation/quick_transaction_identity.dart';
+import '../../transactions/presentation/quick_transaction_sheet.dart';
+import '../../transactions/presentation/transaction_spending_text.dart';
 import '../../statistics/data/statistics_models.dart';
 import '../data/home_repository.dart';
 import 'widgets/home_dashboard_widgets.dart';
@@ -116,7 +119,7 @@ class _HomeContent extends StatelessWidget {
             totalCount: accounts.length,
           ),
         ),
-      if (summary.budgetSummary.totalAmount > 0)
+      if (summary.budgetSummary.shouldDisplay)
         _HomeRow(_BudgetSummaryCard(summary: summary.budgetSummary)),
       if (summary.familySummaryUnavailable)
         _HomeRow(_FamilySummaryUnavailableNotice(onRetry: onRefresh)),
@@ -366,11 +369,18 @@ class _HomeTransactionRow extends StatelessWidget {
           };
     final title = isLending ? '借贷往来' : item.displayTitle;
     final subtitle = _homeTransactionSubtitle(item);
+    final spendingText = transactionSpendingText(item);
+    final transactionIcon = IconBadge(
+      icon: isLending ? Icons.handshake_outlined : _transactionIcon(item.type),
+      color: color,
+      size: 30,
+      iconSize: 16,
+    );
     return InkWell(
       key: ValueKey('home-transaction-${item.id}'),
       onTap: item.isManagedTransaction
           ? null
-          : () => context.push(AppRoutePaths.quickTransaction, extra: item),
+          : () => showQuickTransactionSheet(context, transaction: item),
       borderRadius: BorderRadius.circular(12),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 48),
@@ -381,14 +391,12 @@ class _HomeTransactionRow extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  IconBadge(
-                    icon: isLending
-                        ? Icons.handshake_outlined
-                        : _transactionIcon(item.type),
-                    color: color,
-                    size: 30,
-                    iconSize: 16,
-                  ),
+                  item.isManagedTransaction
+                      ? transactionIcon
+                      : Hero(
+                          tag: quickTransactionHeroTag(item.id),
+                          child: transactionIcon,
+                        ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -424,6 +432,16 @@ class _HomeTransactionRow extends StatelessWidget {
                   style: Theme.of(
                     context,
                   ).textTheme.bodySmall?.copyWith(color: colorScheme.outline),
+                ),
+              ],
+              if (spendingText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  spendingText,
+                  key: ValueKey('home-transaction-spending-${item.id}'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ],
             ],
@@ -505,7 +523,7 @@ class _NetAssetsCard extends StatelessWidget {
 
   final AccountListResponse accounts;
 
-  /// 构建净资产卡片。
+  /// 构建账户净值卡片。
   @override
   Widget build(BuildContext context) {
     final financeColors = AppTheme.financeColors(context);
@@ -514,7 +532,7 @@ class _NetAssetsCard extends StatelessWidget {
       key: const ValueKey('home-net-assets-card'),
       accentColor: financeColors.asset,
       semanticLabel:
-          '资产概览，资产 ${_formatCurrency(accounts.totalAssets)}，负债 ${_formatCurrency(accounts.totalLiabilities)}，净值 ${_formatCurrency(accounts.netAssets)}',
+          '账户汇总，仅汇总账户资产与负债，资产 ${_formatCurrency(accounts.totalAssets)}，负债 ${_formatCurrency(accounts.totalLiabilities)}，账户净值 ${_formatCurrency(accounts.netAssets)}',
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       onTap: () => context.push(AppRoutePaths.accounts),
       child: ExcludeSemantics(
@@ -525,7 +543,7 @@ class _NetAssetsCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    '资产概览',
+                    '账户汇总',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -563,7 +581,7 @@ class _NetAssetsCard extends StatelessWidget {
                 const SizedBox(height: 44, child: VerticalDivider(width: 16)),
                 Expanded(
                   child: _CompactFinanceMetric(
-                    label: '净值',
+                    label: '账户净值',
                     value: _formatCurrency(accounts.netAssets),
                     icon: Icons.query_stats_rounded,
                     color: accounts.netAssets >= 0
@@ -858,7 +876,7 @@ class _BudgetSummaryCard extends StatelessWidget {
   /// 构建预算摘要卡片。
   @override
   Widget build(BuildContext context) {
-    final hasBudget = summary.totalAmount > 0;
+    final hasBudget = summary.hasKnownAllowance;
     final colorScheme = Theme.of(context).colorScheme;
     final financeColors = AppTheme.financeColors(context);
 
@@ -884,17 +902,27 @@ class _BudgetSummaryCard extends StatelessWidget {
                     const SizedBox(height: 4),
                     Text(
                       hasBudget
-                          ? '${_formatCurrency(summary.totalSpent)} / ${_formatCurrency(summary.totalAmount)}'
-                          : '本月未设置预算',
+                          ? '${_formatCurrency(summary.totalSpent)} / ${_formatCurrency(summary.totalAmount!)}'
+                          : '${summary.basisLabel} · 已用 ${_formatCurrency(summary.totalSpent)}',
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
+                    if (hasBudget && summary.basisLabel != null) ...[
+                      const SizedBox(height: 2),
+                      Text(summary.basisLabel!),
+                    ],
+                    if (summary.metadata?.month.isNotEmpty == true) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        '${summary.metadata!.month} · ${summary.metadata!.monthTimezone}',
+                      ),
+                    ],
                     if (hasBudget) ...[
                       const SizedBox(height: 2),
                       Text(
-                        '已设置 ${summary.percentage.toStringAsFixed(0)}%',
+                        '已设置 ${summary.percentage!.toStringAsFixed(0)}%',
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: financeColors.warning,
@@ -926,7 +954,7 @@ class _BudgetSummaryCard extends StatelessWidget {
                         icon: Icons.account_balance_wallet_outlined,
                         color: financeColors.warning,
                         label: '剩余预算',
-                        value: _formatCurrency(summary.remainingAmount),
+                        value: _formatCurrency(summary.remainingAmount!),
                       ),
                     ),
                     SizedBox(
@@ -935,7 +963,9 @@ class _BudgetSummaryCard extends StatelessWidget {
                         icon: Icons.today_outlined,
                         color: financeColors.asset,
                         label: '日可用',
-                        value: _formatCurrency(summary.dailyAvailable),
+                        value: summary.dailyAvailable == null
+                            ? '未知'
+                            : _formatCurrency(summary.dailyAvailable!),
                       ),
                     ),
                     SizedBox(

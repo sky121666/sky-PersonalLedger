@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/api_exception.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
@@ -42,42 +43,40 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
   }
 
   Future<void> _showMemberSheet([FamilyMember? member]) async {
-    final request = await showModalBottomSheet<FamilyMemberRequest>(
+    late final _FamilyMemberSheetRoute route;
+    route = _FamilyMemberSheetRoute(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (context) => _FamilyMemberFormSheet(member: member),
+      builder: (context) => _FamilyMemberFormSheet(
+        member: member,
+        onSave: (request) async {
+          route.saving = true;
+          setState(() => _submittingMember = true);
+          try {
+            final repository = ref.read(familyRepositoryProvider);
+            if (member == null) {
+              await repository.createMember(request);
+            } else {
+              await repository.updateMember(member.id, request);
+            }
+            if (mounted) {
+              _invalidateFamilyData();
+            }
+          } finally {
+            route.saving = false;
+            if (mounted) {
+              setState(() => _submittingMember = false);
+            }
+          }
+        },
+      ),
     );
-    if (request == null || !mounted) {
+    final saved = await Navigator.of(context).push(route);
+    if (saved != true || !mounted) {
       return;
     }
-
-    setState(() => _submittingMember = true);
-    try {
-      final repository = ref.read(familyRepositoryProvider);
-      if (member == null) {
-        await repository.createMember(request);
-      } else {
-        await repository.updateMember(member.id, request);
-      }
-      _invalidateFamilyData();
-      if (!mounted) {
-        return;
-      }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(member == null ? '成员已添加' : '成员已保存')),
-      );
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('成员保存失败')));
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _submittingMember = false);
-      }
-    }
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(member == null ? '成员已添加' : '成员已保存')));
   }
 
   Future<void> _disableMember(FamilyMember member) async {
@@ -495,15 +494,35 @@ class _FamilyBudgetSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final totalAmount = budgets.fold<double>(
-      0,
-      (sum, budget) => sum + budget.amount,
-    );
-    final totalSpent = budgets.fold<double>(
+    final activeBudgets = budgets
+        .where((budget) => budget.scopeBasis != 'inactive')
+        .toList();
+    final membersWithTotal = activeBudgets
+        .where((budget) => budget.categoryId?.isNotEmpty != true)
+        .map((budget) => budget.memberId)
+        .toSet();
+    final effectiveBudgets = activeBudgets
+        .where(
+          (budget) =>
+              budget.categoryId?.isNotEmpty != true ||
+              !membersWithTotal.contains(budget.memberId),
+        )
+        .toList();
+    final hasKnownAllowance =
+        effectiveBudgets.isNotEmpty &&
+        effectiveBudgets.every((budget) => budget.hasKnownAllowance);
+    final totalAmount = hasKnownAllowance
+        ? effectiveBudgets.fold<double>(
+            0,
+            (sum, budget) => sum + budget.amount!,
+          )
+        : null;
+    final totalSpent = effectiveBudgets.fold<double>(
       0,
       (sum, budget) => sum + budget.spent,
     );
-    final remaining = totalAmount - totalSpent;
+    final remaining = totalAmount == null ? null : totalAmount - totalSpent;
+    final unavailable = activeBudgets.isEmpty ? '已停用' : '额度未知';
     final visibleBudgets = budgets.take(3).toList();
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
@@ -528,22 +547,38 @@ class _FamilyBudgetSurface extends StatelessWidget {
               ),
             ],
           ),
+          if (effectiveBudgets.any(
+            (budget) => budget.scopeBasis == 'current_settings_trial',
+          )) ...[
+            const SizedBox(height: 6),
+            const Text('按当前额度试算'),
+          ],
           const SizedBox(height: 14),
           Row(
             children: [
               Expanded(
                 child: _FamilyMetric(
                   label: '成员预算',
-                  value: _formatMoney(totalAmount),
-                  helper: '已用 ${_formatMoney(totalSpent)}',
+                  value: totalAmount == null
+                      ? unavailable
+                      : _formatMoney(totalAmount),
+                  helper: effectiveBudgets.isEmpty
+                      ? '各项支出仍保留'
+                      : '已用 ${_formatMoney(totalSpent)}',
                 ),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: _FamilyMetric(
                   label: '剩余额度',
-                  value: _formatMoney(remaining),
-                  helper: remaining >= 0 ? '仍在预算内' : '需要关注',
+                  value: remaining == null
+                      ? unavailable
+                      : _formatMoney(remaining),
+                  helper: remaining == null
+                      ? '不计算剩余额度'
+                      : remaining >= 0
+                      ? '仍在预算内'
+                      : '需要关注',
                 ),
               ),
             ],
@@ -592,7 +627,7 @@ class _FamilyBudgetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final color = _budgetStatusColor(context, budget.percentage);
+    final color = _budgetStatusColor(context, budget.percentage ?? 0);
     final memberName = budget.memberName.isEmpty ? '家庭成员' : budget.memberName;
     final title = budget.categoryName.isEmpty
         ? memberName
@@ -613,7 +648,9 @@ class _FamilyBudgetRow extends StatelessWidget {
                 ),
               ),
               Text(
-                '${budget.percentage.toStringAsFixed(0)}%',
+                budget.hasKnownAllowance
+                    ? '${budget.percentage!.toStringAsFixed(0)}%'
+                    : budget.basisLabel ?? '额度未知',
                 style: Theme.of(context).textTheme.labelMedium?.copyWith(
                   color: color,
                   fontWeight: FontWeight.w700,
@@ -622,15 +659,16 @@ class _FamilyBudgetRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: (budget.percentage / 100).clamp(0, 1).toDouble(),
-              minHeight: 7,
-              backgroundColor: color.withValues(alpha: 0.12),
-              valueColor: AlwaysStoppedAnimation<Color>(color),
+          if (budget.hasKnownAllowance)
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: LinearProgressIndicator(
+                value: (budget.percentage! / 100).clamp(0, 1).toDouble(),
+                minHeight: 7,
+                backgroundColor: color.withValues(alpha: 0.12),
+                valueColor: AlwaysStoppedAnimation<Color>(color),
+              ),
             ),
-          ),
         ],
       ),
     );
@@ -1059,10 +1097,50 @@ class _FamilyMemberCardState extends State<_FamilyMemberCard> {
   }
 }
 
+class _FamilyMemberSheetRoute extends ModalBottomSheetRoute<bool> {
+  _FamilyMemberSheetRoute({
+    required BuildContext context,
+    required super.builder,
+  }) : super(
+         capturedThemes: InheritedTheme.capture(
+           from: context,
+           to: Navigator.of(context).context,
+         ),
+         isScrollControlled: true,
+         useSafeArea: true,
+         modalBarrierColor: Theme.of(
+           context,
+         ).bottomSheetTheme.modalBarrierColor,
+         barrierLabel: MaterialLocalizations.of(context).scrimLabel,
+         barrierOnTapHint: MaterialLocalizations.of(
+           context,
+         ).scrimOnTapHint(MaterialLocalizations.of(context).bottomSheetLabel),
+       );
+
+  var _saving = false;
+
+  set saving(bool value) {
+    if (_saving == value) {
+      return;
+    }
+    _saving = value;
+    // The route caches its barrier and page separately, including drag support.
+    changedInternalState();
+    changedExternalState();
+  }
+
+  @override
+  bool get barrierDismissible => !_saving;
+
+  @override
+  bool get enableDrag => !_saving;
+}
+
 class _FamilyMemberFormSheet extends StatefulWidget {
-  const _FamilyMemberFormSheet({this.member});
+  const _FamilyMemberFormSheet({this.member, required this.onSave});
 
   final FamilyMember? member;
+  final Future<void> Function(FamilyMemberRequest request) onSave;
 
   @override
   State<_FamilyMemberFormSheet> createState() => _FamilyMemberFormSheetState();
@@ -1076,6 +1154,8 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
   late String _color;
   late bool _isDefault;
   late bool _isEnabled;
+  var _saving = false;
+  String? _saveError;
 
   static const _colors = [
     '#2563EB',
@@ -1096,8 +1176,8 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
     );
     _avatar = member?.avatar ?? '';
     _color = member?.color.isNotEmpty == true ? member!.color : _colors.first;
-    _isDefault = member?.isDefault ?? false;
     _isEnabled = member?.isEnabled ?? true;
+    _isDefault = (member?.isDefault ?? false) && _isEnabled;
   }
 
   @override
@@ -1107,20 +1187,42 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
     super.dispose();
   }
 
-  void _submit() {
-    if (!_formKey.currentState!.validate()) {
+  Future<void> _submit() async {
+    if (_saving || !_formKey.currentState!.validate()) {
       return;
     }
-    Navigator.of(context).pop(
-      FamilyMemberRequest(
-        name: _nameController.text.trim(),
-        relationship: _relationshipController.text.trim(),
-        avatar: _avatar,
-        color: _color,
-        isDefault: _isDefault,
-        isEnabled: _isEnabled,
-      ),
-    );
+    if (_isDefault && !_isEnabled) {
+      setState(() => _saveError = '默认成员必须启用，请先启用成员或取消默认');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      await widget.onSave(
+        FamilyMemberRequest(
+          name: _nameController.text.trim(),
+          relationship: _relationshipController.text.trim(),
+          avatar: _avatar,
+          color: _color,
+          isDefault: _isDefault,
+          isEnabled: _isEnabled,
+        ),
+      );
+      if (mounted) {
+        Navigator.of(context).pop(true);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _saveError = error is ApiException && error.message.trim().isNotEmpty
+              ? error.message
+              : '成员保存失败，请重试';
+        });
+      }
+    }
   }
 
   @override
@@ -1133,6 +1235,7 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
         padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
         child: Form(
           key: _formKey,
+          canPop: !_saving,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1148,7 +1251,9 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
                     ),
                   ),
                   IconButton(
-                    onPressed: () => Navigator.of(context).pop(),
+                    onPressed: _saving
+                        ? null
+                        : () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close),
                     tooltip: '关闭成员表单',
                   ),
@@ -1158,6 +1263,7 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
               TextFormField(
                 key: const ValueKey('family-member-name'),
                 controller: _nameController,
+                enabled: !_saving,
                 decoration: const InputDecoration(
                   labelText: '成员名称',
                   border: OutlineInputBorder(),
@@ -1170,6 +1276,7 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
               TextFormField(
                 key: const ValueKey('family-member-relationship'),
                 controller: _relationshipController,
+                enabled: !_saving,
                 decoration: const InputDecoration(
                   labelText: '关系',
                   border: OutlineInputBorder(),
@@ -1184,7 +1291,9 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
                   for (final color in _colors)
                     InkResponse(
                       key: ValueKey('family-member-color-$color'),
-                      onTap: () => setState(() => _color = color),
+                      onTap: _saving
+                          ? null
+                          : () => setState(() => _color = color),
                       radius: 24,
                       child: SizedBox.square(
                         dimension: 44,
@@ -1220,21 +1329,39 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _isDefault,
-                onChanged: (value) => setState(() => _isDefault = value),
+                onChanged: _saving || !_isEnabled
+                    ? null
+                    : (value) => setState(() => _isDefault = value),
                 title: const Text('常用成员'),
+                subtitle: const Text('在成员列表中优先显示'),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 value: _isEnabled,
-                onChanged: (value) => setState(() => _isEnabled = value),
+                onChanged: _saving
+                    ? null
+                    : (value) => setState(() {
+                        _isEnabled = value;
+                        if (!value) {
+                          _isDefault = false;
+                        }
+                      }),
                 title: const Text('启用'),
               ),
+              if (_saveError != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    _saveError!,
+                    style: TextStyle(color: colorScheme.error),
+                  ),
+                ),
               const SizedBox(height: 16),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton(
-                  onPressed: _submit,
-                  child: const Text('保存成员'),
+                  onPressed: _saving ? null : _submit,
+                  child: Text(_saving ? '保存中…' : '保存成员'),
                 ),
               ),
             ],

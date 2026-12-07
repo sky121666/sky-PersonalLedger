@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../transactions/presentation/quick_transaction_page.dart';
+import '../../../app/theme/motion_tokens.dart';
+import '../../transactions/presentation/quick_transaction_sheet.dart';
 
 class MainShellPage extends StatelessWidget {
   const MainShellPage({
@@ -17,6 +18,7 @@ class MainShellPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isWideLayout = _shouldUseNavigationRail(MediaQuery.sizeOf(context));
+    final content = _BranchContentTransition(navigationShell: navigationShell);
     return Scaffold(
       body: isWideLayout
           ? Row(
@@ -27,10 +29,10 @@ class MainShellPage extends StatelessWidget {
                   onDestinationSelected: _selectTab,
                   onQuickTransaction: () => _openQuickTransaction(context),
                 ),
-                Expanded(child: SizedBox.expand(child: navigationShell)),
+                Expanded(child: SizedBox.expand(child: content)),
               ],
             )
-          : navigationShell,
+          : content,
       bottomNavigationBar: isWideLayout
           ? null
           : _PremiumBottomNavigation(
@@ -54,20 +56,75 @@ class MainShellPage extends StatelessWidget {
   }
 
   void _openQuickTransaction(BuildContext context) {
-    showModalBottomSheet<void>(
-      context: context,
-      constraints: const BoxConstraints(maxWidth: 640),
-      isScrollControlled: true,
-      useSafeArea: true,
-      enableDrag: true,
-      showDragHandle: false,
-      sheetAnimationStyle: const AnimationStyle(
-        duration: Duration(milliseconds: 160),
-        reverseDuration: Duration(milliseconds: 120),
-      ),
-      builder: (context) =>
-          quickTransactionBuilder?.call(context) ??
-          const QuickTransactionPage(embedded: true),
+    showQuickTransactionSheet(context, builder: quickTransactionBuilder);
+  }
+}
+
+/// Keeps the IndexedStack alive while giving branch changes a small, directional cue.
+class _BranchContentTransition extends StatefulWidget {
+  const _BranchContentTransition({required this.navigationShell});
+
+  final StatefulNavigationShell navigationShell;
+
+  @override
+  State<_BranchContentTransition> createState() =>
+      _BranchContentTransitionState();
+}
+
+class _BranchContentTransitionState extends State<_BranchContentTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  int _direction = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: MotionTokens.medium,
+      value: 1,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _BranchContentTransition oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.navigationShell.currentIndex;
+    final next = widget.navigationShell.currentIndex;
+    if (previous == next) return;
+    _direction = next >= previous ? 1 : -1;
+    if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
+      _controller.value = 1;
+    } else {
+      _controller.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.navigationShell,
+      builder: (context, child) {
+        final progress = reduceMotion
+            ? 1.0
+            : MotionTokens.curveStandard.transform(_controller.value);
+        return Opacity(
+          opacity: 0.86 + 0.14 * progress,
+          child: Transform.translate(
+            offset: Offset((1 - progress) * 12 * _direction, 0),
+            child: child,
+          ),
+        );
+      },
     );
   }
 }
@@ -133,30 +190,66 @@ class _PremiumBottomNavigation extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
-            child: Row(
-              children: [
-                for (final entry in destinations.take(2).indexed)
-                  Expanded(
-                    child: _PremiumBottomNavigationItem(
-                      destination: entry.$2,
-                      selected: selectedIndex == entry.$1,
-                      onTap: () => onDestinationSelected(entry.$1),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final slotWidth = constraints.maxWidth / 5;
+                final selectedSlot = switch (selectedIndex) {
+                  0 => 0,
+                  1 => 1,
+                  2 => 3,
+                  3 => 4,
+                  _ => 0,
+                };
+                return Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    AnimatedPositioned(
+                      key: const ValueKey('main-shell-selection-indicator'),
+                      duration: MediaQuery.of(context).disableAnimations
+                          ? Duration.zero
+                          : MotionTokens.short,
+                      curve: MotionTokens.curveEmphasized,
+                      top: 3,
+                      left: selectedSlot * slotWidth + (slotWidth - 56) / 2,
+                      child: IgnorePointer(
+                        child: Container(
+                          width: 56,
+                          height: 34,
+                          decoration: BoxDecoration(
+                            color: colorScheme.primary.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(17),
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
-                Expanded(
-                  child: _QuickTransactionNavigationItem(
-                    onTap: onQuickTransaction,
-                  ),
-                ),
-                for (final entry in destinations.skip(2).indexed)
-                  Expanded(
-                    child: _PremiumBottomNavigationItem(
-                      destination: entry.$2,
-                      selected: selectedIndex == entry.$1 + 2,
-                      onTap: () => onDestinationSelected(entry.$1 + 2),
+                    Row(
+                      children: [
+                        for (final entry in destinations.take(2).indexed)
+                          Expanded(
+                            child: _PremiumBottomNavigationItem(
+                              destination: entry.$2,
+                              selected: selectedIndex == entry.$1,
+                              onTap: () => onDestinationSelected(entry.$1),
+                            ),
+                          ),
+                        Expanded(
+                          child: _QuickTransactionNavigationItem(
+                            onTap: onQuickTransaction,
+                          ),
+                        ),
+                        for (final entry in destinations.skip(2).indexed)
+                          Expanded(
+                            child: _PremiumBottomNavigationItem(
+                              destination: entry.$2,
+                              selected: selectedIndex == entry.$1 + 2,
+                              onTap: () => onDestinationSelected(entry.$1 + 2),
+                            ),
+                          ),
+                      ],
                     ),
-                  ),
-              ],
+                  ],
+                );
+              },
             ),
           ),
         ),

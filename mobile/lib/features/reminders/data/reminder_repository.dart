@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../accounts/data/account_type_rules.dart';
 import '../../accounts/application/account_controller.dart';
@@ -59,7 +60,23 @@ class ReminderRepository {
     );
   }
 
-  Future<ReminderItem?> createReminder(ReminderFormRequest request) {
+  Future<void> _requireSpendingPolicy() async {
+    final supported = await _apiClient.get<bool>(
+      '/debt/capabilities',
+      fromJsonT: (json) =>
+          json is Map<String, dynamic> &&
+          json['reminder_spending_policy_version'] == 1,
+    );
+    if (supported != true) {
+      throw const ApiException(
+        statusCode: 409,
+        message: '当前服务尚未确认支持新付款消费口径，尚未发送。请更新服务后重试，不会自动使用旧口径。',
+      );
+    }
+  }
+
+  Future<ReminderItem?> createReminder(ReminderFormRequest request) async {
+    if (request.principalSpendingMode != null) await _requireSpendingPolicy();
     return _apiClient.post<ReminderItem>(
       '/reminders',
       data: request.toJson(),
@@ -67,7 +84,11 @@ class ReminderRepository {
     );
   }
 
-  Future<ReminderItem?> updateReminder(String id, ReminderFormRequest request) {
+  Future<ReminderItem?> updateReminder(
+    String id,
+    ReminderFormRequest request,
+  ) async {
+    if (request.principalSpendingMode != null) await _requireSpendingPolicy();
     return _apiClient.patch<ReminderItem>(
       '/reminders/$id',
       data: request.toJson(),
@@ -93,16 +114,46 @@ class ReminderRepository {
     String? accountId,
     double? principalAmount,
     double? interestAmount,
-  }) {
+    String? idempotencyKey,
+    int spendingPolicyVersion = 0,
+    String? principalSpendingMode,
+    String? interestSpendingMode,
+  }) async {
+    final hasPolicy =
+        spendingPolicyVersion != 0 ||
+        principalSpendingMode != null ||
+        interestSpendingMode != null;
+    if (hasPolicy) {
+      if (spendingPolicyVersion != 1 ||
+          !const ['repayment', 'on_payment'].contains(principalSpendingMode) ||
+          !const [
+            'new_expense',
+            'already_recorded',
+          ].contains(interestSpendingMode) ||
+          accountId == null ||
+          accountId.trim().isEmpty) {
+        throw const ApiException(
+          statusCode: 400,
+          message: '新付款需要有效的本金、利息消费口径及付款账户，尚未发送。',
+        );
+      }
+      await _requireSpendingPolicy();
+    }
     return _apiClient.post<ReminderItem>(
       '/reminders/$id/payment',
       data: {
         'amount': amount,
         if (accountId != null && accountId.isNotEmpty) 'account_id': accountId,
-        if (principalAmount != null && principalAmount > 0)
+        if (principalAmount != null && (hasPolicy || principalAmount > 0))
           'principal_amount': principalAmount,
-        if (interestAmount != null && interestAmount > 0)
+        if (interestAmount != null && (hasPolicy || interestAmount > 0))
           'interest_amount': interestAmount,
+        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+        if (hasPolicy) ...{
+          'spending_policy_version': spendingPolicyVersion,
+          'principal_spending_mode': principalSpendingMode,
+          'interest_spending_mode': interestSpendingMode,
+        },
       },
       fromJsonT: ReminderItem.fromJson,
     );
@@ -171,6 +222,7 @@ class ReminderFormRequest {
     this.color = '#3B82F6',
     this.remark = '',
     this.evidence = '',
+    this.principalSpendingMode,
   });
 
   final String name;
@@ -189,6 +241,8 @@ class ReminderFormRequest {
   final String color;
   final String remark;
   final String evidence;
+  // Null omits the field; an empty string explicitly clears it through PATCH.
+  final String? principalSpendingMode;
 
   Map<String, dynamic> toJson() {
     return {
@@ -208,6 +262,8 @@ class ReminderFormRequest {
       'total_interest': totalInterest,
       'start_date': startDate,
       'target_date': targetDate,
+      if (principalSpendingMode != null)
+        'principal_spending_mode': principalSpendingMode,
     };
   }
 
@@ -228,6 +284,7 @@ class ReminderFormRequest {
     String? color,
     String? remark,
     String? evidence,
+    String? principalSpendingMode,
   }) {
     return ReminderFormRequest(
       name: name ?? this.name,
@@ -246,6 +303,8 @@ class ReminderFormRequest {
       color: color ?? this.color,
       remark: remark ?? this.remark,
       evidence: evidence ?? this.evidence,
+      principalSpendingMode:
+          principalSpendingMode ?? this.principalSpendingMode,
     );
   }
 
@@ -267,6 +326,7 @@ class ReminderFormRequest {
       color: reminder.color,
       remark: reminder.remark,
       evidence: reminder.evidence,
+      principalSpendingMode: reminder.principalSpendingMode,
     );
   }
 }
@@ -295,6 +355,7 @@ class ReminderItem {
     required this.remark,
     required this.evidence,
     required this.isEnabled,
+    this.principalSpendingMode,
   });
 
   final String id;
@@ -319,6 +380,7 @@ class ReminderItem {
   final String remark;
   final String evidence;
   final bool isEnabled;
+  final String? principalSpendingMode;
 
   String get displayName {
     if (name.trim().isNotEmpty) {
@@ -387,6 +449,13 @@ class ReminderItem {
       remark: json['remark'] as String? ?? '',
       evidence: json['evidence'] as String? ?? '',
       isEnabled: json['is_enabled'] as bool? ?? true,
+      principalSpendingMode:
+          const [
+            'repayment',
+            'on_payment',
+          ].contains(json['principal_spending_mode'])
+          ? json['principal_spending_mode'] as String
+          : null,
     );
   }
 }

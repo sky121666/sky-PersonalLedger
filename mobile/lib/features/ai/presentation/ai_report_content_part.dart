@@ -226,8 +226,8 @@ class _AIReportCard extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: Text(
                   '月预算进度 · ${budget.periodStart} 至 ${budget.periodEnd}\n'
-                  '${budget.remaining == null ? '未设置总预算' : '剩余 ${formatMoney(budget.remaining!)}'} · 已用 ${formatMoney(budget.spent)}\n'
-                  '按当前预算设置计算',
+                  '${budget.allowanceLabel} · 已用 ${formatMoney(budget.spent)}\n'
+                  '${budget.basisLabel}',
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                     height: 1.5,
@@ -493,6 +493,7 @@ class AIReportBudgetData {
     required this.periodStart,
     required this.periodEnd,
     required this.spent,
+    required this.settingsBasis,
     this.remaining,
   });
 
@@ -500,18 +501,43 @@ class AIReportBudgetData {
   final String periodEnd;
   final double spent;
   final double? remaining;
+  final String settingsBasis;
+
+  String get allowanceLabel => switch (settingsBasis) {
+    'unknown' => '额度未知',
+    'inactive' => '已停用',
+    _ =>
+      remaining == null
+          ? settingsBasis == 'current_budget_settings'
+                ? '未设置总预算'
+                : '额度未知'
+          : '剩余 ${formatMoney(remaining!)}',
+  };
+
+  String get basisLabel => switch (settingsBasis) {
+    'recorded' => '按该月已记录额度计算',
+    'unknown' => '该月额度未记录',
+    'inactive' => '该月预算未启用',
+    _ => '按生成时的预算设置试算',
+  };
 
   static AIReportBudgetData? parse(Object? value) {
     if (value is! Map<String, dynamic>) return null;
     final start = value['period_start'];
     final end = value['period_end'];
     final spent = _finiteNumber(value['spent']);
+    final basis = value['settings_basis'];
     // Older reports have no explicit monthly scope; don't relabel their
     // historical period-only figures as month-to-date budget progress.
     if (start is! String ||
         end is! String ||
         spent == null ||
-        value['settings_basis'] != 'current_budget_settings' ||
+        !{
+          'current_budget_settings',
+          'recorded',
+          'unknown',
+          'inactive',
+        }.contains(basis) ||
         !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(start) ||
         !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(end)) {
       return null;
@@ -520,7 +546,10 @@ class AIReportBudgetData {
       periodStart: start,
       periodEnd: end,
       spent: spent,
-      remaining: _finiteNumber(value['remaining']),
+      settingsBasis: basis as String,
+      remaining: basis == 'unknown' || basis == 'inactive'
+          ? null
+          : _finiteNumber(value['remaining']),
     );
   }
 

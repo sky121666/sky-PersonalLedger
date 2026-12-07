@@ -152,6 +152,46 @@ void main() {
     expect(selectedStatsIcon.color, AppTheme.seedColor);
   });
 
+  testWidgets('MainShellPage 底部导航指示器连续移动到新分支', (tester) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final router = GoRouter(
+      initialLocation: AppRoutePaths.home,
+      routes: [
+        StatefulShellRoute.indexedStack(
+          builder: (context, state, navigationShell) =>
+              MainShellPage(navigationShell: navigationShell),
+          branches: [
+            _branch(AppRoutePaths.home, 'home-content'),
+            _branch(AppRoutePaths.transactions, 'transactions-content'),
+            _branch(AppRoutePaths.statistics, 'statistics-content'),
+            _branch(AppRoutePaths.profile, 'profile-content'),
+          ],
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp.router(
+        theme: AppTheme.lightTheme(AppThemePalette.teal),
+        routerConfig: router,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final indicator = find.byKey(
+      const ValueKey('main-shell-selection-indicator'),
+    );
+    final before = tester.getTopLeft(indicator);
+    await tester.tap(find.byKey(const ValueKey('main-shell-tab-statistics')));
+    await tester.pumpAndSettle();
+    final after = tester.getTopLeft(indicator);
+    expect(after.dx, greaterThan(before.dx));
+  });
+
   testWidgets('MainShellPage 底部导航语义不重复朗读标签', (tester) async {
     tester.view.physicalSize = const Size(430, 932);
     tester.view.devicePixelRatio = 1;
