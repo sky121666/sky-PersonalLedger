@@ -31,6 +31,8 @@ for (const width of [390, 1440]) {
       for (const mode of ['顶部', '侧栏']) {
         await page.goto('/#/appearance')
         await page.getByRole('button', { name: theme === 'dark' ? '深色' : '浅色', exact: true }).click()
+        const apply = page.getByRole('button', { name: '应用外观', exact: true })
+        if (await apply.isEnabled()) await apply.click()
         await page.getByRole('button', { name: mode, exact: true }).click()
         for (const route of routes) {
           await test.step(`${mode}/${route}`, async () => {
@@ -40,6 +42,7 @@ for (const width of [390, 1440]) {
             await expect(header.getByRole('heading', { level: 1 })).toBeVisible()
             await expect(header.getByRole('heading', { level: 1 })).toHaveCSS('font-size', width < 768 ? '20px' : '22px')
             await expect(header).toHaveCSS('position', 'static')
+            await expect(page.locator('.finance-page')).not.toHaveClass(/(fade|page-continuity[^ ]*)-(enter|leave)-/)
             const geometry = await header.evaluate(el => {
               const bounds = el.getBoundingClientRect()
               const content = el.closest('.finance-frame')!.querySelector('.finance-content')!.getBoundingClientRect()
@@ -49,7 +52,7 @@ for (const width of [390, 1440]) {
             expect(geometry.right).toBeLessThanOrEqual(width + 1)
             expect(geometry.overflow).toBeLessThanOrEqual(1)
             expect(Math.abs(geometry.width - geometry.contentWidth)).toBeLessThanOrEqual(1)
-            for (const button of await header.getByRole('button').all()) {
+            for (const button of await header.getByRole('button').filter({ visible: true }).all()) {
               const bounds = (await button.boundingBox())!
               expect(bounds.height).toBeGreaterThanOrEqual(43.99)
               expect(bounds.width).toBeGreaterThanOrEqual(43.99)

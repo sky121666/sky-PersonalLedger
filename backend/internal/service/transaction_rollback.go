@@ -46,17 +46,22 @@ func (s *TransactionService) revertReminderPaymentTx(txdb *gorm.DB, tx *model.Tr
 		return ErrReminderRollbackUnverified
 	}
 
-	reminder.TotalPaid = reminder.TotalPaid.Sub(amount)
-	if reminder.TotalPaid < 0 {
-		reminder.TotalPaid = 0
+	originalTotalPaid, originalInterestPaid := reminder.TotalPaid, reminder.InterestPaid
+	originalBalance := reminder.CurrentBalance
+	reminder.TotalPaid, err = reminder.TotalPaid.SubChecked(amount)
+	if err != nil || reminder.TotalPaid < 0 {
+		return ErrReminderRollbackUnverified
 	}
-	reminder.InterestPaid = reminder.InterestPaid.Sub(interestAmount)
-	if reminder.InterestPaid < 0 {
-		reminder.InterestPaid = 0
+	reminder.InterestPaid, err = reminder.InterestPaid.SubChecked(interestAmount)
+	if err != nil || reminder.InterestPaid < 0 {
+		return ErrReminderRollbackUnverified
 	}
 
 	if reminder.CurrentBalance != nil {
-		newBalance := reminder.CurrentBalance.Add(principalAmount)
+		newBalance, err := reminder.CurrentBalance.AddChecked(principalAmount)
+		if err != nil || newBalance < 0 {
+			return ErrReminderRollbackUnverified
+		}
 		reminder.CurrentBalance = &newBalance
 	}
 
@@ -64,19 +69,25 @@ func (s *TransactionService) revertReminderPaymentTx(txdb *gorm.DB, tx *model.Tr
 		reminder.PaidOffAt = nil
 	}
 
-	result := txdb.Unscoped().Model(&model.Reminder{}).
-		Where("id = ? AND user_id = ?", reminder.ID, tx.UserID).
-		Updates(map[string]any{
-			"total_paid_cents":      reminder.TotalPaid,
-			"interest_paid_cents":   reminder.InterestPaid,
-			"current_balance_cents": reminder.CurrentBalance,
-			"paid_off_at":           reminder.PaidOffAt,
-		})
+	update := txdb.Unscoped().Model(&model.Reminder{}).
+		Where("id = ? AND user_id = ? AND total_paid_cents = ? AND interest_paid_cents = ?",
+			reminder.ID, tx.UserID, originalTotalPaid, originalInterestPaid)
+	if originalBalance == nil {
+		update = update.Where("current_balance_cents IS NULL")
+	} else {
+		update = update.Where("current_balance_cents = ?", *originalBalance)
+	}
+	result := update.Updates(map[string]any{
+		"total_paid_cents":      reminder.TotalPaid,
+		"interest_paid_cents":   reminder.InterestPaid,
+		"current_balance_cents": reminder.CurrentBalance,
+		"paid_off_at":           reminder.PaidOffAt,
+	})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrReminderNotFound
+		return ErrConcurrentBalanceUpdate
 	}
 
 	if principalAmount > 0 && reminder.AccountID != nil && *reminder.AccountID != "" {
@@ -91,10 +102,14 @@ func (s *TransactionService) revertReminderPaymentTx(txdb *gorm.DB, tx *model.Tr
 		if account.TotalPaid < principalAmount {
 			return ErrReminderRollbackUnverified
 		}
-		account.CurrentBalance = account.CurrentBalance.Add(principalAmount)
-		account.TotalPaid = account.TotalPaid.Sub(principalAmount)
-		if account.TotalPaid < 0 {
-			account.TotalPaid = 0
+		originalAccountBalance, originalAccountPaid := account.CurrentBalance, account.TotalPaid
+		account.CurrentBalance, err = account.CurrentBalance.AddChecked(principalAmount)
+		if err != nil || account.CurrentBalance < 0 {
+			return ErrReminderRollbackUnverified
+		}
+		account.TotalPaid, err = account.TotalPaid.SubChecked(principalAmount)
+		if err != nil || account.TotalPaid < 0 {
+			return ErrReminderRollbackUnverified
 		}
 		if account.PaidOffAt != nil && account.CurrentBalance > 0 {
 			account.PaidOffAt = nil
@@ -116,7 +131,8 @@ func (s *TransactionService) revertReminderPaymentTx(txdb *gorm.DB, tx *model.Tr
 			return err
 		}
 		result := txdb.Model(&model.Account{}).
-			Where("id = ? AND user_id = ?", account.ID, tx.UserID).
+			Where("id = ? AND user_id = ? AND current_balance_cents = ? AND total_paid_cents = ?",
+				account.ID, tx.UserID, originalAccountBalance, originalAccountPaid).
 			Updates(map[string]any{
 				"current_balance_cents": account.CurrentBalance,
 				"total_paid_cents":      account.TotalPaid,
@@ -126,7 +142,7 @@ func (s *TransactionService) revertReminderPaymentTx(txdb *gorm.DB, tx *model.Tr
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
-			return ErrAccountNotFound
+			return ErrConcurrentBalanceUpdate
 		}
 	}
 	return nil
@@ -151,8 +167,13 @@ func validateReminderRollbackEvidenceTx(txdb *gorm.DB, tx *model.Transaction, re
 		return ErrReminderRollbackUnverified
 	}
 	log := logs[0]
+	principalMinor, principalErr := principal.MinorUnits()
+	loggedMinor, loggedErr := log.Amount.MinorUnits()
+	delta, deltaErr := log.BalanceBefore.SubChecked(log.BalanceAfter)
+	deltaMinor, deltaMinorErr := delta.MinorUnits()
 	if log.AccountID != *target || log.ReminderID == nil || *log.ReminderID != reminder.ID ||
-		log.Amount.Cents() != principal.Cents() || log.BalanceBefore.Sub(log.BalanceAfter).Cents() != principal.Cents() {
+		principalErr != nil || loggedErr != nil || deltaErr != nil || deltaMinorErr != nil ||
+		loggedMinor != principalMinor || deltaMinor != principalMinor {
 		return ErrReminderRollbackUnverified
 	}
 	return nil
@@ -168,23 +189,55 @@ func (s *TransactionService) revertLendingTransactionTx(txdb *gorm.DB, tx *model
 	if err := txdb.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
 		First(&lending, "id = ? AND user_id = ?", *tx.LendingID, tx.UserID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
+			return ErrLendingNotFound
 		}
 		return err
 	}
-	originalBalance := lending.CurrentBalance
-	originalTotalRepaid := lending.TotalRepaid
+	originalBalanceValue, originalRepaidValue := lending.CurrentBalance, lending.TotalRepaid
+	originalBalance, err := lending.CurrentBalance.MinorUnits()
+	if err != nil {
+		return ErrInvalidAmount
+	}
+	originalTotalRepaid, err := lending.TotalRepaid.MinorUnits()
+	if err != nil {
+		return ErrInvalidAmount
+	}
+	amountMinor, err := tx.Amount.MinorUnits()
+	if err != nil || amountMinor.Cents() <= 0 {
+		return ErrInvalidAmount
+	}
+	var storedTransaction struct {
+		Amount int64 `gorm:"column:amount_cents"`
+	}
+	if err := txdb.Model(&model.Transaction{}).Select("amount_cents").
+		Where("id = ? AND user_id = ?", tx.ID, tx.UserID).Take(&storedTransaction).Error; err != nil {
+		return err
+	}
+	if storedTransaction.Amount != amountMinor.Cents() {
+		return ErrConcurrentBalanceUpdate
+	}
 	originalIsSettled := lending.IsSettled
 
 	isRepayment := (lending.Type == "lend_out" && tx.Type == "income") ||
 		(lending.Type == "borrow_in" && tx.Type == "expense")
 
 	if isRepayment {
-		lending.TotalRepaid = lending.TotalRepaid.Sub(tx.Amount)
-		if lending.TotalRepaid < 0 {
-			lending.TotalRepaid = 0
+		repaidMinor, err := originalTotalRepaid.Sub(amountMinor)
+		if err != nil {
+			return ErrInvalidAmount
 		}
-		lending.CurrentBalance = lending.CurrentBalance.Add(tx.Amount)
+		if repaidMinor.Cents() < 0 {
+			lending.TotalRepaid = 0
+		} else {
+			lending.TotalRepaid, err = money.FromMinor(repaidMinor)
+			if err != nil {
+				return ErrInvalidAmount
+			}
+		}
+		lending.CurrentBalance, err = lending.CurrentBalance.AddChecked(tx.Amount)
+		if err != nil {
+			return ErrInvalidAmount
+		}
 
 		if lending.IsSettled && lending.CurrentBalance > 0 {
 			lending.IsSettled = false
@@ -196,13 +249,21 @@ func (s *TransactionService) revertLendingTransactionTx(txdb *gorm.DB, tx *model
 			return err
 		}
 	} else {
-		lending.CurrentBalance = lending.CurrentBalance.Sub(tx.Amount)
-		if lending.CurrentBalance < 0 {
+		balanceMinor, err := originalBalance.Sub(amountMinor)
+		if err != nil {
+			return ErrInvalidAmount
+		}
+		if balanceMinor.Cents() < 0 {
 			lending.CurrentBalance = 0
+		} else {
+			lending.CurrentBalance, err = money.FromMinor(balanceMinor)
+			if err != nil {
+				return ErrInvalidAmount
+			}
 		}
 	}
 
-	result := txdb.Unscoped().Model(&model.Lending{}).
+	update := txdb.Unscoped().Model(&model.Lending{}).
 		Where(
 			"id = ? AND user_id = ? AND current_balance_cents = ? AND total_repaid_cents = ? AND is_settled = ?",
 			lending.ID,
@@ -210,18 +271,28 @@ func (s *TransactionService) revertLendingTransactionTx(txdb *gorm.DB, tx *model
 			originalBalance.Cents(),
 			originalTotalRepaid.Cents(),
 			originalIsSettled,
-		).
-		Updates(map[string]any{
-			"current_balance_cents": lending.CurrentBalance,
-			"total_repaid_cents":    lending.TotalRepaid,
-			"is_settled":            lending.IsSettled,
-			"settled_at":            lending.SettledAt,
-		})
+		)
+	result := update.Updates(map[string]any{
+		"current_balance_cents": lending.CurrentBalance,
+		"total_repaid_cents":    lending.TotalRepaid,
+		"is_settled":            lending.IsSettled,
+		"settled_at":            lending.SettledAt,
+	})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrConcurrentBalanceUpdate
+		if result.RowsAffected != 0 || lending.CurrentBalance != originalBalanceValue ||
+			lending.TotalRepaid != originalRepaidValue || lending.IsSettled != originalIsSettled {
+			return ErrConcurrentBalanceUpdate
+		}
+		var matched int64
+		if err := update.Count(&matched).Error; err != nil {
+			return err
+		}
+		if matched != 1 {
+			return ErrConcurrentBalanceUpdate
+		}
 	}
 	return nil
 }

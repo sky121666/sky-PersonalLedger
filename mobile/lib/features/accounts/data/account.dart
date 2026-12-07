@@ -132,6 +132,7 @@ class AccountListResult {
 
 class CreateAccountRequest {
   const CreateAccountRequest({
+    this.idempotencyKey,
     required this.name,
     required this.type,
     required this.icon,
@@ -146,6 +147,7 @@ class CreateAccountRequest {
     this.remark = '',
   });
 
+  final String? idempotencyKey;
   final String name;
   final String type;
   final String icon;
@@ -159,6 +161,24 @@ class CreateAccountRequest {
   final String? targetDate;
   final String remark;
 
+  CreateAccountRequest withIdempotencyKey(String key) {
+    return CreateAccountRequest(
+      idempotencyKey: key,
+      name: name,
+      type: type,
+      icon: icon,
+      color: color,
+      initialBalance: initialBalance,
+      paymentDay: paymentDay,
+      billingDay: billingDay,
+      creditLimit: creditLimit,
+      interestRate: interestRate,
+      startDate: startDate,
+      targetDate: targetDate,
+      remark: remark,
+    );
+  }
+
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{
       'name': name,
@@ -167,6 +187,9 @@ class CreateAccountRequest {
       'color': color,
       'initial_balance': initialBalance,
     };
+    if (idempotencyKey != null) {
+      data['idempotency_key'] = idempotencyKey;
+    }
     if (paymentDay != null) {
       data['payment_day'] = paymentDay;
     }

@@ -153,6 +153,11 @@ func (s *AIReportScheduler) CheckAndGenerate() []AIReportScheduleRunResult {
 		return nil
 	}
 	defer s.runMu.Unlock()
+	// Start invokes this check even when automatic generation is disabled.
+	if err := s.reportService.recoverInterruptedReports(nil); err != nil {
+		log.Print("Warning: failed to recover interrupted AI reports")
+		return nil
+	}
 	settings, err := s.GetSettings()
 	if err != nil || !settings.Enabled {
 		return nil
@@ -177,6 +182,9 @@ func (s *AIReportScheduler) TriggerDueReports() ([]AIReportScheduleRunResult, er
 		return nil, ErrAIReportGenerationLimited
 	}
 	defer s.runMu.Unlock()
+	if err := s.reportService.recoverInterruptedReports(nil); err != nil {
+		return nil, err
+	}
 	settings, err := s.GetSettings()
 	if err != nil {
 		return nil, err
@@ -228,8 +236,13 @@ func (s *AIReportScheduler) generateForAllUsers(reportType string, start time.Ti
 			PeriodStart: result.PeriodStart,
 			PeriodEnd:   result.PeriodEnd,
 		}
-		if len(automatic) > 0 && automatic[0] {
-			request.beforeProviderRequest = func() error {
+		// Check before creating a scheduled attempt and again at the existing
+		// provider boundary: a waited-for request may fail its final write.
+		request.beforeProviderRequest = func() error {
+			if err := s.reportService.checkInterruptedReportDispatch(user.ID, request); err != nil {
+				return err
+			}
+			if len(automatic) > 0 && automatic[0] {
 				current, err := s.GetSettings()
 				if err != nil {
 					return err
@@ -237,23 +250,23 @@ func (s *AIReportScheduler) generateForAllUsers(reportType string, start time.Ti
 				if !current.Enabled || reportType == "weekly" && !current.WeeklyEnabled || reportType == "monthly" && !current.MonthlyEnabled {
 					return ErrAIReportScheduleDisabled
 				}
-				return nil
 			}
-			if err := request.beforeProviderRequest(); err != nil {
-				if errors.Is(err, ErrAIReportScheduleDisabled) {
-					result.Skipped++
-				} else {
-					result.Failed++
-				}
-				continue
+			return nil
+		}
+		if err := request.beforeProviderRequest(); err != nil {
+			if errors.Is(err, ErrAIReportScheduleDisabled) || errors.Is(err, errAIReportInterruptedManualRetry) {
+				result.Skipped++
+			} else {
+				result.Failed++
 			}
+			continue
 		}
 		_, err := s.reportService.Generate(user.ID, request)
 		if err == nil {
 			result.Succeeded++
 			continue
 		}
-		if errors.Is(err, ErrAIReportProviderNotFound) || errors.Is(err, ErrAIReportScheduleDisabled) {
+		if errors.Is(err, ErrAIReportProviderNotFound) || errors.Is(err, ErrAIReportScheduleDisabled) || errors.Is(err, errAIReportInterruptedManualRetry) {
 			result.Skipped++
 			continue
 		}

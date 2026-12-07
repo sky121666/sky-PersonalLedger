@@ -35,7 +35,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '下个月', exact: true }).click()
       await expect(page.locator('main .finance-page-head')).not.toHaveText(month!)
       await page.goto('/#/report')
-      await expect(page.getByText('年度财务总结', { exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '年度报告', exact: true })).toBeVisible()
       const year = await page.getByRole('combobox').inputValue()
       const exporting = page.waitForRequest(req => req.url().includes('/export/transactions/csv'))
       const downloading = page.waitForEvent('download')

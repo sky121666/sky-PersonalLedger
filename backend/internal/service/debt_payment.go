@@ -38,9 +38,14 @@ type DebtAllocateRequest struct {
 	IdempotencyKey     string            `json:"idempotency_key" binding:"required,max=128"`
 }
 
-func normalizeDebtParts(parts []DebtPaymentPart, allowCashInterest bool) ([]DebtPaymentPart, money.Amount, money.Amount, error) {
+func sortedDebtParts(parts []DebtPaymentPart) []DebtPaymentPart {
 	copyParts := append([]DebtPaymentPart{}, parts...)
 	sort.Slice(copyParts, func(i, j int) bool { return copyParts[i].PlanID < copyParts[j].PlanID })
+	return copyParts
+}
+
+func normalizeDebtParts(parts []DebtPaymentPart, allowCashInterest bool) ([]DebtPaymentPart, money.Amount, money.Amount, error) {
+	copyParts := sortedDebtParts(parts)
 	var total, cashInterest money.Amount
 	for i, part := range copyParts {
 		if part.PlanID == "" || (i > 0 && copyParts[i-1].PlanID == part.PlanID) ||
@@ -52,8 +57,12 @@ func normalizeDebtParts(parts []DebtPaymentPart, allowCashInterest bool) ([]Debt
 		if err != nil || amount <= 0 {
 			return nil, 0, 0, ErrInvalidDebtRequest
 		}
-		total, cashInterest = total.Add(amount), cashInterest.Add(part.CashInterest)
-		if !total.IsValid() || !cashInterest.IsValid() {
+		total, err = sumDebtMoney(total, amount)
+		if err != nil {
+			return nil, 0, 0, ErrInvalidDebtRequest
+		}
+		cashInterest, err = sumDebtMoney(cashInterest, part.CashInterest)
+		if err != nil {
 			return nil, 0, 0, ErrInvalidDebtRequest
 		}
 	}
@@ -64,24 +73,18 @@ func normalizeDebtParts(parts []DebtPaymentPart, allowCashInterest bool) ([]Debt
 }
 
 func (s *DebtService) Pay(userID uint, req DebtPaymentRequest) (*model.DebtOperation, error) {
-	parts, assigned, cashInterest, err := normalizeDebtParts(req.Allocations, true)
-	if err != nil {
-		return nil, err
-	}
-	req.Allocations = parts
+	// Preserve canonical request hashing. Existing successful requests replay
+	// before stricter arithmetic validation; only new writes need recalculation.
+	req.Allocations = sortedDebtParts(req.Allocations)
 	req.AccountID, req.StandalonePlanID = normalizeOptionalString(req.AccountID), normalizeOptionalString(req.StandalonePlanID)
 	req.SourceAccountID = normalizeOptionalString(req.SourceAccountID)
-	if req.SourceKind == "external" && cashInterest > 0 {
-		return nil, fmt.Errorf("%w：当次利息费用需要指定真实付款账户，外部来源暂不支持", ErrInvalidDebtRequest)
-	}
-	total, totalErr := sumDebtMoney(assigned, req.UnplannedAmount, req.UnappliedAmount)
 	if !validDebtMoney(req.Amount) || req.Amount <= 0 || !validDebtMoney(req.UnplannedAmount) ||
-		!validDebtMoney(req.UnappliedAmount) || totalErr != nil || total.Cents() != req.Amount.Cents() ||
+		!validDebtMoney(req.UnappliedAmount) ||
 		(req.AccountID == nil) == (req.StandalonePlanID == nil) ||
 		(req.SourceKind != "account" && req.SourceKind != "external") ||
 		(req.SourceKind == "account") != (req.SourceAccountID != nil) ||
 		(req.StandalonePlanID != nil && (req.UnplannedAmount != 0 || req.UnappliedAmount != 0 ||
-			len(parts) != 1 || parts[0].PlanID != *req.StandalonePlanID)) {
+			len(req.Allocations) != 1 || req.Allocations[0].PlanID != *req.StandalonePlanID)) {
 		return nil, ErrInvalidDebtRequest
 	}
 	at, err := debtTime(req.OccurredAt)
@@ -90,6 +93,17 @@ func (s *DebtService) Pay(userID uint, req DebtPaymentRequest) (*model.DebtOpera
 	}
 	return s.write(userID, "payment", optionalDebtID(req.AccountID)+optionalDebtID(req.StandalonePlanID), req.IdempotencyKey, req,
 		func(tx *gorm.DB, op *model.DebtOperation) error {
+			parts, assigned, cashInterest, err := normalizeDebtParts(req.Allocations, true)
+			if err != nil {
+				return err
+			}
+			if req.SourceKind == "external" && cashInterest > 0 {
+				return fmt.Errorf("%w：当次利息费用需要指定真实付款账户，外部来源暂不支持", ErrInvalidDebtRequest)
+			}
+			total, err := sumDebtMoney(assigned, req.UnplannedAmount, req.UnappliedAmount)
+			if err != nil || total.Cents() != req.Amount.Cents() {
+				return ErrInvalidDebtRequest
+			}
 			op.AccountID, op.StandalonePlanID, op.SourceAccountID = req.AccountID, req.StandalonePlanID, req.SourceAccountID
 			op.SourceKind, op.Amount, op.OccurredAt = req.SourceKind, req.Amount, at
 			op.UnappliedAmount, op.UnplannedPayment = req.UnappliedAmount, req.UnplannedAmount
@@ -102,7 +116,10 @@ func (s *DebtService) Pay(userID uint, req DebtPaymentRequest) (*model.DebtOpera
 			if err := checkOperationAccountsTx(tx, op); err != nil {
 				return err
 			}
-			reduction := req.Amount.Sub(cashInterest)
+			reduction, err := req.Amount.SubChecked(cashInterest)
+			if err != nil || !validDebtMoney(reduction) {
+				return ErrInvalidDebtRequest
+			}
 			if req.AccountID != nil {
 				account, err := debtAccountTx(tx, userID, *req.AccountID)
 				if err != nil {
@@ -117,14 +134,21 @@ func (s *DebtService) Pay(userID uint, req DebtPaymentRequest) (*model.DebtOpera
 			}
 			var principal money.Amount
 			for _, part := range parts {
+				interestPaid, err := sumDebtMoney(part.BookedInterest, part.CashInterest)
+				if err != nil {
+					return err
+				}
 				if err := applyDebtAllocationTx(tx, op, model.DebtAllocation{
 					PlanID: part.PlanID, PrincipalDelta: part.Principal.Negate(), InterestDelta: part.BookedInterest.Negate(),
-					PrincipalPaidDelta: part.Principal, InterestPaidDelta: part.BookedInterest.Add(part.CashInterest),
+					PrincipalPaidDelta: part.Principal, InterestPaidDelta: interestPaid,
 					CashInterest: part.CashInterest,
 				}); err != nil {
 					return err
 				}
-				principal = principal.Add(part.Principal)
+				principal, err = sumDebtMoney(principal, part.Principal)
+				if err != nil {
+					return err
+				}
 			}
 			sourceTx, debtTx, err := createDebtPaymentProjectionsTx(tx, op, reduction, cashInterest)
 			if err != nil {
@@ -158,16 +182,16 @@ func (s *DebtService) Pay(userID uint, req DebtPaymentRequest) (*model.DebtOpera
 }
 
 func (s *DebtService) Allocate(userID uint, paymentID string, req DebtAllocateRequest) (*model.DebtOperation, error) {
-	parts, assigned, _, err := normalizeDebtParts(req.Allocations, false)
-	if err != nil {
-		return nil, err
-	}
-	req.Allocations = parts
-	amount := assigned.Add(req.UnplannedAmount)
-	if !validDebtMoney(req.UnplannedAmount) || !amount.IsValid() || amount <= 0 {
-		return nil, ErrInvalidDebtRequest
-	}
+	req.Allocations = sortedDebtParts(req.Allocations)
 	return s.write(userID, "allocation", paymentID, req.IdempotencyKey, req, func(tx *gorm.DB, op *model.DebtOperation) error {
+		parts, assigned, _, err := normalizeDebtParts(req.Allocations, false)
+		if err != nil {
+			return err
+		}
+		amount, err := sumDebtMoney(assigned, req.UnplannedAmount)
+		if err != nil || !validDebtMoney(req.UnplannedAmount) || amount <= 0 {
+			return ErrInvalidDebtRequest
+		}
 		var payment model.DebtOperation
 		if err := tx.First(&payment, "id = ? AND user_id = ?", paymentID, userID).Error; err != nil {
 			return ErrDebtNotFound
@@ -212,9 +236,16 @@ func (s *DebtService) Allocate(userID uint, paymentID string, req DebtAllocateRe
 			return err
 		}
 		remaining := payment.UnappliedAmount
+		if !validDebtMoney(remaining) {
+			return ErrDebtDependency
+		}
 		for _, child := range children {
 			if child.ID != op.ID {
-				remaining = remaining.Sub(child.Amount)
+				var err error
+				remaining, err = remaining.SubChecked(child.Amount)
+				if err != nil || !validDebtMoney(child.Amount) || !validDebtMoney(remaining) {
+					return ErrDebtDependency
+				}
 			}
 		}
 		if amount > remaining {
@@ -227,7 +258,11 @@ func (s *DebtService) Allocate(userID uint, paymentID string, req DebtAllocateRe
 				PrincipalPaidDelta: part.Principal, InterestPaidDelta: part.BookedInterest}); err != nil {
 				return err
 			}
-			principal = principal.Add(part.Principal)
+			var err error
+			principal, err = sumDebtMoney(principal, part.Principal)
+			if err != nil {
+				return err
+			}
 		}
 		if err := mutateDebtAccountTx(tx, op, *op.AccountID, 0, req.UnplannedAmount.Negate(), amount.Negate(),
 			principal, "allocation", nil); err != nil {
@@ -289,12 +324,18 @@ func createDebtPaymentProjectionsTx(tx *gorm.DB, op *model.DebtOperation, reduct
 		var rows []model.DebtAllocation
 		if err = tx.Where("operation_id = ?", op.ID).Find(&rows).Error; err == nil {
 			for _, row := range rows {
-				principal = principal.Add(row.PrincipalPaidDelta)
+				principal, err = sumDebtMoney(principal, row.PrincipalPaidDelta)
+				if err != nil {
+					return nil, nil, err
+				}
+			}
+			cashInterest, err = op.Amount.SubChecked(principal)
+			if err != nil || !validDebtMoney(principal) || !validDebtMoney(cashInterest) {
+				return nil, nil, ErrInvalidDebtRequest
 			}
 			if principal > 0 {
 				sourceID, err = createDebtProjectionTx(tx, op, *op.SourceAccountID, nil, "expense", "debt_principal", principal)
 			}
-			cashInterest = op.Amount.Sub(principal)
 		}
 	}
 	if err != nil {
@@ -314,6 +355,9 @@ func createDebtPaymentProjectionsTx(tx *gorm.DB, op *model.DebtOperation, reduct
 
 func createDebtProjectionTx(tx *gorm.DB, op *model.DebtOperation, accountID string, target *string,
 	kind, source string, amount money.Amount) (*string, error) {
+	if !validDebtMoney(amount) || amount <= 0 {
+		return nil, ErrInvalidDebtRequest
+	}
 	row := model.Transaction{ID: uuid.NewString(), UserID: op.UserID, AccountID: accountID, ToAccountID: target,
 		Type: kind, Amount: amount, TransactionDate: op.OccurredAt, Source: source, DebtOperationID: &op.ID,
 		Remark: "分期: " + op.Kind}

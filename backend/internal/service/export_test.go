@@ -1,6 +1,9 @@
 package service
 
 import (
+	"bytes"
+	"context"
+	"encoding/csv"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -42,7 +45,7 @@ func TestExportTransactionsCSVRejectsInvalidDate(t *testing.T) {
 	}
 }
 
-func TestListTransactionsForExportLoadsEveryPage(t *testing.T) {
+func TestCSVExportIncludesAllMatchingTransactions(t *testing.T) {
 	service, repos, userID := newExportTestService(t)
 	accountID := createAccountForTest(t, repos, userID, 100)
 	for index := 0; index < 3; index++ {
@@ -60,18 +63,13 @@ func TestListTransactionsForExportLoadsEveryPage(t *testing.T) {
 		}
 	}
 
-	transactions, err := service.listTransactionsForExport(
-		userID,
-		ExportFilter{},
-		nil,
-		nil,
-		2,
-	)
-	if err != nil {
+	var output bytes.Buffer
+	if err := service.WriteTransactionsCSV(context.Background(), userID, ExportFilter{}, &output); err != nil {
 		t.Fatalf("list paged export transactions: %v", err)
 	}
-	if len(transactions) != 3 {
-		t.Fatalf("export transaction count = %d, want 3", len(transactions))
+	rows, err := csv.NewReader(bytes.NewReader(output.Bytes()[3:])).ReadAll()
+	if err != nil || len(rows) != 4 {
+		t.Fatalf("export CSV rows = %d, want header and 3 transactions; err=%v", len(rows), err)
 	}
 }
 

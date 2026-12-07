@@ -15,13 +15,14 @@ import (
 )
 
 var (
-	ErrInvalidReminderPayment     = errors.New("invalid reminder payment")
-	ErrReminderNotFound           = errors.New("reminder not found")
-	ErrLinkedDebtBalanceImmutable = errors.New("linked reminder balance is managed by its debt account")
-	ErrInvalidReminderPatch       = errors.New("invalid reminder patch")
-	ErrReminderPaymentHistory     = errors.New("reminder account cannot change while payments remain")
-	ErrReminderBalanceConflict    = errors.New("reminder and account balances require reconciliation")
-	ErrReminderRollbackUnverified = errors.New("historical reminder payment cannot be safely reversed")
+	ErrInvalidReminderPayment      = errors.New("invalid reminder payment")
+	ErrReminderNotFound            = errors.New("reminder not found")
+	ErrLinkedDebtBalanceImmutable  = errors.New("linked reminder balance is managed by its debt account")
+	ErrInvalidReminderPatch        = errors.New("invalid reminder patch")
+	ErrReminderPaymentHistory      = errors.New("reminder account cannot change while payments remain")
+	ErrReminderBalanceConflict     = errors.New("reminder and account balances require reconciliation")
+	ErrReminderRollbackUnverified  = errors.New("historical reminder payment cannot be safely reversed")
+	ErrInvalidReminderSpendingMode = errors.New("invalid reminder principal_spending_mode")
 )
 
 type ReminderService struct {
@@ -55,22 +56,23 @@ func NewReminderService(
 }
 
 type CreateReminderRequest struct {
-	Name           string        `json:"name"`
-	AccountID      *string       `json:"account_id"`
-	LoanType       string        `json:"loan_type"`
-	PaymentDay     int           `json:"payment_day" binding:"required,min=1,max=31"`
-	BillingDay     *int          `json:"billing_day"`
-	AdvanceDays    int           `json:"advance_days"`
-	Amount         *money.Amount `json:"amount"`
-	Principal      *money.Amount `json:"principal"`
-	CurrentBalance *money.Amount `json:"current_balance"`
-	InterestRate   *float64      `json:"interest_rate"`
-	TotalInterest  *money.Amount `json:"total_interest"`
-	StartDate      *string       `json:"start_date"`
-	TargetDate     *string       `json:"target_date"`
-	Color          string        `json:"color"`
-	Remark         string        `json:"remark"`
-	Evidence       string        `json:"evidence"`
+	Name                  string        `json:"name"`
+	AccountID             *string       `json:"account_id"`
+	LoanType              string        `json:"loan_type"`
+	PaymentDay            int           `json:"payment_day" binding:"required,min=1,max=31"`
+	BillingDay            *int          `json:"billing_day"`
+	AdvanceDays           int           `json:"advance_days"`
+	Amount                *money.Amount `json:"amount"`
+	Principal             *money.Amount `json:"principal"`
+	CurrentBalance        *money.Amount `json:"current_balance"`
+	InterestRate          *float64      `json:"interest_rate"`
+	TotalInterest         *money.Amount `json:"total_interest"`
+	StartDate             *string       `json:"start_date"`
+	TargetDate            *string       `json:"target_date"`
+	Color                 string        `json:"color"`
+	Remark                string        `json:"remark"`
+	Evidence              string        `json:"evidence"`
+	PrincipalSpendingMode string        `json:"principal_spending_mode,omitempty"`
 }
 
 func (s *ReminderService) Create(userID uint, req CreateReminderRequest) (*model.Reminder, error) {
@@ -92,6 +94,9 @@ func (s *ReminderService) withFinanceTransaction(fn func(*ReminderService) (*mod
 }
 
 func (s *ReminderService) create(userID uint, req CreateReminderRequest) (*model.Reminder, error) {
+	if !model.IsValidPrincipalSpendingMode(req.PrincipalSpendingMode) {
+		return nil, ErrInvalidReminderSpendingMode
+	}
 	evidence, err := normalizeCreateAttachmentEvidence(req.Evidence)
 	if err != nil {
 		return nil, err
@@ -114,23 +119,24 @@ func (s *ReminderService) create(userID uint, req CreateReminderRequest) (*model
 		}
 	}
 	reminder := &model.Reminder{
-		ID:             uuid.New().String(),
-		UserID:         userID,
-		Name:           req.Name,
-		AccountID:      accountID,
-		LoanType:       req.LoanType,
-		PaymentDay:     req.PaymentDay,
-		BillingDay:     req.BillingDay,
-		AdvanceDays:    req.AdvanceDays,
-		Amount:         req.Amount,
-		Principal:      req.Principal,
-		CurrentBalance: req.CurrentBalance,
-		InterestRate:   req.InterestRate,
-		TotalInterest:  req.TotalInterest,
-		Color:          req.Color,
-		Remark:         req.Remark,
-		Evidence:       evidence,
-		IsEnabled:      true,
+		ID:                    uuid.New().String(),
+		UserID:                userID,
+		Name:                  req.Name,
+		AccountID:             accountID,
+		LoanType:              req.LoanType,
+		PaymentDay:            req.PaymentDay,
+		BillingDay:            req.BillingDay,
+		AdvanceDays:           req.AdvanceDays,
+		Amount:                req.Amount,
+		Principal:             req.Principal,
+		CurrentBalance:        req.CurrentBalance,
+		InterestRate:          req.InterestRate,
+		TotalInterest:         req.TotalInterest,
+		Color:                 req.Color,
+		Remark:                req.Remark,
+		Evidence:              evidence,
+		IsEnabled:             true,
+		PrincipalSpendingMode: req.PrincipalSpendingMode,
 	}
 
 	if reminder.LoanType == "" {
@@ -189,6 +195,9 @@ func (s *ReminderService) Update(id string, userID uint, req CreateReminderReque
 }
 
 func (s *ReminderService) update(id string, userID uint, req CreateReminderRequest) (*model.Reminder, error) {
+	if !model.IsValidPrincipalSpendingMode(req.PrincipalSpendingMode) {
+		return nil, ErrInvalidReminderSpendingMode
+	}
 	reminder, err := getReminderForUserTx(s.txRepo.DB(), id, userID)
 	if err != nil {
 		return nil, err
@@ -232,6 +241,11 @@ func (s *ReminderService) update(id string, userID uint, req CreateReminderReque
 	reminder.TotalInterest = req.TotalInterest
 	reminder.Color = req.Color
 	reminder.Remark = req.Remark
+	// Legacy full updates cannot clear a default they never received.
+	// PATCH supports explicit clearing with null or an empty string.
+	if req.PrincipalSpendingMode != "" {
+		reminder.PrincipalSpendingMode = req.PrincipalSpendingMode
+	}
 	reminder.Evidence, err = normalizeAttachmentEvidence(req.Evidence, userID, "reminders", exactAttachmentRef(id))
 	if err != nil {
 		return nil, err
@@ -260,22 +274,23 @@ func (s *ReminderService) update(id string, userID uint, req CreateReminderReque
 	result := s.txRepo.DB().Model(&model.Reminder{}).
 		Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, originalUpdatedAt).
 		Updates(map[string]any{
-			"name":                  reminder.Name,
-			"account_id":            reminder.AccountID,
-			"loan_type":             reminder.LoanType,
-			"payment_day":           reminder.PaymentDay,
-			"billing_day":           reminder.BillingDay,
-			"advance_days":          reminder.AdvanceDays,
-			"amount_cents":          reminder.Amount,
-			"principal_cents":       reminder.Principal,
-			"current_balance_cents": reminder.CurrentBalance,
-			"interest_rate":         reminder.InterestRate,
-			"total_interest_cents":  reminder.TotalInterest,
-			"start_date":            reminder.StartDate,
-			"target_date":           reminder.TargetDate,
-			"color":                 reminder.Color,
-			"remark":                reminder.Remark,
-			"evidence":              reminder.Evidence,
+			"name":                    reminder.Name,
+			"account_id":              reminder.AccountID,
+			"loan_type":               reminder.LoanType,
+			"payment_day":             reminder.PaymentDay,
+			"billing_day":             reminder.BillingDay,
+			"advance_days":            reminder.AdvanceDays,
+			"amount_cents":            reminder.Amount,
+			"principal_cents":         reminder.Principal,
+			"current_balance_cents":   reminder.CurrentBalance,
+			"interest_rate":           reminder.InterestRate,
+			"total_interest_cents":    reminder.TotalInterest,
+			"start_date":              reminder.StartDate,
+			"target_date":             reminder.TargetDate,
+			"color":                   reminder.Color,
+			"remark":                  reminder.Remark,
+			"evidence":                reminder.Evidence,
+			"principal_spending_mode": reminder.PrincipalSpendingMode,
 		})
 	if result.Error != nil {
 		return nil, result.Error
@@ -288,22 +303,23 @@ func (s *ReminderService) update(id string, userID uint, req CreateReminderReque
 }
 
 type PatchReminderRequest struct {
-	Name           Optional[string]       `json:"name"`
-	AccountID      Optional[string]       `json:"account_id"`
-	LoanType       Optional[string]       `json:"loan_type"`
-	PaymentDay     Optional[int]          `json:"payment_day"`
-	BillingDay     Optional[int]          `json:"billing_day"`
-	AdvanceDays    Optional[int]          `json:"advance_days"`
-	Amount         Optional[money.Amount] `json:"amount"`
-	Principal      Optional[money.Amount] `json:"principal"`
-	CurrentBalance Optional[money.Amount] `json:"current_balance"`
-	InterestRate   Optional[float64]      `json:"interest_rate"`
-	TotalInterest  Optional[money.Amount] `json:"total_interest"`
-	StartDate      Optional[string]       `json:"start_date"`
-	TargetDate     Optional[string]       `json:"target_date"`
-	Color          Optional[string]       `json:"color"`
-	Remark         Optional[string]       `json:"remark"`
-	Evidence       Optional[string]       `json:"evidence"`
+	Name                  Optional[string]       `json:"name"`
+	AccountID             Optional[string]       `json:"account_id"`
+	LoanType              Optional[string]       `json:"loan_type"`
+	PaymentDay            Optional[int]          `json:"payment_day"`
+	BillingDay            Optional[int]          `json:"billing_day"`
+	AdvanceDays           Optional[int]          `json:"advance_days"`
+	Amount                Optional[money.Amount] `json:"amount"`
+	Principal             Optional[money.Amount] `json:"principal"`
+	CurrentBalance        Optional[money.Amount] `json:"current_balance"`
+	InterestRate          Optional[float64]      `json:"interest_rate"`
+	TotalInterest         Optional[money.Amount] `json:"total_interest"`
+	StartDate             Optional[string]       `json:"start_date"`
+	TargetDate            Optional[string]       `json:"target_date"`
+	Color                 Optional[string]       `json:"color"`
+	Remark                Optional[string]       `json:"remark"`
+	Evidence              Optional[string]       `json:"evidence"`
+	PrincipalSpendingMode Optional[string]       `json:"principal_spending_mode"`
 }
 
 func (s *ReminderService) Patch(id string, userID uint, req PatchReminderRequest) (*model.Reminder, error) {
@@ -323,6 +339,16 @@ func (s *ReminderService) patch(id string, userID uint, req PatchReminderRequest
 		return nil, err
 	}
 	updates := map[string]any{}
+	if req.PrincipalSpendingMode.Set {
+		mode := req.PrincipalSpendingMode.Value
+		if req.PrincipalSpendingMode.Null {
+			mode = ""
+		}
+		if !model.IsValidPrincipalSpendingMode(mode) {
+			return nil, ErrInvalidReminderSpendingMode
+		}
+		updates["principal_spending_mode"] = mode
+	}
 	if req.Name.Set {
 		if req.Name.Null || req.Name.Value == "" {
 			return nil, ErrInvalidReminderPatch
@@ -527,7 +553,7 @@ func (s *ReminderService) Delete(id string, userID uint) error {
 		return err
 	}
 
-	return s.txRepo.DB().Transaction(func(txdb *gorm.DB) error {
+	return financeWriteTransaction(s.txRepo.DB(), func(txdb *gorm.DB) error {
 		result := txdb.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Reminder{})
 		if result.Error != nil {
 			return result.Error
@@ -556,18 +582,17 @@ func (s *ReminderService) Toggle(id string, userID uint) (*model.Reminder, error
 }
 
 type RecordPaymentRequest struct {
-	IdempotencyKey  string       `json:"idempotency_key,omitempty" binding:"max=128"`
-	Amount          money.Amount `json:"amount" binding:"required,gt=0"`
-	PrincipalAmount money.Amount `json:"principal_amount"`
-	InterestAmount  money.Amount `json:"interest_amount"`
-	AccountID       *string      `json:"account_id"`
+	IdempotencyKey        string       `json:"idempotency_key,omitempty" binding:"max=128"`
+	Amount                money.Amount `json:"amount" binding:"required,gt=0"`
+	PrincipalAmount       money.Amount `json:"principal_amount"`
+	InterestAmount        money.Amount `json:"interest_amount"`
+	AccountID             *string      `json:"account_id"`
+	SpendingPolicyVersion int          `json:"spending_policy_version,omitempty"`
+	PrincipalSpendingMode string       `json:"principal_spending_mode,omitempty"`
+	InterestSpendingMode  string       `json:"interest_spending_mode,omitempty"`
 }
 
 func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymentRequest) (*model.Reminder, error) {
-	principalPaid, interestPaid, err := normalizeReminderPaymentSplit(req)
-	if err != nil {
-		return nil, err
-	}
 	sourceAccountID := normalizeOptionalString(req.AccountID)
 
 	if err := financeWriteTransaction(s.txRepo.DB(), func(txdb *gorm.DB) error {
@@ -580,6 +605,16 @@ func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymen
 			return err
 		}
 		if replay, err := claimRepaymentRequest(txdb, userID, "reminder", id, req.IdempotencyKey, req); err != nil || replay {
+			return err
+		}
+		// A committed legacy intent must still replay. Apply stricter integer
+		// validation only to new writes; any failed validation rolls back its claim.
+		principalPaid, interestPaid, err := normalizeReminderPaymentSplit(req)
+		if err != nil {
+			return err
+		}
+		spending, err := resolveReminderPaymentSpending(&reminder, req, principalPaid, interestPaid)
+		if err != nil {
 			return err
 		}
 		if sourceAccountID != nil && reminder.AccountID != nil && *reminder.AccountID != "" && *sourceAccountID == *reminder.AccountID {
@@ -617,17 +652,23 @@ func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymen
 			return fmt.Errorf("%w: 还款金额不能超过待还金额 ¥%.2f", ErrInvalidReminderPayment, reminder.CurrentBalance.Float64())
 		}
 
-		nextTotalPaid := reminder.TotalPaid.Add(req.Amount)
-		nextInterestPaid := reminder.InterestPaid.Add(interestPaid)
+		nextTotalPaid, err := reminder.TotalPaid.AddChecked(req.Amount)
+		if err != nil || nextTotalPaid < 0 {
+			return ErrInvalidReminderPayment
+		}
+		nextInterestPaid, err := reminder.InterestPaid.AddChecked(interestPaid)
+		if err != nil || nextInterestPaid < 0 {
+			return ErrInvalidReminderPayment
+		}
 		nextCurrentBalance := reminder.CurrentBalance
 		var nextPaidOffAt *time.Time
 		if reminder.PaidOffAt != nil {
 			nextPaidOffAt = reminder.PaidOffAt
 		}
 		if reminder.CurrentBalance != nil {
-			newBalance := reminder.CurrentBalance.Sub(principalPaid)
-			if newBalance < 0 {
-				newBalance = 0
+			newBalance, err := reminder.CurrentBalance.SubChecked(principalPaid)
+			if err != nil || newBalance < 0 {
+				return ErrInvalidReminderPayment
 			}
 			nextCurrentBalance = &newBalance
 			if newBalance == 0 {
@@ -641,13 +682,13 @@ func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymen
 				"id = ? AND user_id = ? AND total_paid_cents = ? AND interest_paid_cents = ?",
 				reminder.ID,
 				userID,
-				reminder.TotalPaid.Cents(),
-				reminder.InterestPaid.Cents(),
+				reminder.TotalPaid,
+				reminder.InterestPaid,
 			)
 		if reminder.CurrentBalance == nil {
 			updateQuery = updateQuery.Where("current_balance_cents IS NULL")
 		} else {
-			updateQuery = updateQuery.Where("current_balance_cents = ?", reminder.CurrentBalance.Cents())
+			updateQuery = updateQuery.Where("current_balance_cents = ?", *reminder.CurrentBalance)
 		}
 		result := updateQuery.
 			Updates(map[string]any{
@@ -665,7 +706,7 @@ func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymen
 
 		var paymentTransaction *model.Transaction
 		if sourceAccount != nil {
-			paymentTransaction, err = s.createPaymentTransactionTx(txdb, userID, &reminder, req, principalPaid, interestPaid, sourceAccount)
+			paymentTransaction, err = s.createPaymentTransactionTx(txdb, userID, &reminder, req, principalPaid, interestPaid, sourceAccount, spending)
 			if err != nil {
 				return err
 			}
@@ -696,31 +737,95 @@ func (s *ReminderService) RecordPayment(id string, userID uint, req RecordPaymen
 }
 
 func normalizeReminderPaymentSplit(req RecordPaymentRequest) (money.Amount, money.Amount, error) {
-	if req.Amount <= 0 {
+	amount, err := req.Amount.MinorUnits()
+	if err != nil || req.Amount <= 0 || amount.Cents() <= 0 {
 		return 0, 0, fmt.Errorf("%w: 还款金额必须大于 0", ErrInvalidReminderPayment)
 	}
-	if req.PrincipalAmount < 0 || req.InterestAmount < 0 {
+	principal, principalErr := req.PrincipalAmount.MinorUnits()
+	interest, interestErr := req.InterestAmount.MinorUnits()
+	if principalErr != nil || interestErr != nil || req.PrincipalAmount < 0 || req.InterestAmount < 0 {
 		return 0, 0, fmt.Errorf("%w: 本金和利息不能为负数", ErrInvalidReminderPayment)
 	}
 	if req.PrincipalAmount == 0 && req.InterestAmount == 0 {
-		return req.Amount, 0, nil
+		principal = amount
+	} else {
+		if req.PrincipalAmount == 0 {
+			principal, err = amount.Sub(interest)
+			if err != nil {
+				return 0, 0, ErrInvalidReminderPayment
+			}
+		}
+		if req.InterestAmount == 0 {
+			interest, err = amount.Sub(principal)
+			if err != nil {
+				return 0, 0, ErrInvalidReminderPayment
+			}
+		}
 	}
-
-	principalPaid := req.PrincipalAmount
-	interestPaid := req.InterestAmount
-	if principalPaid == 0 {
-		principalPaid = req.Amount.Sub(interestPaid)
-	}
-	if interestPaid == 0 {
-		interestPaid = req.Amount.Sub(principalPaid)
-	}
-	if principalPaid < 0 || interestPaid < 0 || principalPaid.Add(interestPaid).Cents() != req.Amount.Cents() {
+	total, sumErr := principal.Add(interest)
+	principalPaid, principalErr := money.FromMinor(principal)
+	interestPaid, interestErr := money.FromMinor(interest)
+	if sumErr != nil || principalErr != nil || interestErr != nil || principal.Cents() < 0 || interest.Cents() < 0 || total != amount {
 		return 0, 0, fmt.Errorf("%w: 本金+利息必须等于还款金额", ErrInvalidReminderPayment)
 	}
 	return principalPaid, interestPaid, nil
 }
 
-func (s *ReminderService) createPaymentTransactionTx(txdb *gorm.DB, userID uint, reminder *model.Reminder, req RecordPaymentRequest, principalPaid money.Amount, interestPaid money.Amount, sourceAccount *model.Account) (*model.Transaction, error) {
+type reminderPaymentSpending struct {
+	version       int
+	amount        *money.Amount
+	principalMode string
+	interestMode  string
+}
+
+func resolveReminderPaymentSpending(reminder *model.Reminder, req RecordPaymentRequest, principalPaid, interestPaid money.Amount) (reminderPaymentSpending, error) {
+	if req.SpendingPolicyVersion == model.SpendingPolicyVersionLegacy {
+		if req.PrincipalSpendingMode != "" || req.InterestSpendingMode != "" {
+			return reminderPaymentSpending{}, fmt.Errorf("%w: 消费口径字段需要 spending_policy_version 为 1", ErrInvalidReminderPayment)
+		}
+		return reminderPaymentSpending{}, nil
+	}
+	if req.SpendingPolicyVersion != model.SpendingPolicyVersionPayment {
+		return reminderPaymentSpending{}, fmt.Errorf("%w: 不支持的 spending_policy_version", ErrInvalidReminderPayment)
+	}
+	if normalizeOptionalString(req.AccountID) == nil {
+		return reminderPaymentSpending{}, fmt.Errorf("%w: 新消费口径需要付款账户以保存消费凭证", ErrInvalidReminderPayment)
+	}
+	principalMode := req.PrincipalSpendingMode
+	if principalMode == "" {
+		principalMode = reminder.PrincipalSpendingMode
+	}
+	if principalMode == "" || !model.IsValidPrincipalSpendingMode(principalMode) {
+		return reminderPaymentSpending{}, fmt.Errorf("%w: 请明确选择本金消费口径 principal_spending_mode", ErrInvalidReminderPayment)
+	}
+	interestMode := req.InterestSpendingMode
+	if interestMode == "" {
+		interestMode = model.InterestSpendingNewExpense
+	}
+	if !model.IsValidInterestSpendingMode(interestMode) {
+		return reminderPaymentSpending{}, fmt.Errorf("%w: 无效的利息消费口径 interest_spending_mode", ErrInvalidReminderPayment)
+	}
+	amount := money.Amount(0)
+	var err error
+	if principalMode == model.PrincipalSpendingOnPayment {
+		amount, err = amount.AddChecked(principalPaid)
+		if err != nil {
+			return reminderPaymentSpending{}, ErrInvalidReminderPayment
+		}
+	}
+	if interestMode == model.InterestSpendingNewExpense {
+		amount, err = amount.AddChecked(interestPaid)
+		if err != nil {
+			return reminderPaymentSpending{}, ErrInvalidReminderPayment
+		}
+	}
+	return reminderPaymentSpending{
+		version: req.SpendingPolicyVersion, amount: &amount,
+		principalMode: principalMode, interestMode: interestMode,
+	}, nil
+}
+
+func (s *ReminderService) createPaymentTransactionTx(txdb *gorm.DB, userID uint, reminder *model.Reminder, req RecordPaymentRequest, principalPaid money.Amount, interestPaid money.Amount, sourceAccount *model.Account, spending reminderPaymentSpending) (*model.Transaction, error) {
 	repaymentCategoryID, err := s.findOrCreateRepaymentCategoryTx(txdb, userID)
 	if err != nil {
 		return nil, err
@@ -733,18 +838,22 @@ func (s *ReminderService) createPaymentTransactionTx(txdb *gorm.DB, userID uint,
 
 	now := time.Now()
 	tx := &model.Transaction{
-		ID:              uuid.New().String(),
-		UserID:          userID,
-		Type:            "expense",
-		Amount:          req.Amount,
-		PrincipalAmount: principalPaid,
-		InterestAmount:  interestPaid,
-		AccountID:       sourceAccount.ID,
-		CategoryID:      repaymentCategoryID,
-		TransactionDate: now,
-		Remark:          remark,
-		Source:          "reminder",
-		ReminderID:      &reminder.ID,
+		ID:                    uuid.New().String(),
+		UserID:                userID,
+		Type:                  "expense",
+		Amount:                req.Amount,
+		PrincipalAmount:       principalPaid,
+		InterestAmount:        interestPaid,
+		AccountID:             sourceAccount.ID,
+		CategoryID:            repaymentCategoryID,
+		TransactionDate:       now,
+		Remark:                remark,
+		Source:                "reminder",
+		ReminderID:            &reminder.ID,
+		SpendingPolicyVersion: spending.version,
+		SpendingAmount:        spending.amount,
+		PrincipalSpendingMode: spending.principalMode,
+		InterestSpendingMode:  spending.interestMode,
 	}
 
 	if err := txdb.Create(tx).Error; err != nil {
@@ -786,6 +895,10 @@ func applyDebtAccountPaymentTx(
 	if account != nil && account.DebtTrackingMode == model.DebtModeManaged {
 		return ErrManagedDebt
 	}
+	principal, err := principalPaid.MinorUnits()
+	if err != nil || principal.Cents() < 0 {
+		return ErrInvalidReminderPayment
+	}
 	if principalPaid == 0 {
 		return nil
 	}
@@ -793,8 +906,16 @@ func applyDebtAccountPaymentTx(
 		return ErrAccountNotFound
 	}
 
-	nextBalance := account.CurrentBalance.Sub(principalPaid)
-	if nextBalance < 0 {
+	nextBalance, err := account.CurrentBalance.SubChecked(principalPaid)
+	if err != nil || nextBalance < 0 {
+		return ErrInvalidReminderPayment
+	}
+	nextTotalPaid, err := account.TotalPaid.AddChecked(principalPaid)
+	if err != nil || nextTotalPaid < 0 {
+		return ErrInvalidReminderPayment
+	}
+	delta, err := nextBalance.SubChecked(account.CurrentBalance)
+	if err != nil {
 		return ErrInvalidReminderPayment
 	}
 	if err := logAccountBalanceChangeTx(
@@ -804,7 +925,7 @@ func applyDebtAccountPaymentTx(
 		account.ID,
 		"adjustment",
 		principalPaid,
-		nextBalance.Sub(account.CurrentBalance),
+		delta,
 		transactionID,
 		reminderID,
 		nil,
@@ -815,16 +936,17 @@ func applyDebtAccountPaymentTx(
 	}
 
 	result := txdb.Model(&model.Account{}).
-		Where("id = ? AND user_id = ?", account.ID, userID).
+		Where("id = ? AND user_id = ? AND current_balance_cents = ? AND total_paid_cents = ?",
+			account.ID, userID, account.CurrentBalance, account.TotalPaid).
 		Updates(map[string]any{
 			"current_balance_cents": nextBalance,
-			"total_paid_cents":      roundedTotalPaidDelta(txdb, principalPaid),
+			"total_paid_cents":      nextTotalPaid,
 		})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrAccountNotFound
+		return ErrConcurrentBalanceUpdate
 	}
 
 	return txdb.Model(&model.Account{}).

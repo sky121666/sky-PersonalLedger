@@ -70,7 +70,7 @@ func (s *TagService) List(userID uint) ([]model.Tag, error) {
 
 func (s *TagService) Update(id string, userID uint, req CreateTagRequest) (*model.Tag, error) {
 	var updated model.Tag
-	err := s.repo.DB().Transaction(func(txdb *gorm.DB) error {
+	err := financeWriteTransaction(s.repo.DB(), func(txdb *gorm.DB) error {
 		var tag model.Tag
 		if err := txdb.Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&tag, "id = ? AND user_id = ?", id, userID).Error; err != nil {
@@ -120,7 +120,7 @@ func (s *TagService) Update(id string, userID uint, req CreateTagRequest) (*mode
 
 func rewriteTransactionTagNameTx(txdb *gorm.DB, userID uint, oldName, newName string) (int, error) {
 	var transactions []model.Transaction
-	if err := txdb.Select("id", "tags").
+	if err := txdb.Select("id", "tags", "updated_at").
 		Where("user_id = ? AND COALESCE(tags, '') <> ''", userID).
 		Find(&transactions).Error; err != nil {
 		return 0, err
@@ -129,6 +129,16 @@ func rewriteTransactionTagNameTx(txdb *gorm.DB, userID uint, oldName, newName st
 	usedCount := 0
 	for _, transaction := range transactions {
 		names := transactionTagNames(transaction.Tags)
+		if containsTagName(names, oldName) {
+			// Lock and reread only rows this rename may change. Locking every
+			// tagged row would also block unrelated transaction editors.
+			if err := txdb.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Select("id", "tags", "updated_at").
+				First(&transaction, "id = ? AND user_id = ?", transaction.ID, userID).Error; err != nil {
+				return 0, err
+			}
+			names = transactionTagNames(transaction.Tags)
+		}
 		changed := false
 		for index, name := range names {
 			if name == oldName {
@@ -149,7 +159,10 @@ func rewriteTransactionTagNameTx(txdb *gorm.DB, userID uint, oldName, newName st
 		}
 		result := txdb.Model(&model.Transaction{}).
 			Where("id = ? AND user_id = ?", transaction.ID, userID).
-			Update("tags", string(encoded))
+			Updates(map[string]any{
+				"tags":       string(encoded),
+				"updated_at": nextTransactionEditTime(txdb.NowFunc(), transaction.UpdatedAt),
+			})
 		if result.Error != nil {
 			return 0, result.Error
 		}

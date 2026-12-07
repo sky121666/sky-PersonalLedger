@@ -59,7 +59,16 @@ for (const width of [320, 390, 768, 1440]) {
       ]) {
         await page.goto(`/#/${path}`)
         await expect(page.locator('main h1')).toBeVisible()
-        if (path === 'accounts') await expect(page.getByText(longName, { exact: true }).first()).toBeVisible()
+        if (path === 'accounts') {
+          if (width < 768) {
+            await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+            const switcher = page.getByRole('dialog', { name: '切换账户', exact: true })
+            await expect(switcher.getByText(longName, { exact: true }).first()).toBeVisible()
+            await switcher.getByRole('button', { name: new RegExp(longName) }).first().click()
+            await expect(switcher).toHaveCount(0)
+          }
+          await expect(page.getByText(longName, { exact: true }).filter({ visible: true }).first()).toBeVisible()
+        }
         if (path.startsWith('account-logs/')) {
           await expect(page.getByRole('heading', { name: `${longName} 流水`, exact: true })).toBeVisible()
         }

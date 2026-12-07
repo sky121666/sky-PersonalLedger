@@ -9,6 +9,7 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/idempotency_key.dart';
 import '../../transactions/application/ledger_refresh.dart';
 import '../../transactions/data/transaction_models.dart';
 import '../data/template_repository.dart';
@@ -26,6 +27,7 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
   var _categories = <LedgerCategory>[];
   var _loading = true;
   var _submitting = false;
+  final Map<String, ApplyTemplateRequest> _pendingApplyRequests = {};
   Object? _error;
 
   @override
@@ -111,10 +113,15 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
     setState(() => _submitting = true);
     try {
       final repository = ref.read(templateRepositoryProvider);
-      await repository.apply(
+      final applyRequest = _pendingApplyRequests.putIfAbsent(
         template.id,
-        ApplyTemplateRequest(transactionDate: DateTime.now()),
+        () => ApplyTemplateRequest(
+          idempotencyKey: newIdempotencyKey(),
+          transactionDate: DateTime.now(),
+        ),
       );
+      await repository.apply(template.id, applyRequest);
+      _pendingApplyRequests.remove(template.id);
       refreshLedger();
       if (!mounted) return;
       try {

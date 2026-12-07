@@ -104,7 +104,7 @@ for (const width of [320, 390, 768, 1440]) {
         await footerFits(page, '.finance-list-footer')
         empty = true
         await page.reload()
-        await expect(page.getByText(kind === 'transactions' ? '暂无交易记录' : '暂无流水记录', { exact: true })).toBeVisible()
+        await expect(page.getByText(kind === 'transactions' ? '暂无交易记录' : '暂无余额流水', { exact: true })).toBeVisible()
         await expect(footer).toHaveCount(0)
         await page.unroute(new RegExp(`/api/v1/${kind}(?:\\?|$)`))
       }
@@ -129,12 +129,14 @@ for (const width of [390, 1440]) {
         await expect(page.locator('main h1').first()).toBeVisible()
         if (route === 'reminders') {
           await expect(page.locator('main .finance-list-footer:not([aria-label="分期凭证列表加载"])')).toHaveCount(0)
+        } else if (route === 'accounts') {
+          await expect(page.locator('main .finance-list-footer:not([aria-label="流水列表加载"])')).toHaveCount(0)
         } else {
           await expect(page.locator('main .finance-list-footer')).toHaveCount(0)
         }
       }
       for (const item of [
-        { path: 'transactions', trigger: '全部类型', action: '应用筛选' },
+        { path: 'transactions', trigger: '筛选明细', action: '应用筛选' },
         { path: 'family', trigger: '管理成员', action: '关闭' },
         { path: 'accounts', trigger: '添加新账户', action: '保存卡片' },
         { path: 'categories', trigger: '添加分类', action: '保存' },

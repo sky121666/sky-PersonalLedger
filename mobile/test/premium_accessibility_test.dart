@@ -371,7 +371,10 @@ class _FakeHomeRepository implements HomeRepository {
 
 class _FakeTransactionRepository implements TransactionRepository {
   @override
-  Future<void> batchDelete(List<String> ids) async {}
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {}
 
   @override
   Future<TransactionItem> create(TransactionFormData formData) async {
@@ -379,12 +382,13 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<void> delete(String id) async {}
+  Future<void> delete(String id, {String? expectedRevision}) async {}
 
   @override
   Future<TransactionItem> getById(String id) async {
     return TransactionItem(
       id: id,
+      editVersion: 'fixture-$id',
       type: TransactionType.expense,
       amount: 1,
       accountId: 'account-1',
@@ -433,7 +437,11 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<TransactionItem> updateAttachments(String id, String images) async {
+  Future<TransactionItem> updateAttachments(
+    String id,
+    String images, {
+    required String expectedRevision,
+  }) async {
     throw UnimplementedError();
   }
 
@@ -443,6 +451,7 @@ class _FakeTransactionRepository implements TransactionRepository {
   ) {
     return TransactionItem(
       id: id,
+      editVersion: 'fixture-$id',
       type: formData.type,
       amount: formData.amount,
       accountId: formData.accountId,

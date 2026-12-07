@@ -140,7 +140,7 @@ func r5AvatarWriter(t *testing.T, f *backupIntegrityFixture, kind string) (func(
 			}
 			return err
 		default:
-			_, err := s.FamilyMember.Update(member.ID, f.user.ID, UpdateFamilyMemberRequest{Name: "Updated", Avatar: avatar})
+			_, err := s.FamilyMember.Update(member.ID, f.user.ID, UpdateFamilyMemberRequest{Name: "Updated", Avatar: &avatar})
 			return err
 		}
 	}

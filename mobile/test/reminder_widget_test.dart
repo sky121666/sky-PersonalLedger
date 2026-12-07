@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
+import 'package:personal_ledger/core/network/api_exception.dart';
 import 'package:personal_ledger/features/accounts/application/account_controller.dart';
 import 'package:personal_ledger/features/accounts/data/account.dart';
 import 'package:personal_ledger/features/accounts/data/account_repository.dart';
@@ -150,6 +151,118 @@ void main() {
       expect(repository.paymentCalls.single.id, 'reminder-1');
       expect(repository.paymentCalls.single.amount, 1200);
       expect(repository.paymentCalls.single.accountId, 'cash-1');
+      expect(repository.paymentCalls.single.spendingPolicyVersion, 1);
+      expect(repository.paymentCalls.single.principalSpendingMode, 'repayment');
+      expect(
+        repository.paymentCalls.single.interestSpendingMode,
+        'new_expense',
+      );
+      expect(repository.paymentCalls.single.idempotencyKey, isNotEmpty);
+    });
+
+    testWidgets('旧提醒绑定账户也不能推断本金口径', (tester) async {
+      final repository = _FakeReminderRepository()
+        ..reminders = [_activeReminder(principalSpendingMode: null)];
+      await _pumpPage(tester, repository);
+      await _openReminderAction(tester, 'payment');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '确认还款'));
+      await tester.pumpAndSettle();
+      expect(repository.paymentCalls, isEmpty);
+      expect(find.text('请选择本金消费口径'), findsOneWidget);
+    });
+
+    testWidgets('已记利息必须明确确认，并区分实际付款和消费', (tester) async {
+      final repository = _FakeReminderRepository();
+      await _pumpPage(tester, repository);
+      await _openReminderAction(tester, 'payment');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).at(0), '1020');
+      await tester.enterText(find.byType(TextFormField).at(1), '1000');
+      await tester.enterText(find.byType(TextFormField).at(2), '20');
+      await tester.pumpAndSettle();
+      expect(find.text('实际付款 ¥1,020.00 · 计入消费 ¥20.00'), findsOneWidget);
+      final interest = find.byKey(const ValueKey('payment-interest-mode'));
+      await tester.ensureVisible(interest);
+      await tester.tap(interest);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('已记支出，不重复计入').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '确认还款'));
+      await tester.pumpAndSettle();
+      expect(repository.paymentCalls, isEmpty);
+      final confirmation = find.byKey(
+        const ValueKey('payment-interest-confirm'),
+      );
+      await tester.ensureVisible(confirmation);
+      await tester.tap(confirmation);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '确认还款'));
+      await tester.pumpAndSettle();
+      expect(
+        repository.paymentCalls.single.interestSpendingMode,
+        'already_recorded',
+      );
+    });
+
+    testWidgets('未知付款结果重试保留原key和口径，提醒默认改变也不重建请求', (tester) async {
+      final repository = _FakeReminderRepository()
+        ..paymentError = 'response lost';
+      await _pumpPage(tester, repository);
+      await _openReminderAction(tester, 'payment');
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, '1020');
+      await tester.tap(find.widgetWithText(FilledButton, '确认还款'));
+      await tester.pumpAndSettle();
+      expect(repository.paymentCalls, hasLength(1));
+      repository.paymentError = null;
+      repository.reminders = [
+        _activeReminder(
+          principalSpendingMode: 'on_payment',
+          currentBalance: 0,
+          paidOffAt: '2026-11-03T12:00:00+08:00',
+        ),
+      ];
+      ProviderScope.containerOf(
+        tester.element(find.byType(ReminderPage)),
+      ).invalidate(reminderDashboardProvider);
+      await tester.pumpAndSettle();
+      final retry = find.byKey(
+        const ValueKey('reminder-payment-retry-reminder-1'),
+      );
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(repository.paymentCalls, hasLength(2));
+      expect(repository.paymentCalls.last.amount, 1020);
+      expect(
+        repository.paymentCalls.last.idempotencyKey,
+        repository.paymentCalls.first.idempotencyKey,
+      );
+      expect(repository.paymentCalls.last.principalSpendingMode, 'repayment');
+      expect(
+        find.byKey(const ValueKey('reminder-payment-retry-reminder-1')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('能力不支持的错误明确展示并且不改成旧付款', (tester) async {
+      final repository = _FakeReminderRepository()
+        ..paymentApiError = const ApiException(
+          statusCode: 409,
+          message: '当前服务不支持新付款消费口径，尚未发送付款',
+        );
+      await _pumpPage(tester, repository);
+      await _openReminderAction(tester, 'payment');
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '确认还款'));
+      await tester.pumpAndSettle();
+      expect(find.text('当前服务不支持新付款消费口径，尚未发送付款'), findsOneWidget);
+      expect(repository.paymentCalls.single.spendingPolicyVersion, 1);
+      expect(
+        find.byKey(const ValueKey('reminder-payment-retry-reminder-1')),
+        findsNothing,
+      );
     });
 
     testWidgets('记录还款时校验本金利息拆分不能超过总额', (tester) async {
@@ -200,6 +313,30 @@ void main() {
       expect(repository.updateCalls, hasLength(1));
       expect(repository.updateCalls.single.id, 'reminder-1');
       expect(repository.updateCalls.single.request.name, '房贷调整');
+      expect(
+        repository.updateCalls.single.request.principalSpendingMode,
+        'repayment',
+      );
+    });
+
+    testWidgets('清除已保存本金默认必须在请求中显式保留空串', (tester) async {
+      final repository = _FakeReminderRepository();
+      await _pumpPage(tester, repository);
+      await _openReminderAction(tester, 'edit');
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('reminder-principal-default')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('未确认，付款时选择').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '保存提醒'));
+      await tester.pumpAndSettle();
+      expect(
+        repository.updateCalls.single.request
+            .toJson()['principal_spending_mode'],
+        '',
+      );
     });
 
     testWidgets('编辑提醒默认不展开更多字段', (tester) async {
@@ -587,7 +724,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.paymentCalls, hasLength(1));
-      expect(find.text('负债提醒保存失败'), findsOneWidget);
+      expect(find.text('付款结果尚未确认，请使用原请求重试。'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('reminder-payment-retry-reminder-1')),
+        findsOneWidget,
+      );
       expect(find.text('还款已记录'), findsNothing);
       expect(find.text('待还'), findsAtLeastNWidgets(1));
       expect(find.text('¥80,000.00'), findsAtLeastNWidgets(1));
@@ -662,6 +803,7 @@ class _FakeReminderRepository implements ReminderRepository {
   var listErrors = 0;
   String? toggleError;
   String? paymentError;
+  ApiException? paymentApiError;
   Completer<void>? updateGate;
   var attachmentUpdateErrorsAfterCommit = 0;
 
@@ -707,6 +849,10 @@ class _FakeReminderRepository implements ReminderRepository {
     String? accountId,
     double? principalAmount,
     double? interestAmount,
+    String? idempotencyKey,
+    int spendingPolicyVersion = 0,
+    String? principalSpendingMode,
+    String? interestSpendingMode,
   }) async {
     paymentCalls.add(
       _PaymentCall(
@@ -715,8 +861,13 @@ class _FakeReminderRepository implements ReminderRepository {
         accountId: accountId,
         principalAmount: principalAmount,
         interestAmount: interestAmount,
+        idempotencyKey: idempotencyKey,
+        spendingPolicyVersion: spendingPolicyVersion,
+        principalSpendingMode: principalSpendingMode,
+        interestSpendingMode: interestSpendingMode,
       ),
     );
+    if (paymentApiError != null) throw paymentApiError!;
     final error = paymentError;
     if (error != null) {
       throw StateError(error);
@@ -843,6 +994,8 @@ ReminderItem _activeReminder({
   double? currentBalance = 80000,
   bool isEnabled = true,
   String evidence = '["1/reminders/reminder-1/contract.pdf"]',
+  String? principalSpendingMode = 'repayment',
+  String? paidOffAt,
 }) {
   return ReminderItem(
     id: id,
@@ -862,11 +1015,12 @@ ReminderItem _activeReminder({
     interestPaid: 0,
     startDate: null,
     targetDate: null,
-    paidOffAt: null,
+    paidOffAt: paidOffAt,
     color: '#3B82F6',
     remark: '',
     evidence: evidence,
     isEnabled: isEnabled,
+    principalSpendingMode: principalSpendingMode,
   );
 }
 
@@ -877,6 +1031,10 @@ class _PaymentCall {
     this.accountId,
     this.principalAmount,
     this.interestAmount,
+    this.idempotencyKey,
+    this.spendingPolicyVersion = 0,
+    this.principalSpendingMode,
+    this.interestSpendingMode,
   });
 
   final String id;
@@ -884,6 +1042,10 @@ class _PaymentCall {
   final String? accountId;
   final double? principalAmount;
   final double? interestAmount;
+  final String? idempotencyKey;
+  final int spendingPolicyVersion;
+  final String? principalSpendingMode;
+  final String? interestSpendingMode;
 }
 
 class _UpdateCall {

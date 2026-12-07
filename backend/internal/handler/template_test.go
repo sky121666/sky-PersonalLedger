@@ -36,7 +36,7 @@ func TestTemplateCreateMissingAccountIsBadRequest(t *testing.T) {
 func TestTemplateApplyInvalidDateIsBadRequest(t *testing.T) {
 	handler, templateService, repos, userID := newTemplateHandlerForTest(t)
 	templateID := createHandlerTemplate(t, templateService, repos, userID)
-	response := performTemplateRequest(handler, userID, http.MethodPost, "/templates/"+templateID+"/apply", `{"transaction_date":"not-a-date"}`)
+	response := performTemplateRequest(handler, userID, http.MethodPost, "/templates/"+templateID+"/apply", `{"idempotency_key":"template-validation","transaction_date":"not-a-date"}`)
 
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400; body=%s", response.Code, response.Body.String())
@@ -57,7 +57,7 @@ func TestTemplateApplyDoesNotExposeDatabaseError(t *testing.T) {
 		t.Fatalf("close sql db: %v", err)
 	}
 
-	response := performTemplateRequest(handler, userID, http.MethodPost, "/templates/"+templateID+"/apply", `{"transaction_date":"2026-07-13"}`)
+	response := performTemplateRequest(handler, userID, http.MethodPost, "/templates/"+templateID+"/apply", `{"idempotency_key":"template-validation","transaction_date":"2026-07-13"}`)
 
 	assertGenericInternalError(t, response, "failed to apply template")
 }

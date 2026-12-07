@@ -103,6 +103,7 @@ func (s *TemplateService) Delete(id string, userID uint) error {
 }
 
 type ApplyTemplateRequest struct {
+	IdempotencyKey  string        `json:"idempotency_key" binding:"required,max=128"`
 	TransactionDate string        `json:"transaction_date"`
 	Amount          *money.Amount `json:"amount"`
 }
@@ -110,6 +111,25 @@ type ApplyTemplateRequest struct {
 func (s *TemplateService) Apply(id string, userID uint, req ApplyTemplateRequest) (*model.Transaction, error) {
 	var transaction *model.Transaction
 	err := financeWriteTransaction(s.txService.txRepo.DB(), func(txdb *gorm.DB) error {
+		targetID := ""
+		if req.IdempotencyKey != "" {
+			var replay bool
+			var err error
+			targetID, replay, err = claimCreationRequest(txdb, userID, "template_apply", req.IdempotencyKey, struct {
+				TemplateID string               `json:"template_id"`
+				Request    ApplyTemplateRequest `json:"request"`
+			}{id, req})
+			if err != nil {
+				return err
+			}
+			if replay {
+				transaction, err = s.txService.txRepo.GetByIDForUserWithDB(repository.FinanceQueryForUpdate(txdb), targetID, userID)
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrCreationRequestUnavailable
+				}
+				return err
+			}
+		}
 		template, err := s.templateRepo.GetByIDForUserWithDB(txdb, id, userID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -128,12 +148,13 @@ func (s *TemplateService) Apply(id string, userID uint, req ApplyTemplateRequest
 		}
 
 		transaction, err = s.txService.createWithTx(txdb, userID, CreateTransactionRequest{
-			Type:            template.Type,
-			Amount:          amount,
-			AccountID:       template.AccountID,
-			CategoryID:      template.CategoryID,
-			TransactionDate: transactionDate,
-			Remark:          template.Remark,
+			requestTransactionID: targetID,
+			Type:                 template.Type,
+			Amount:               amount,
+			AccountID:            template.AccountID,
+			CategoryID:           template.CategoryID,
+			TransactionDate:      transactionDate,
+			Remark:               template.Remark,
 		}, "template")
 		if err != nil {
 			return err

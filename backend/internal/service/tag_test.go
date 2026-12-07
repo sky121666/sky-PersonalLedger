@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -104,5 +105,42 @@ func TestTagRenameRewritesOwnedTransactionsAndReconcilesUsageCount(t *testing.T)
 	}
 	if reloaded.UsedCount != 2 {
 		t.Fatalf("used_count after delete = %d, want 2", reloaded.UsedCount)
+	}
+}
+
+func TestTagRenameCannotReviveAttachmentRevision(t *testing.T) {
+	svc, repos, userID := newTransactionTestService(t)
+	account := createAccountForTest(t, repos, userID, 100)
+	clock := time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)
+	repos.Transaction.DB().Config.NowFunc = func() time.Time { return clock }
+	tags := NewTagService(repos.Tag)
+	tag, err := tags.Create(userID, CreateTagRequest{Name: "原标签"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := svc.Create(userID, CreateTransactionRequest{
+		Type: "expense", Amount: 10, AccountID: account,
+		TransactionDate: "2026-11-01", Tags: `["原标签"]`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := TransactionEditVersion(tx)
+	for _, name := range []string{"新标签", "原标签"} {
+		if _, err := tags.Update(tag.ID, userID, CreateTagRequest{Name: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	current, err := svc.GetByID(tx.ID, userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty := "[]"
+	_, err = svc.UpdateAttachments(tx.ID, userID, UpdateTransactionAttachmentsRequest{Images: &empty, ExpectedRevision: original})
+	if !errors.Is(err, ErrTransactionEditConflict) {
+		t.Fatalf("tag rename resurrected an attachment revision: %v", err)
+	}
+	if current.Tags != tx.Tags || current.Amount != tx.Amount || current.Images != tx.Images || !current.UpdatedAt.After(tx.UpdatedAt) {
+		t.Fatal("rename did not preserve content with a new revision")
 	}
 }

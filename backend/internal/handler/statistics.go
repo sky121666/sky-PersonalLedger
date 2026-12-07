@@ -24,7 +24,7 @@ func (h *StatisticsHandler) Overview(c *gin.Context) {
 	month := c.Query("month")
 	period := c.Query("period")
 
-	result, err := h.service.GetOverviewByPeriod(userID, month, period)
+	result, err := h.service.WithContext(c.Request.Context()).GetOverviewByPeriod(userID, month, period)
 	if err != nil {
 		if handleStatisticsRequestError(c, err) {
 			return
@@ -42,7 +42,7 @@ func (h *StatisticsHandler) Categories(c *gin.Context) {
 	period := c.Query("period")
 	txType := c.Query("type")
 
-	result, err := h.service.GetCategoryStatsByPeriod(userID, month, period, txType)
+	result, err := h.service.WithContext(c.Request.Context()).GetCategoryStatsByPeriod(userID, month, period, txType)
 	if err != nil {
 		if handleStatisticsRequestError(c, err) {
 			return
@@ -59,7 +59,7 @@ func (h *StatisticsHandler) Trend(c *gin.Context) {
 	month := c.Query("month")
 	period := c.Query("period")
 
-	result, err := h.service.GetTrendByPeriod(userID, month, period)
+	result, err := h.service.WithContext(c.Request.Context()).GetTrendByPeriod(userID, month, period)
 	if err != nil {
 		if handleStatisticsRequestError(c, err) {
 			return
@@ -83,7 +83,7 @@ func (h *StatisticsHandler) AssetTrend(c *gin.Context) {
 		months = v
 	}
 
-	result, err := h.service.GetAssetTrend(userID, months)
+	result, err := h.service.WithContext(c.Request.Context()).GetAssetTrend(userID, months)
 	if err != nil {
 		internalServerError(c, err, "failed to load asset trend statistics")
 		return

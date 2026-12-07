@@ -87,7 +87,7 @@ func attachmentLifecycleCreateSource(t *testing.T, scenario attachmentLifecycleS
 	}
 	images := string(encoded)
 	if _, err := transactions.UpdateAttachments(transaction.ID, f.user.ID,
-		UpdateTransactionAttachmentsRequest{Images: &images}); err != nil {
+		UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &images}); err != nil {
 		t.Fatalf("attach receipt through public service: %v", err)
 	}
 	if referenced, err := uploads.IsReferenced(f.user.ID, upload.Path); err != nil || !referenced {

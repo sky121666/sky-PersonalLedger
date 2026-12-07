@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../accounts/data/account_type_rules.dart';
+import '../../budgets/data/budget_repository.dart';
 import '../../statistics/data/statistics_models.dart';
 import '../../transactions/data/transaction_models.dart';
 
@@ -114,16 +115,37 @@ class BudgetSummary {
     required this.dailyAvailable,
     required this.daysRemaining,
     required this.overBudgetCategories,
+    this.scopeBasis = '',
+    this.metadata,
   });
 
-  final double totalAmount;
+  final double? totalAmount;
   final double totalSpent;
-  final double percentage;
-  final double dailyAvailable;
+  final double? percentage;
+  final double? dailyAvailable;
   final int daysRemaining;
   final List<OverBudgetCategory> overBudgetCategories;
+  final String scopeBasis;
+  final BudgetMetadata? metadata;
 
-  double get remainingAmount => totalAmount - totalSpent;
+  bool get hasKnownAllowance =>
+      scopeBasis != 'unknown' &&
+      scopeBasis != 'inactive' &&
+      totalAmount != null &&
+      percentage != null;
+
+  bool get shouldDisplay => scopeBasis.isNotEmpty || (totalAmount ?? 0) > 0;
+
+  double? get remainingAmount =>
+      hasKnownAllowance ? totalAmount! - totalSpent : null;
+
+  String? get basisLabel {
+    if (scopeBasis == 'inactive') return '已停用';
+    if (!hasKnownAllowance) return '额度未知';
+    if (scopeBasis == 'current_settings_trial') return '按当前额度试算';
+    if (scopeBasis == 'recorded') return '已记录额度';
+    return null;
+  }
 
   /// 从预算摘要 JSON 构建预算模型。
   factory BudgetSummary.fromJson(Object? json) {
@@ -133,11 +155,21 @@ class BudgetSummary {
 
     final rawOverBudgetCategories = json['over_budget_categories'];
     return BudgetSummary(
-      totalAmount: _toDouble(json['total_amount']),
+      totalAmount: json['total_amount'] == null
+          ? null
+          : _toDouble(json['total_amount']),
       totalSpent: _toDouble(json['total_spent']),
-      percentage: _toDouble(json['percentage']),
-      dailyAvailable: _toDouble(json['daily_available']),
+      percentage: json['percentage'] == null
+          ? null
+          : _toDouble(json['percentage']),
+      dailyAvailable: json['daily_available'] == null
+          ? null
+          : _toDouble(json['daily_available']),
       daysRemaining: json['days_remaining'] as int? ?? 0,
+      scopeBasis: json['scope_basis'] as String? ?? '',
+      metadata: json['metadata'] == null
+          ? null
+          : BudgetMetadata.fromJson(json['metadata']),
       overBudgetCategories: rawOverBudgetCategories is List
           ? rawOverBudgetCategories.map(OverBudgetCategory.fromJson).toList()
           : const [],
@@ -290,12 +322,13 @@ class HomeRepository {
   );
 
   static const _emptyBudgetSummary = BudgetSummary(
-    totalAmount: 0,
+    totalAmount: null,
     totalSpent: 0,
-    percentage: 0,
-    dailyAvailable: 0,
+    percentage: null,
+    dailyAvailable: null,
     daysRemaining: 0,
     overBudgetCategories: [],
+    scopeBasis: 'unknown',
   );
 
   /// 获取首页需要的账户、统计、预算和最近交易数据。

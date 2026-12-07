@@ -33,6 +33,16 @@ func normalizeBackupForRestore(backup *FullBackupData, targetUserID uint) error 
 		return nil
 	}
 
+	for _, row := range backup.BudgetRevisions {
+		if err := acceptUserID(row.UserID); err != nil {
+			return invalidBackupOwnership(err)
+		}
+	}
+	for _, row := range backup.NetWorthDecisions {
+		if err := acceptUserID(row.UserID); err != nil {
+			return invalidBackupOwnership(err)
+		}
+	}
 	for _, row := range backup.DebtPlans {
 		if err := acceptUserID(row.UserID); err != nil {
 			return invalidBackupOwnership(err)

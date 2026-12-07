@@ -1,0 +1,42 @@
+:root,
+.dark,
+[data-ledger-theme][data-ledger-scheme],
+:where(.finance-page, .finance-layer, .finance-popover, .finance-action-footer) {
+  --ledger-bg: var(--ledger-finance-canvas);
+  --ledger-soft: var(--ledger-surface-subtle);
+  --ledger-ink: var(--ledger-text);
+  --ledger-secondary: var(--ledger-text-secondary);
+  --ledger-selection-bg: var(--ledger-selection);
+  --ledger-selection-ink: var(--ledger-selection-text);
+  --ledger-control-surface: var(--ledger-surface-field);
+  --ledger-placeholder: var(--ledger-text-placeholder);
+  --ledger-primary-solid: var(--ledger-action);
+  --ledger-primary-hover: var(--ledger-action-hover);
+  --ledger-primary-pressed: var(--ledger-action-pressed);
+  --ledger-link-ink: var(--ledger-link);
+  --ledger-income-ink: var(--ledger-income);
+  --ledger-expense-ink: var(--ledger-expense);
+  --fp-bg: var(--ledger-finance-canvas);
+  --fp-surface: var(--ledger-surface);
+  --fp-solid: var(--ledger-surface);
+  --fp-soft: var(--ledger-surface-subtle);
+  --fp-ink: var(--ledger-text);
+  --fp-secondary: var(--ledger-text-secondary);
+  --fp-line: var(--ledger-line);
+  --fp-blue: var(--ledger-link);
+  --fp-blue-soft: var(--ledger-action-subtle);
+  --fp-green: var(--ledger-income);
+  --fp-red: var(--ledger-expense);
+  --fp-blue-fill: var(--ledger-series-1);
+  --fp-green-fill: var(--ledger-series-income);
+  --fp-red-fill: var(--ledger-series-expense);
+}
+
+.ledger-workspace {
+  --workspace-ink: var(--ledger-text);
+  --workspace-muted: var(--ledger-text-secondary);
+  --workspace-glass: var(--ledger-surface-glass);
+  --workspace-panel: var(--ledger-surface-panel);
+  --workspace-line: var(--ledger-line);
+  --workspace-accent: var(--ledger-link);
+}

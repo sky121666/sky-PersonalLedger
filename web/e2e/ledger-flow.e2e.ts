@@ -56,9 +56,10 @@ test('desktop completes login and transaction CRUD against the real backend', as
   await createDialog.getByRole('button', { name: '选择餐饮分类' }).click()
   await expect(createDialog.getByLabel('账户')).not.toHaveValue('')
   await createDialog.getByLabel('备注').fill(remark)
-  // Prior debt scenarios create second-precision rows. Give this fixture an
-  // explicit later occurrence so it belongs in the home's latest 20 rows.
-  await createDialog.locator('input[type="datetime-local"]').fill(dayjs().add(2, 'minute').format('YYYY-MM-DDTHH:mm'))
+  // Prior scenarios may seed rows later in the current month; place this fixture
+  // at the latest slot so it reliably appears in the home's recent-transaction card.
+  const latest = Math.max(Date.now() + 2 * 60_000, dayjs().endOf('month').hour(23).minute(50).valueOf())
+  await createDialog.locator('input[type="datetime-local"]').fill(dayjs(latest).format('YYYY-MM-DDTHH:mm'))
   await createDialog.getByRole('button', { name: '保存记录' }).click()
   await expect(page.getByText('记账成功', { exact: true })).toBeVisible()
   await expect(page.getByText(remark, { exact: true })).toBeVisible()
@@ -89,7 +90,7 @@ test('desktop completes login and transaction CRUD against the real backend', as
   await actions.click()
   await page.getByRole('menuitem', { name: '删除…', exact: true }).click()
   await expect(page.getByRole('heading', { name: '确认删除' })).toBeVisible()
-  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByText('删除成功', { exact: true })).toBeVisible()
   await expect(page.getByText(editedRemark, { exact: true })).toHaveCount(0)
 })
@@ -106,7 +107,7 @@ test.describe('mobile shell', () => {
     await page.getByRole('button', { name: '解锁' }).click()
     await expect(page).toHaveURL(/\/#\/$/)
 
-    for (const label of ['首页', '明细', '统计', '我的']) {
+    for (const label of ['首页', '明细', '统计', '预算', '更多导航']) {
       const navigationButton = page.getByRole('button', { name: label, exact: true })
       await expect(navigationButton).toBeVisible()
       const bounds = await navigationButton.boundingBox()
@@ -121,7 +122,7 @@ test.describe('mobile shell', () => {
     await dialog.getByRole('button', { name: '关闭交易表单' }).click()
     await expect(dialog).toHaveCount(0)
 
-    await page.getByRole('button', { name: '我的', exact: true }).click()
+    await page.getByRole('button', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/#\/settings$/)
     const logoutTrigger = page.getByRole('button', { name: '退出登录' })
     await logoutTrigger.focus()

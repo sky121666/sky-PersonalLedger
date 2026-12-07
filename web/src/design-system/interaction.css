@@ -1,0 +1,122 @@
+/* Shared response to input. Content and business state never wait for motion. */
+:is(.finance-button,.finance-icon-button,.workspace-destination,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add,.widget-toolbar-icon,.widget-primary,.gallery-close,.home-heading-actions > button,.widget-editor-toolbar > button,.transaction-category,.transaction-choice,.finance-selection > button,.ledger-toast-close):is(button,a) {
+  transition-property: background-color, color, border-color, scale;
+  transition-duration: var(--ledger-motion-hover), var(--ledger-motion-hover), var(--ledger-motion-hover), var(--ledger-motion-press);
+  transition-timing-function: var(--ledger-ease-standard), var(--ledger-ease-standard), var(--ledger-ease-standard), var(--ledger-ease-emphasized);
+  -webkit-tap-highlight-color: transparent;
+}
+/* Workspace rules are scoped more tightly than generic finance controls. */
+.ledger-workspace :is(.workspace-destination,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add) {
+  transition: background-color var(--ledger-motion-hover) var(--ledger-ease-standard), color var(--ledger-motion-hover) var(--ledger-ease-standard), scale var(--ledger-motion-press) var(--ledger-ease-emphasized);
+}
+:is(.finance-button,.finance-icon-button,.workspace-destination,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add,.widget-toolbar-icon,.widget-primary,.gallery-close,.home-heading-actions > button,.widget-editor-toolbar > button,.transaction-category,.transaction-choice,.finance-selection > button,.ledger-toast-close):not(:disabled):not([aria-disabled="true"]):active {
+  scale: .975;
+}
+
+/* One moving background preserves the current destination during rapid input. */
+.ledger-workspace :is(.workspace-nav-primary,.workspace-rail-nav) { position: relative; isolation: isolate; }
+.ledger-workspace :is(.workspace-nav-primary,.workspace-rail-nav) > .workspace-destination { position: relative; z-index: 1; }
+.workspace-selection-marker { position: absolute; top: 0; left: 0; pointer-events: none; border-radius: var(--ledger-control-radius); background: var(--ledger-selection); transform-origin: top left; }
+.ledger-workspace [data-selection-motion="ready"] > .workspace-destination[aria-current="page"] { background: transparent; }
+.finance-selection-marker { transform-origin: top left; }
+
+/* A busy indicator is indeterminate: it does not claim a progress percentage. */
+button[aria-busy="true"] { cursor: progress; }
+:is(.finance-button,.finance-icon-button,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add)[aria-busy="true"] { position: relative; }
+:is(.finance-button,.finance-icon-button,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add)[aria-busy="true"]::after {
+  content: '';
+  pointer-events: none;
+  position: absolute;
+  height: 2px;
+  inset: auto 12px 4px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: .65;
+  transform-origin: center;
+  animation: ledger-busy 1100ms ease-in-out infinite alternate;
+}
+button[aria-busy="true"]:has(.animate-spin,.ledger-loading-spinner,.finance-list-spinner)::after { content: none; }
+/* Keep semantic icons upright. Explicit refresh/loading icons own their spin. */
+@keyframes ledger-busy { from { transform: scaleX(.25); opacity: .35; } to { transform: scaleX(.7); opacity: .8; } }
+
+.finance-popover button,.finance-option-item {
+  transition: background-color var(--ledger-motion-hover) var(--ledger-ease-standard), color var(--ledger-motion-hover) var(--ledger-ease-standard);
+}
+.finance-popover button:active { background: var(--ledger-action-subtle); }
+.finance-menu-leave-active { pointer-events: none; }
+
+/* View transitions for named continuity elements must not cross-fade the page. */
+html.ledger-shared-transition::view-transition-old(root),
+html.ledger-shared-transition::view-transition-new(root) {
+  animation: none !important;
+}
+html.ledger-shared-transition::view-transition-group(*) {
+  animation-duration: var(--ledger-motion-layout, 320ms);
+  animation-timing-function: var(--ledger-ease-emphasized, cubic-bezier(.32,.72,0,1));
+}
+html.ledger-shared-transition::view-transition-old(*),
+html.ledger-shared-transition::view-transition-new(*) {
+  animation-duration: var(--ledger-motion-selection, 280ms);
+  animation-timing-function: var(--ledger-ease-standard, ease-out);
+}
+html.ledger-shared-transition .page-continuity-enter-active,
+html.ledger-shared-transition .page-continuity-leave-active,
+html.ledger-shared-transition .page-continuity-forward-enter-active,
+html.ledger-shared-transition .page-continuity-forward-leave-active,
+html.ledger-shared-transition .page-continuity-back-enter-active,
+html.ledger-shared-transition .page-continuity-back-leave-active {
+  transition: none !important;
+}
+html.ledger-shared-transition .page-continuity-enter-from,
+html.ledger-shared-transition .page-continuity-leave-to,
+html.ledger-shared-transition .page-continuity-forward-enter-from,
+html.ledger-shared-transition .page-continuity-forward-leave-to,
+html.ledger-shared-transition .page-continuity-back-enter-from,
+html.ledger-shared-transition .page-continuity-back-leave-to {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+.page-continuity-enter-active,
+.page-continuity-leave-active,
+.page-continuity-forward-enter-active,
+.page-continuity-forward-leave-active,
+.page-continuity-back-enter-active,
+.page-continuity-back-leave-active {
+  transition: opacity var(--ledger-motion-overlay-enter) var(--ledger-ease-standard),
+    transform var(--ledger-motion-overlay-enter) var(--ledger-ease-emphasized);
+}
+.page-continuity-enter-from { opacity: 0; transform: translateY(4px); }
+.page-continuity-leave-to { opacity: 0; transform: translateY(-3px); }
+.page-continuity-forward-enter-from { opacity: 0; transform: translateX(7px); }
+.page-continuity-forward-leave-to { opacity: 0; transform: translateX(-5px); }
+.page-continuity-back-enter-from { opacity: 0; transform: translateX(-7px); }
+.page-continuity-back-leave-to { opacity: 0; transform: translateX(5px); }
+
+.identity-page :is(input,select,textarea) {
+  transition-property: border-color, background-color, color, box-shadow;
+  transition-duration: var(--ledger-motion-hover);
+  transition-timing-function: var(--ledger-ease-standard);
+}
+.identity-page :is(button,input,select,textarea):focus-visible { outline: 2px solid var(--ledger-focus-ring); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.finance-button,.finance-icon-button,.workspace-destination,.workspace-icon-button,.workspace-quick-add,.workspace-rail-add,.widget-toolbar-icon,.widget-primary,.gallery-close,.home-heading-actions > button,.widget-editor-toolbar > button,.transaction-category,.transaction-choice,.finance-selection > button,.ledger-toast-close) {
+    transition: none !important;
+    scale: none !important;
+  }
+  button[aria-busy="true"]::after,button[aria-busy="true"] > svg { animation: none !important; }
+  .identity-page,.identity-page * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+  .page-continuity-enter-active,
+  .page-continuity-leave-active,
+  .page-continuity-forward-enter-active,
+  .page-continuity-forward-leave-active,
+  .page-continuity-back-enter-active,
+  .page-continuity-back-leave-active { transition: none !important; }
+  .page-continuity-enter-from,
+  .page-continuity-leave-to,
+  .page-continuity-forward-enter-from,
+  .page-continuity-forward-leave-to,
+  .page-continuity-back-enter-from,
+  .page-continuity-back-leave-to { opacity: 1 !important; transform: none !important; }
+}

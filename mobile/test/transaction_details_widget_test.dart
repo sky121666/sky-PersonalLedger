@@ -5,12 +5,42 @@ import 'package:go_router/go_router.dart';
 import 'package:personal_ledger/app/router/app_route_paths.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
 import 'package:personal_ledger/app/theme/theme_mode_controller.dart';
+import 'package:personal_ledger/core/network/api_exception.dart';
 import 'package:personal_ledger/features/transactions/data/transaction_models.dart';
 import 'package:personal_ledger/features/transactions/data/transaction_repository.dart';
+import 'package:personal_ledger/features/transactions/presentation/quick_transaction_page.dart';
 import 'package:personal_ledger/features/transactions/presentation/transaction_details_page.dart';
 
 void main() {
   group('TransactionDetailsPage', () {
+    for (final spending in [20.0, 0.0, null]) {
+      testWidgets('普通明细保留实际付款，另标消费贡献：$spending', (tester) async {
+        final repository = _FakeTransactionRepository(
+          items: [
+            _transaction(
+              amount: 1020,
+              source: 'reminder',
+              reminderId: 'r1',
+              spendingPolicyVersion: 1,
+              spendingAmount: spending,
+            ),
+          ],
+        );
+        await _pumpPage(tester, repository);
+        expect(find.text('-¥1,020.00'), findsOneWidget);
+        expect(
+          find.text(
+            '实际付款 ¥1,020.00 · 计入消费 ${spending == null
+                ? '待确认'
+                : spending == 0
+                ? '¥0.00'
+                : '¥20.00'}',
+          ),
+          findsOneWidget,
+        );
+      });
+    }
+
     testWidgets('展示交易列表并可进入编辑页', (tester) async {
       final repository = _FakeTransactionRepository();
       await _pumpPage(tester, repository);
@@ -89,8 +119,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('编辑 transaction-1'), findsOneWidget);
-      expect(find.textContaining('午餐'), findsOneWidget);
+      expect(find.byType(QuickTransactionPage), findsOneWidget);
+      expect(find.byType(Hero), findsWidgets);
+      expect(find.text('编辑交易'), findsOneWidget);
+      expect(find.textContaining('午餐'), findsWidgets);
     });
 
     testWidgets('删除交易前需要确认并刷新列表', (tester) async {
@@ -125,6 +157,76 @@ void main() {
       expect(find.text('餐饮'), findsNothing);
       expect(find.text('交易已删除'), findsOneWidget);
       expect(repository.listQueries.length, greaterThanOrEqualTo(2));
+    });
+
+    testWidgets('删除确认展示详情金额且只提交该确认版本', (tester) async {
+      final repository = _FakeTransactionRepository();
+      repository.details['transaction-1'] = _transaction(
+        amount: 100,
+        editVersion: 'confirmed-100',
+      );
+      await _pumpPage(tester, repository);
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-more-menu-transaction-1')),
+      );
+      await tester.pumpAndSettle();
+      await _tapTransactionMenuAction(
+        tester,
+        transactionId: 'transaction-1',
+        actionLabel: '删除',
+        actionSuffix: 'delete',
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('¥100.00'), findsOneWidget);
+      repository.details['transaction-1'] = _transaction(
+        amount: 200,
+        editVersion: 'changed-200',
+      );
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.pumpAndSettle();
+      expect(repository.deleteRevisions, {'transaction-1': 'confirmed-100'});
+      expect(repository.detailCalls, ['transaction-1']);
+    });
+
+    testWidgets('批删冲突保留选择并引导刷新重确认', (tester) async {
+      final repository =
+          _FakeTransactionRepository(
+              items: [
+                _transaction(id: 'transaction-1'),
+                _transaction(id: 'transaction-2'),
+              ],
+            )
+            ..deleteFailure = const ApiException(
+              message: '交易已变化，本次未删除任何记录',
+              code: 40914,
+              statusCode: 409,
+            );
+      await _pumpPage(tester, repository);
+      await tester.longPress(
+        find.byKey(const ValueKey('transaction-item-transaction-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-select-transaction-2')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('transaction-batch-delete')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, '删除'));
+      await tester.pumpAndSettle();
+      expect(repository.batchDeleteRevisions, [
+        {
+          'transaction-1': 'revision-transaction-1',
+          'transaction-2': 'revision-transaction-2',
+        },
+      ]);
+      expect(find.text('已选择 2 笔'), findsOneWidget);
+      expect(find.textContaining('重新确认'), findsOneWidget);
+      expect(repository.items, hasLength(2));
+      await tester.tap(find.text('刷新核对'));
+      await tester.pumpAndSettle();
+      expect(repository.batchDeleteCalls, hasLength(1));
+      expect(find.text('已选择 2 笔'), findsOneWidget);
     });
 
     testWidgets('管理型交易可查看和删除但不提供普通编辑入口', (tester) async {
@@ -347,7 +449,8 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('transaction-add')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('编辑 '), findsOneWidget);
+      expect(find.byType(QuickTransactionPage), findsOneWidget);
+      expect(find.text('记一笔'), findsWidgets);
     });
 
     testWidgets('筛选无结果时展示匹配空状态', (tester) async {
@@ -561,11 +664,21 @@ class _FakeTransactionRepository implements TransactionRepository {
   final List<TransactionListQuery> listQueries = [];
   final List<String> deleteCalls = [];
   final List<List<String>> batchDeleteCalls = [];
+  final Map<String, TransactionItem> details = {};
+  final List<String> detailCalls = [];
+  final Map<String, String?> deleteRevisions = {};
+  final List<Map<String, String>?> batchDeleteRevisions = [];
+  ApiException? deleteFailure;
   int listAccountsCalls = 0;
 
   @override
-  Future<void> batchDelete(List<String> ids) async {
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {
     batchDeleteCalls.add(ids);
+    batchDeleteRevisions.add(expectedRevisions);
+    if (deleteFailure != null) throw deleteFailure!;
     items = items.where((item) => !ids.contains(item.id)).toList();
   }
 
@@ -575,14 +688,17 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<void> delete(String id) async {
+  Future<void> delete(String id, {String? expectedRevision}) async {
     deleteCalls.add(id);
+    deleteRevisions[id] = expectedRevision;
+    if (deleteFailure != null) throw deleteFailure!;
     items = items.where((item) => item.id != id).toList();
   }
 
   @override
-  Future<TransactionItem> getById(String id) {
-    throw UnimplementedError();
+  Future<TransactionItem> getById(String id) async {
+    detailCalls.add(id);
+    return details[id] ?? items.firstWhere((item) => item.id == id);
   }
 
   @override
@@ -637,7 +753,11 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<TransactionItem> updateAttachments(String id, String images) {
+  Future<TransactionItem> updateAttachments(
+    String id,
+    String images, {
+    required String expectedRevision,
+  }) {
     throw UnimplementedError();
   }
 }
@@ -649,11 +769,16 @@ TransactionItem _transaction({
   String source = 'manual',
   String? lendingId,
   String? reminderId,
+  double amount = 32.5,
+  String? editVersion,
+  int spendingPolicyVersion = 0,
+  double? spendingAmount,
 }) {
   return TransactionItem(
     id: id,
     type: type,
-    amount: 32.5,
+    amount: amount,
+    editVersion: editVersion ?? 'revision-$id',
     accountId: 'account-1',
     categoryId: 'category-food',
     transactionDate: DateTime(2026, 5, 18, 12),
@@ -668,5 +793,7 @@ TransactionItem _transaction({
     ),
     account: const LedgerAccount(id: 'account-1', name: '现金', type: 'cash'),
     tags: const ['日常'],
+    spendingPolicyVersion: spendingPolicyVersion,
+    spendingAmount: spendingAmount,
   );
 }

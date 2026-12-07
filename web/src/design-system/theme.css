@@ -1,0 +1,33 @@
+@layer theme {
+  :root, .dark, [data-ledger-theme][data-ledger-scheme] {
+    --ui-primary: var(--ledger-action);
+    --ui-secondary: var(--ledger-transfer);
+    --ui-success: var(--ledger-success-text);
+    --ui-warning: var(--ledger-warning-text);
+    --ui-error: var(--ledger-error-text);
+    --ui-info: var(--ledger-info-text);
+    --ui-text: var(--ledger-text);
+    --ui-text-highlighted: var(--ledger-text);
+    --ui-text-muted: var(--ledger-text-secondary);
+    --ui-text-toned: var(--ledger-text-secondary);
+    --ui-text-dimmed: var(--ledger-text-placeholder);
+    --ui-text-inverted: var(--ledger-text-on-action);
+    --ui-bg: var(--ledger-surface);
+    --ui-bg-muted: var(--ledger-surface-field);
+    --ui-bg-elevated: var(--ledger-surface-subtle);
+    --ui-bg-accented: var(--ledger-selection);
+    --ui-bg-inverted: var(--ledger-action);
+    --ui-border: var(--ledger-line);
+    --ui-border-muted: var(--ledger-line);
+    --ui-border-accented: var(--ledger-control-line);
+    --ui-border-inverted: var(--ledger-action);
+    --ui-chart-1: var(--ledger-series-1);
+    --ui-chart-2: var(--ledger-series-2);
+    --ui-chart-3: var(--ledger-series-3);
+    --ui-chart-4: var(--ledger-series-4);
+    --ui-chart-5: var(--ledger-series-5);
+    --ui-chart-6: var(--ledger-series-6);
+    --ui-radius: var(--ledger-control-radius);
+    --ui-container: var(--ledger-wide-width);
+  }
+}

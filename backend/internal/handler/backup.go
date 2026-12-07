@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/sky/personal-ledger/internal/middleware"
 	"github.com/sky/personal-ledger/internal/service"
 	"github.com/sky/personal-ledger/pkg/response"
@@ -51,7 +52,17 @@ func (h *BackupHandler) Create(c *gin.Context) {
 }
 
 func (h *BackupHandler) Restore(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	userID := middleware.GetUserID(c)
+	operationID := c.GetHeader("X-Restore-Operation-ID")
+	if operationID == "" {
+		operationID = uuid.NewString()
+	} // legacy clients remain accepted
+	parsed, parseErr := uuid.Parse(operationID)
+	if parseErr != nil || parsed.String() != operationID {
+		response.BadRequest(c, "恢复操作标识无效")
+		return
+	}
 	maxFileSize := h.backupService.MaxRestoreBytes()
 	// Include bounded multipart overhead while keeping the actual file limit in
 	// the service as a second, format-independent line of defense.
@@ -59,51 +70,83 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 
 	file, err := c.FormFile("file")
 	if err != nil {
-		var maxBytesErr *http.MaxBytesError
-		if errors.As(err, &maxBytesErr) {
-			response.Error(c, http.StatusRequestEntityTooLarge, 41300, backupUploadTooLargeMessage)
+		result, rejectErr := h.backupService.RejectRestoreOperation(userID, operationID)
+		if rejectErr != nil || result.State == "unknown" {
+			c.JSON(503, response.Response{Code: 50304, Message: "暂时无法确认本次恢复结果，请先核对结果", Data: result})
 			return
 		}
-		response.BadRequest(c, "file is required")
+		status, code, message := 400, 40000, "请选择完整的备份文件"
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			status, code, message = 413, 41300, backupUploadTooLargeMessage
+		}
+		if result.State == "completed" {
+			status, code, message = 409, 40921, "该操作此前已恢复完成，本次上传未再次执行；请核对原操作结果"
+		}
+		if result.State == "committed_pending" {
+			status, code, message = 503, 50302, "账本已恢复，附件尚待恢复；请勿重复恢复备份"
+		}
+		c.JSON(status, response.Response{Code: code, Message: message, Data: result})
 		return
 	}
 
 	var preRestoreBackup *service.BackupFileInfo
-	if h.backupScheduler != nil {
+	before := func() error {
+		if h.backupScheduler == nil {
+			return nil
+		}
+		var err error
 		preRestoreBackup, err = h.backupScheduler.CreatePreRestoreBackup(userID)
-		if err != nil {
-			internalServerError(c, err, "failed to create pre-restore backup")
-			return
-		}
+		return err
 	}
-
-	err = h.backupService.RestoreBackup(userID, file)
+	result, err := h.backupService.RestoreBackupOperation(userID, file, operationID, before)
 	if err != nil {
-		if errors.Is(err, service.ErrAttachmentRecoveryPending) {
-			response.Error(c, http.StatusServiceUnavailable, 50302, "restore committed; attachment recovery is pending")
-			return
+		status, code, message := http.StatusInternalServerError, 50001, "恢复未完成，请核对本次恢复结果"
+		limitMessage, limited := backupLimitMessage(err)
+		switch {
+		case errors.Is(err, service.ErrRestoreOperationID):
+			status, code, message = 400, 40000, "恢复操作标识无效"
+		case errors.Is(err, service.ErrRestoreOperationConflict):
+			status, code, message = 409, 40920, "该恢复操作已使用其他备份文件，请核对原操作结果"
+		case result.State == "completed":
+			status, code, message = 409, 40921, "该操作此前已恢复完成，本次上传未再次执行；请核对原操作结果"
+		case result.State == "committed_pending":
+			status, code, message = 503, 50302, "账本已恢复，附件尚待恢复；请勿重复恢复备份"
+		case result.State == "unknown":
+			status, code, message = 503, 50304, "恢复结果尚未确认，请先核对结果，不要重复提交"
+		case errors.Is(err, service.ErrPreRestoreBackup):
+			message = "failed to create pre-restore backup"
+		case errors.Is(err, service.ErrAttachmentRecoveryPending):
+			status, code, message = 503, 50303, "上次附件恢复尚未完成，本次恢复未执行"
+		case limited:
+			status, code, message = 413, 41300, limitMessage
+		case errors.Is(err, service.ErrInvalidBackupFormat):
+			status, code, message = 400, 40000, service.ErrInvalidBackupFormat.Error()
+		case errors.Is(err, service.ErrInvalidBackupData):
+			status, code, message = 400, 40000, service.ErrInvalidBackupData.Error()
 		}
-		if message, limited := backupLimitMessage(err); limited {
-			response.Error(c, http.StatusRequestEntityTooLarge, 41300, message)
-			return
-		}
-		if errors.Is(err, service.ErrInvalidBackupFormat) {
-			response.BadRequest(c, service.ErrInvalidBackupFormat.Error())
-			return
-		}
-		if errors.Is(err, service.ErrInvalidBackupData) {
-			response.BadRequest(c, service.ErrInvalidBackupData.Error())
-			return
-		}
-		internalServerError(c, err, "failed to restore backup")
+		c.JSON(status, response.Response{Code: code, Message: message, Data: result})
 		return
 	}
-
-	payload := gin.H{"message": "restore successful"}
+	payload := gin.H{"message": "restore successful", "operation_id": result.OperationID, "state": result.State, "warnings": result.Warnings}
 	if preRestoreBackup != nil {
 		payload["pre_restore_backup"] = preRestoreBackup
 	}
 	response.Success(c, payload)
+}
+
+func (h *BackupHandler) RestoreStatus(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	result, err := h.backupService.RestoreStatus(middleware.GetUserID(c), c.Param("operationID"))
+	if errors.Is(err, service.ErrRestoreOperationID) {
+		response.BadRequest(c, "恢复操作标识无效")
+		return
+	}
+	if err != nil {
+		response.Error(c, 503, 50304, "暂时无法核对恢复结果，请稍后再试")
+		return
+	}
+	response.Success(c, result)
 }
 
 const backupUploadTooLargeMessage = "backup file exceeds restore size limit"

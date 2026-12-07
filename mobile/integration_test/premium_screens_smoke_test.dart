@@ -472,7 +472,7 @@ void main() {
         await tester.pumpAndSettle();
 
         _expectTextOrScaffold('账户', findsOneWidget);
-        _expectTextOrScaffold('净资产', findsOneWidget);
+        _expectTextOrScaffold('账户净值', findsOneWidget);
         _expectTextOrScaffold('招商银行', findsWidgets);
         _expectTextOrScaffold('账户资产矩阵', findsNothing);
         _expectTextOrScaffold('资产控制中枢', findsNothing);
@@ -2354,7 +2354,10 @@ class _FakeHomeRepository implements HomeRepository {
 
 class _FakeTransactionRepository implements TransactionRepository {
   @override
-  Future<void> batchDelete(List<String> ids) async {}
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {}
 
   @override
   Future<TransactionItem> create(TransactionFormData formData) async {
@@ -2362,12 +2365,13 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<void> delete(String id) async {}
+  Future<void> delete(String id, {String? expectedRevision}) async {}
 
   @override
   Future<TransactionItem> getById(String id) async {
     return TransactionItem(
       id: id,
+      editVersion: 'fixture-$id',
       type: TransactionType.expense,
       amount: 1,
       accountId: 'account-1',
@@ -2457,7 +2461,11 @@ class _FakeTransactionRepository implements TransactionRepository {
   }
 
   @override
-  Future<TransactionItem> updateAttachments(String id, String images) async {
+  Future<TransactionItem> updateAttachments(
+    String id,
+    String images, {
+    required String expectedRevision,
+  }) async {
     throw UnimplementedError();
   }
 
@@ -2467,6 +2475,7 @@ class _FakeTransactionRepository implements TransactionRepository {
   ) {
     return TransactionItem(
       id: id,
+      editVersion: 'fixture-$id',
       type: formData.type,
       amount: formData.amount,
       accountId: formData.accountId,
@@ -2570,6 +2579,19 @@ const _accounts = [
 
 class _FakeBudgetRepository implements BudgetRepository {
   @override
+  Future<BudgetRevision> saveRevision(BudgetRevisionRequest request) async {
+    return BudgetRevision(
+      id: 'budget-revision-smoke',
+      budgetId: 'budget-total',
+      revision: request.expectedRevision + 1,
+      effectiveMonth: request.effectiveMonth,
+      amount: request.amount,
+      alertThreshold: request.alertThreshold,
+      isActive: request.isActive,
+    );
+  }
+
+  @override
   Future<void> deleteBudget(String id) async {}
 
   @override
@@ -2633,6 +2655,10 @@ class _FakeReminderRepository implements ReminderRepository {
     String? accountId,
     double? principalAmount,
     double? interestAmount,
+    String? idempotencyKey,
+    int spendingPolicyVersion = 0,
+    String? principalSpendingMode,
+    String? interestSpendingMode,
   }) async {
     return _reminders.first;
   }

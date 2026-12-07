@@ -32,7 +32,7 @@ func TestDebtMigrationAddsZeroEffectColumnsToPopulatedLegacyLogs(t *testing.T) {
 		VALUES ('legacy-log',1,'existing-account','adjustment',12345,0,12345,'2026-10-01 00:00:00')`).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := schemaMigrations[len(schemaMigrations)-1].Apply(db); err != nil {
+	if err := migrateManagedDebt(db); err != nil {
 		t.Fatal(err)
 	}
 	for _, column := range columns {

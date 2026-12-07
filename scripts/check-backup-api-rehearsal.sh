@@ -134,6 +134,7 @@ curl -fsS \
   --data "{\"type\":\"expense\",\"amount\":12.34,\"account_id\":\"$account_id\",\"transaction_date\":\"2026-08-03T12:00:00+08:00\",\"remark\":\"backup-api-transaction\"}" \
   -o "$tmp_dir/transaction.json"
 transaction_id="$(json_value "$tmp_dir/transaction.json" 'data.id')"
+transaction_revision="$(json_value "$tmp_dir/transaction.json" 'data.edit_version')"
 
 curl -fsS \
   -X POST "$base_url/api-tokens" \
@@ -205,6 +206,8 @@ curl -fsS \
 curl -fsS \
   -X DELETE "$base_url/transactions/$transaction_id" \
   -H "$auth_header" \
+  -H 'Content-Type: application/json' \
+  --data "{\"expected_revision\":\"$transaction_revision\"}" \
   -o "$tmp_dir/deleted-transaction.json"
 
 curl -fsS \

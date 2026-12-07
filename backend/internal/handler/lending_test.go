@@ -42,6 +42,7 @@ func TestLendingListDoesNotExposeDatabaseError(t *testing.T) {
 func TestLendingCreateInvalidDateIsBadRequest(t *testing.T) {
 	handler, _, userID := newLendingHandlerForTest(t)
 	body := `{
+        "idempotency_key":"lending-validation",
 		"type":"lend_out",
 		"contact_name":"Alice",
 		"principal":100,
@@ -61,6 +62,7 @@ func TestLendingCreateInvalidDateIsBadRequest(t *testing.T) {
 func TestLendingCreateMissingAccountIsBadRequest(t *testing.T) {
 	handler, _, userID := newLendingHandlerForTest(t)
 	body := `{
+        "idempotency_key":"lending-validation",
 		"type":"lend_out",
 		"contact_name":"Alice",
 		"principal":100,

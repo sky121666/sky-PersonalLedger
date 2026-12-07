@@ -51,7 +51,8 @@ type DebtReverseRequest struct {
 }
 
 func validDebtMoney(amount money.Amount) bool {
-	return amount.IsValid() && amount >= 0
+	_, err := amount.MinorUnits()
+	return err == nil && amount >= 0
 }
 
 func debtTime(value string) (time.Time, error) {
@@ -181,7 +182,8 @@ func checkDebtAccountStateTx(tx *gorm.DB, userID uint, id string, allowReview bo
 			return ErrDebtReconciliation
 		}
 	}
-	if !total.IsValid() || total.Cents() != account.CurrentBalance.Cents() {
+	balanceMinor, balanceErr := account.CurrentBalance.MinorUnits()
+	if balanceErr != nil || total.Cents() != balanceMinor.Cents() {
 		return ErrDebtReconciliation
 	}
 	if !allowReview && account.DebtUnclassified != 0 {
@@ -305,8 +307,15 @@ func (s *DebtService) OperationDetails(userID uint, id string) (*DebtOperationDe
 				return err
 			}
 			result.UnallocatedAmount = op.UnappliedAmount
+			if !validDebtMoney(result.UnallocatedAmount) {
+				return ErrDebtDependency
+			}
 			for _, allocation := range result.ActiveAllocations {
-				result.UnallocatedAmount = result.UnallocatedAmount.Sub(allocation.Amount)
+				var err error
+				result.UnallocatedAmount, err = result.UnallocatedAmount.SubChecked(allocation.Amount)
+				if err != nil || !validDebtMoney(allocation.Amount) || !validDebtMoney(result.UnallocatedAmount) {
+					return ErrDebtDependency
+				}
 			}
 			if !validDebtMoney(result.UnallocatedAmount) {
 				return ErrDebtDependency
@@ -335,8 +344,8 @@ func (s *DebtService) CreatePlan(userID uint, req CreateDebtPlanRequest) (*model
 	}
 	op, err := s.write(userID, "plan_open", optionalDebtID(accountID), req.IdempotencyKey, req,
 		func(tx *gorm.DB, op *model.DebtOperation) error {
-			total := req.OpeningPrincipal.Add(req.BookedInterest)
-			if !total.IsValid() {
+			total, err := sumDebtMoney(req.OpeningPrincipal, req.BookedInterest)
+			if err != nil {
 				return ErrInvalidDebtRequest
 			}
 			op.AccountID = accountID
@@ -396,20 +405,30 @@ func applyDebtAllocationTx(tx *gorm.DB, op *model.DebtOperation, effect model.De
 		(plan.AccountID == nil && (op.StandalonePlanID == nil || *op.StandalonePlanID != plan.ID)) {
 		return ErrInvalidDebtRequest
 	}
-	principal := plan.PrincipalBalance.Add(effect.PrincipalDelta)
-	interest := plan.InterestBalance.Add(effect.InterestDelta)
-	paid := plan.PrincipalPaid.Add(effect.PrincipalPaidDelta)
-	interestPaid := plan.InterestPaid.Add(effect.InterestPaidDelta)
-	for _, value := range []money.Amount{principal, interest, paid, interestPaid} {
-		if !validDebtMoney(value) {
+	var principal, interest, paid, interestPaid money.Amount
+	for _, item := range []struct {
+		before, delta money.Amount
+		after         *money.Amount
+	}{
+		{plan.PrincipalBalance, effect.PrincipalDelta, &principal},
+		{plan.InterestBalance, effect.InterestDelta, &interest},
+		{plan.PrincipalPaid, effect.PrincipalPaidDelta, &paid},
+		{plan.InterestPaid, effect.InterestPaidDelta, &interestPaid},
+	} {
+		value, err := item.before.AddChecked(item.delta)
+		if err != nil || !validDebtMoney(item.before) || !validDebtMoney(value) {
 			return ErrInvalidDebtRequest
 		}
+		*item.after = value
 	}
 	status := "active"
 	if principal == 0 && interest == 0 {
 		status = "cleared"
 	}
 	result := tx.Model(&model.DebtPlan{}).Where("id = ? AND user_id = ? AND version = ?", plan.ID, op.UserID, plan.Version).
+		// Comparing all arithmetic inputs also rejects a lossy legacy SQL scan.
+		Where("principal_balance_cents = ? AND interest_balance_cents = ? AND principal_paid_cents = ? AND interest_paid_cents = ?",
+			plan.PrincipalBalance, plan.InterestBalance, plan.PrincipalPaid, plan.InterestPaid).
 		Updates(map[string]any{"principal_balance_cents": principal, "interest_balance_cents": interest,
 			"principal_paid_cents": paid, "interest_paid_cents": interestPaid, "status": status, "version": plan.Version + 1})
 	if result.Error != nil {
@@ -435,31 +454,47 @@ func mutateDebtAccountEffectTx(tx *gorm.DB, op *model.DebtOperation, accountID s
 	if err != nil {
 		return err
 	}
-	balance := account.CurrentBalance.Add(effect.Balance)
-	unplanned := account.UnplannedDebt.Add(effect.Unplanned)
-	pending := account.UnappliedPayment.Add(effect.Pending)
-	paid := account.TotalPaid.Add(effect.Principal)
-	review := account.DebtUnclassified.Add(effect.Review)
-	if !balance.IsValid() || !review.IsValid() || !validDebtMoney(unplanned) || !validDebtMoney(pending) || !validDebtMoney(paid) {
+	updated, err := addDebtAccountEffects(debtAccountEffect{
+		Balance: account.CurrentBalance, Unplanned: account.UnplannedDebt, Pending: account.UnappliedPayment,
+		Principal: account.TotalPaid, Review: account.DebtUnclassified,
+	}, effect)
+	if err != nil || !validDebtMoney(account.UnplannedDebt) || !validDebtMoney(account.UnappliedPayment) ||
+		!validDebtMoney(account.TotalPaid) || !validDebtMoney(updated.Unplanned) ||
+		!validDebtMoney(updated.Pending) || !validDebtMoney(updated.Principal) {
 		return ErrDebtDependency
 	}
 	if account.DebtTrackingMode != model.DebtModeManaged && (effect.Unplanned != 0 || effect.Pending != 0 || effect.Principal != 0 || effect.Review != 0) {
 		return ErrManagedDebt
 	}
-	result := tx.Model(&model.Account{}).Where("id = ? AND user_id = ? AND current_balance_cents = ?",
-		accountID, op.UserID, account.CurrentBalance.Cents()).Updates(map[string]any{
-		"current_balance_cents": balance, "unplanned_debt_cents": unplanned, "unapplied_payment_cents": pending,
-		"debt_unclassified_cents": review,
-		"total_paid_cents":        paid, "paid_off_at": debtPaidOffAt(account, balance),
+	update := tx.Model(&model.Account{}).Where("id = ? AND user_id = ? AND current_balance_cents = ?",
+		accountID, op.UserID, account.CurrentBalance).
+		Where("unplanned_debt_cents = ? AND unapplied_payment_cents = ? AND total_paid_cents = ? AND debt_unclassified_cents = ?",
+			account.UnplannedDebt, account.UnappliedPayment, account.TotalPaid, account.DebtUnclassified)
+	result := update.Updates(map[string]any{
+		"current_balance_cents": updated.Balance, "unplanned_debt_cents": updated.Unplanned, "unapplied_payment_cents": updated.Pending,
+		"debt_unclassified_cents": updated.Review,
+		"total_paid_cents":        updated.Principal, "paid_off_at": debtPaidOffAt(account, updated.Balance),
 	})
 	if result.Error != nil {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
-		return ErrConcurrentBalanceUpdate
+		// MySQL counts changed rows, not matched rows. A pure cash-interest
+		// operation can preserve every debt field and the timestamp. Only accept
+		// a genuine zero effect after rechecking the complete original predicate.
+		if result.RowsAffected != 0 || effect != (debtAccountEffect{}) {
+			return ErrConcurrentBalanceUpdate
+		}
+		var matched int64
+		if err := update.Count(&matched).Error; err != nil {
+			return err
+		}
+		if matched != 1 {
+			return ErrConcurrentBalanceUpdate
+		}
 	}
 	return tx.Create(&model.AccountLog{ID: uuid.NewString(), UserID: op.UserID, AccountID: accountID, Type: "adjustment",
-		Amount: op.Amount, BalanceBefore: account.CurrentBalance, BalanceAfter: balance, TransactionID: transactionID,
+		Amount: op.Amount, BalanceBefore: account.CurrentBalance, BalanceAfter: updated.Balance, TransactionID: transactionID,
 		DebtOperationID: &op.ID, DebtEffectRole: role, UnplannedDebtDelta: effect.Unplanned, UnappliedDelta: effect.Pending,
 		PrincipalPaidDelta: effect.Principal, UnclassifiedDelta: effect.Review,
 		Remark: "分期操作: " + op.Kind, CreatedAt: time.Now()}).Error

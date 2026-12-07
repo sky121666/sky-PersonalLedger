@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
 import '../../../core/providers/core_providers.dart';
 import 'transaction_models.dart';
 
@@ -67,6 +68,7 @@ class TransactionRepository {
     String id,
     TransactionFormData formData,
   ) async {
+    _requireRevision(formData.expectedRevision);
     final data = await _apiClient.put<TransactionItem>(
       '/transactions/$id',
       data: formData.toJson(),
@@ -80,10 +82,15 @@ class TransactionRepository {
   }
 
   /// 仅更新交易附件元数据，不触发余额重算或账户流水。
-  Future<TransactionItem> updateAttachments(String id, String images) async {
+  Future<TransactionItem> updateAttachments(
+    String id,
+    String images, {
+    required String expectedRevision,
+  }) async {
+    _requireRevision(expectedRevision);
     final data = await _apiClient.patch<TransactionItem>(
       '/transactions/$id/attachments',
-      data: {'images': images},
+      data: {'images': images, 'expected_revision': expectedRevision},
       fromJsonT: (json) =>
           TransactionItem.fromJson(json as Map<String, dynamic>? ?? const {}),
     );
@@ -93,20 +100,49 @@ class TransactionRepository {
     return data;
   }
 
+  void _requireRevision(String? revision) {
+    if (revision == null || revision.trim().isEmpty) {
+      throw const ApiException(message: '缺少交易版本，请重新读取交易', code: 42801);
+    }
+  }
+
   /// 删除交易。
-  Future<void> delete(String id) async {
-    await _apiClient.delete<void>('/transactions/$id');
+  Future<void> delete(String id, {String? expectedRevision}) async {
+    _requireDeleteRevision(expectedRevision);
+    await _apiClient.delete<void>(
+      '/transactions/$id',
+      data: {'expected_revision': expectedRevision},
+    );
   }
 
   /// 批量删除交易。
-  Future<void> batchDelete(List<String> ids) async {
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {
     if (ids.isEmpty) {
       return;
     }
+    for (final id in ids) {
+      _requireDeleteRevision(expectedRevisions?[id]);
+    }
+    if (ids.toSet().length != ids.length ||
+        expectedRevisions!.length != ids.length) {
+      throw const ApiException(message: '删除确认与所选交易不匹配，请重新选择并核对', code: 40000);
+    }
     await _apiClient.post<void>(
       '/transactions/batch-delete',
-      data: {'ids': ids},
+      data: {'ids': ids, 'expected_revisions': expectedRevisions},
     );
+  }
+
+  void _requireDeleteRevision(String? revision) {
+    if (revision == null || revision.trim().isEmpty) {
+      throw const ApiException(
+        message: '缺少删除确认版本，请重新读取交易并核对后确认；旧客户端请升级',
+        code: 42801,
+      );
+    }
   }
 
   /// 获取账户列表。

@@ -1,0 +1,10 @@
+.shared-color-picker { min-width:0; margin:0; padding:0; border:0; }
+.shared-color-picker legend { margin-bottom:6px; padding:0; color:var(--fp-secondary); font-size:13px; line-height:1.5; font-weight:500; }
+.shared-color-options { display:flex; flex-wrap:wrap; }
+.shared-color-option { display:grid; place-items:center; width:44px; height:44px; flex:none; padding:0; border:2px solid transparent; border-radius:13px; background:transparent; transition:background-color 130ms ease,border-color 130ms ease; }
+.shared-color-swatch { display:grid; place-items:center; width:26px; height:26px; border-radius:50%; box-shadow:inset 0 0 0 1px rgb(255 255 255 / 25%); }
+.shared-color-option[aria-pressed=true] { border-color:var(--fp-blue); background:var(--fp-blue-soft); }
+.shared-color-option:focus-visible { outline:2px solid var(--fp-blue); outline-offset:2px; }
+.shared-color-option:disabled { opacity:.45; cursor:default; }
+@media(hover:hover) { .shared-color-option:not(:disabled):hover { background:var(--fp-soft); } }
+@media(prefers-reduced-motion:reduce) { .shared-color-option { transition:none; } }

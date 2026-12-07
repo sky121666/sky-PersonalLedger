@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/api_exception.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_route_paths.dart';
@@ -15,6 +16,8 @@ import '../../../app/widgets/ledger_icon.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../categories/data/category.dart';
 import '../../family/data/family_repository.dart';
+import '../application/budget_revision_amount.dart';
+import '../application/budget_revision_controller.dart';
 import '../data/budget_repository.dart';
 
 class BudgetPage extends ConsumerStatefulWidget {
@@ -32,32 +35,63 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
   Widget build(BuildContext context) {
     final dashboardState = ref.watch(budgetDashboardProvider);
     final familyMembersState = ref.watch(familyMembersProvider);
+    final pending = ref.watch(budgetRevisionControllerProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('预算')),
-      body: dashboardState.when(
-        loading: () => const AppLoadingView(message: '正在加载预算...'),
-        error: (error, _) => _BudgetErrorView(
-          message: '预算加载失败',
-          onRetry: _refresh,
-          onRefresh: () => ref.refresh(budgetDashboardProvider.future),
-        ),
-        data: (dashboard) => _BudgetContent(
-          dashboard: dashboard,
-          busyAction: _busyAction,
-          errorMessage: _errorMessage,
-          onRefresh: () => ref.refresh(budgetDashboardProvider.future),
-          onEditTotal: () =>
-              _openTotalBudgetDialog(dashboard.budgetList.totalBudget),
-          onAddCategory: () => _openCategoryBudgetDialog(dashboard),
-          onAddMember: () => _openMemberBudgetDialog(
-            dashboard,
-            familyMembersState.valueOrNull ?? const [],
+      body: Column(
+        children: [
+          if (pending != null)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                children: [
+                  Text(
+                    '待确认：${pending.request.effectiveMonth} 起'
+                    '${pending.request.isActive ? '生效' : '停用'}的预算变更',
+                  ),
+                  TextButton(
+                    key: const ValueKey('budget-revision-retry'),
+                    onPressed: pending.saving
+                        ? null
+                        : () => _runAction(
+                            action: 'retry',
+                            successMessage: '原预算变更已确认',
+                            request: () => ref
+                                .read(budgetRevisionControllerProvider.notifier)
+                                .submit(),
+                          ),
+                    child: const Text('重试原变更'),
+                  ),
+                ],
+              ),
+            ),
+          Expanded(
+            child: dashboardState.when(
+              loading: () => const AppLoadingView(message: '正在加载预算...'),
+              error: (error, _) => _BudgetErrorView(
+                message: '预算加载失败',
+                onRetry: _refresh,
+                onRefresh: () => ref.refresh(budgetDashboardProvider.future),
+              ),
+              data: (dashboard) => _BudgetContent(
+                dashboard: dashboard,
+                busyAction: _busyAction,
+                errorMessage: _errorMessage,
+                onRefresh: () => ref.refresh(budgetDashboardProvider.future),
+                onEditTotal: () => _openTotalBudgetDialog(dashboard),
+                onAddCategory: () => _openCategoryBudgetDialog(dashboard),
+                onAddMember: () => _openMemberBudgetDialog(
+                  dashboard,
+                  familyMembersState.valueOrNull ?? const [],
+                ),
+                onDeleteCategory: _deleteCategoryBudget,
+                onDeleteMember: _deleteMemberBudget,
+                familyMembers: familyMembersState.valueOrNull ?? const [],
+              ),
+            ),
           ),
-          onDeleteCategory: _deleteCategoryBudget,
-          onDeleteMember: _deleteMemberBudget,
-          familyMembers: familyMembersState.valueOrNull ?? const [],
-        ),
+        ],
       ),
     );
   }
@@ -67,26 +101,13 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
     ref.invalidate(budgetDashboardProvider);
   }
 
-  Future<void> _openTotalBudgetDialog(BudgetItem? totalBudget) async {
-    final result = await _showBudgetFormDialog(
-      context: context,
+  Future<void> _openTotalBudgetDialog(BudgetDashboard dashboard) {
+    final totalBudget = dashboard.budgetList.totalBudget;
+    return _openScopeDialog(
+      dashboard,
       title: totalBudget == null ? '设置总预算' : '修改总预算',
       amount: totalBudget?.amount,
       alertThreshold: totalBudget?.alertThreshold ?? 80,
-    );
-    if (result == null || !mounted) {
-      return;
-    }
-
-    await _runAction(
-      action: 'total',
-      successMessage: '总预算已保存',
-      request: () => ref
-          .read(budgetRepositoryProvider)
-          .setTotalBudget(
-            amount: result.amount,
-            alertThreshold: result.alertThreshold,
-          ),
     );
   }
 
@@ -98,28 +119,19 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       ).showSnackBar(const SnackBar(content: Text('所有支出分类都已设置预算')));
       return;
     }
-
-    final result = await _showBudgetFormDialog(
-      context: context,
-      title: '添加分类预算',
-      categories: categories,
-      selectedCategoryId: categories.first.id,
-      alertThreshold: 80,
+    final initialCategory = categories.firstWhere(
+      (category) => dashboard.budgetList.scope(categoryId: category.id) == null,
+      orElse: () => categories.first,
     );
-    if (result == null || result.categoryId == null || !mounted) {
-      return;
-    }
 
-    await _runAction(
-      action: 'category',
-      successMessage: '分类预算已添加',
-      request: () => ref
-          .read(budgetRepositoryProvider)
-          .setCategoryBudget(
-            categoryId: result.categoryId!,
-            amount: result.amount,
-            alertThreshold: result.alertThreshold,
-          ),
+    await _openScopeDialog(
+      dashboard,
+      title: '设置分类预算',
+      categories: categories,
+      selectedCategoryId: initialCategory.id,
+      amount: dashboard.budgetList
+          .scope(categoryId: initialCategory.id)
+          ?.amount,
     );
   }
 
@@ -135,81 +147,107 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       return;
     }
 
-    final result = await _showBudgetFormDialog(
-      context: context,
-      title: '添加成员预算',
+    await _openScopeDialog(
+      dashboard,
+      title: '设置成员预算',
       categories: dashboard.expenseCategories,
       members: enabledMembers,
       selectedCategoryId: '',
       selectedMemberId: enabledMembers.first.id,
       allowTotalScope: true,
-      alertThreshold: 80,
-    );
-    if (result == null || result.memberId == null || !mounted) {
-      return;
-    }
-
-    await _runAction(
-      action: 'member',
-      successMessage: '成员预算已添加',
-      request: () {
-        final categoryId = result.categoryId;
-        if (categoryId == null || categoryId.isEmpty) {
-          return ref
-              .read(budgetRepositoryProvider)
-              .setTotalBudget(
-                amount: result.amount,
-                alertThreshold: result.alertThreshold,
-                memberId: result.memberId,
-              );
-        }
-        return ref
-            .read(budgetRepositoryProvider)
-            .setCategoryBudget(
-              categoryId: categoryId,
-              amount: result.amount,
-              alertThreshold: result.alertThreshold,
-              memberId: result.memberId,
-            );
-      },
     );
   }
 
-  Future<void> _deleteCategoryBudget(BudgetItem budget) async {
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: '删除分类预算',
-      message: '删除「${_budgetTargetName(budget.categoryName)}」？',
-      confirmText: '删除',
-      isDanger: true,
-    );
-    if (!confirmed || !mounted) {
+  bool _canStartRevision(BudgetListResponse list) {
+    if (ref.read(budgetRevisionControllerProvider) != null) {
+      setState(() => _errorMessage = '请先重试确认上次预算变更');
+      return false;
+    }
+    if (list.metadata?.supportsRevisions != true) {
+      setState(() => _errorMessage = '服务器暂不支持按月预算，请升级后再设置');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _openScopeDialog(
+    BudgetDashboard dashboard, {
+    required String title,
+    double? amount,
+    int alertThreshold = 80,
+    List<Category> categories = const [],
+    String? selectedCategoryId,
+    List<FamilyMember> members = const [],
+    String? selectedMemberId,
+    bool allowTotalScope = false,
+    bool stopping = false,
+  }) async {
+    final list = dashboard.budgetList;
+    if (!_canStartRevision(list)) {
       return;
     }
-
+    final result = await _showBudgetFormDialog(
+      context: context,
+      title: title,
+      metadata: list.metadata!,
+      amount: amount,
+      alertThreshold: alertThreshold,
+      categories: categories,
+      selectedCategoryId: selectedCategoryId,
+      members: members,
+      selectedMemberId: selectedMemberId,
+      allowTotalScope: allowTotalScope,
+      stopping: stopping,
+    );
+    if (result == null || !mounted) return;
+    final confirmed = await showAppConfirmDialog(
+      context: context,
+      title: stopping ? '确认停用预算' : '确认预算生效',
+      message:
+          '${result.effectiveMonth} 起${stopping ? '停用' : '生效'}，'
+          '并沿用至后续变更。既往额度不回填。'
+          '\n月份按账本时区 ${list.metadata!.monthTimezone} 计算。',
+      confirmText: stopping ? '确认停用' : '确认生效',
+      isDanger: stopping,
+    );
+    if (!confirmed || !mounted) return;
+    final scope = list.scope(
+      categoryId: result.categoryId,
+      memberId: result.memberId,
+    );
+    final request = BudgetRevisionRequest(
+      categoryId: result.categoryId,
+      memberId: result.memberId,
+      effectiveMonth: result.effectiveMonth,
+      expectedRevision: scope?.latestRevision ?? 0,
+      amount: result.amount,
+      alertThreshold: result.alertThreshold,
+      isActive: !stopping,
+    );
     await _runAction(
-      action: 'delete-${budget.id}',
-      successMessage: '分类预算已删除',
-      request: () => ref.read(budgetRepositoryProvider).deleteBudget(budget.id),
+      action: 'total',
+      successMessage:
+          '预算已确认从 ${result.effectiveMonth} 起${stopping ? '停用' : '生效'}',
+      request: () =>
+          ref.read(budgetRevisionControllerProvider.notifier).submit(request),
     );
   }
 
-  Future<void> _deleteMemberBudget(BudgetItem budget) async {
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: '删除成员预算',
-      message: '删除「${_budgetTargetName(budget.memberName)}」？',
-      confirmText: '删除',
-      isDanger: true,
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
+  Future<void> _deleteCategoryBudget(BudgetItem budget) => _stopBudget(budget);
 
-    await _runAction(
-      action: 'delete-${budget.id}',
-      successMessage: '成员预算已删除',
-      request: () => ref.read(budgetRepositoryProvider).deleteBudget(budget.id),
+  Future<void> _deleteMemberBudget(BudgetItem budget) => _stopBudget(budget);
+
+  Future<void> _stopBudget(BudgetItem budget) async {
+    final dashboard = ref.read(budgetDashboardProvider).valueOrNull;
+    if (dashboard == null) return;
+    await _openScopeDialog(
+      dashboard,
+      title:
+          '停用${_budgetTargetName(budget.categoryName.isEmpty ? budget.memberName : budget.categoryName)}预算',
+      selectedCategoryId: budget.categoryId,
+      selectedMemberId: budget.memberId,
+      alertThreshold: budget.alertThreshold,
+      stopping: true,
     );
   }
 
@@ -218,6 +256,7 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
     required String successMessage,
     required Future<void> Function() request,
   }) async {
+    if (_busyAction != null) return;
     setState(() {
       _busyAction = action;
       _errorMessage = null;
@@ -229,6 +268,7 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
         return;
       }
       ref.invalidate(budgetDashboardProvider);
+      ref.invalidate(memberBudgetsProvider);
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(successMessage)));
@@ -236,7 +276,11 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       if (!mounted) {
         return;
       }
-      setState(() => _errorMessage = '预算保存失败');
+      setState(
+        () => _errorMessage = error is ApiException || error is FormatException
+            ? budgetWriteErrorMessage(error)
+            : '预算保存失败',
+      );
     } finally {
       if (mounted) {
         setState(() => _busyAction = null);
@@ -587,9 +631,9 @@ class _BudgetSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final totalBudget = budget;
     final used = totalBudget?.spent ?? 0;
-    final amount = totalBudget?.amount ?? 0;
-    final remaining = totalBudget?.remaining ?? 0;
-    final percentage = totalBudget?.percentage ?? 0;
+    final amount = totalBudget?.amount;
+    final remaining = totalBudget?.remaining;
+    final percentage = totalBudget?.percentage;
     final statusColor = totalBudget == null
         ? Theme.of(context).colorScheme.primary
         : _budgetStatusColor(context, percentage);
@@ -658,7 +702,14 @@ class _BudgetSummaryCard extends StatelessWidget {
                 context,
               ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
             )
-          else ...[
+          else if (!totalBudget.hasKnownAllowance) ...[
+            Text(
+              totalBudget.basisLabel ?? '额度未知',
+              style: Theme.of(context).textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 10),
+            _BudgetMetricLine(label: '已用', value: _formatMoney(used)),
+          ] else ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -672,7 +723,7 @@ class _BudgetSummaryCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '${percentage.toStringAsFixed(0)}%',
+                  '${percentage!.toStringAsFixed(0)}%',
                   style: Theme.of(context).textTheme.labelLarge?.copyWith(
                     color: statusColor,
                     fontWeight: FontWeight.w900,
@@ -688,7 +739,7 @@ class _BudgetSummaryCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                 fontWeight: FontWeight.w800,
-                color: remaining >= 0
+                color: remaining! >= 0
                     ? Theme.of(context).colorScheme.onSurface
                     : Theme.of(context).colorScheme.error,
                 fontFeatures: const [FontFeature.tabularFigures()],
@@ -849,7 +900,7 @@ class _CategoryBudgetCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${budget.percentage.toStringAsFixed(0)}%',
+                    _budgetPercentageText(budget),
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       color: statusColor,
                       fontWeight: FontWeight.w800,
@@ -858,7 +909,7 @@ class _CategoryBudgetCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '剩余 ${_formatMoney(budget.remaining)}',
+                    _budgetRemainingText(budget),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w700,
@@ -877,15 +928,16 @@ class _CategoryBudgetCard extends StatelessWidget {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.delete_outline),
+                    : const Icon(Icons.pause_circle_outline),
                 color: colorScheme.error,
                 tooltip:
-                    '删除${budget.categoryName.isEmpty ? '未命名分类' : budget.categoryName}预算',
+                    '停用${budget.categoryName.isEmpty ? '未命名分类' : budget.categoryName}预算',
               ),
             ],
           ),
           const SizedBox(height: 8),
-          _BudgetProgressBar(percentage: budget.percentage),
+          if (budget.hasKnownAllowance)
+            _BudgetProgressBar(percentage: budget.percentage),
           const SizedBox(height: 5),
           Row(
             children: [
@@ -1157,7 +1209,7 @@ class _MemberBudgetCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
-                    '${budget.percentage.toStringAsFixed(0)}%',
+                    _budgetPercentageText(budget),
                     style: Theme.of(context).textTheme.titleSmall?.copyWith(
                       color: statusColor,
                       fontWeight: FontWeight.w800,
@@ -1166,7 +1218,7 @@ class _MemberBudgetCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 2),
                   Text(
-                    '剩余 ${_formatMoney(budget.remaining)}',
+                    _budgetRemainingText(budget),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: colorScheme.onSurfaceVariant,
                       fontWeight: FontWeight.w700,
@@ -1185,14 +1237,15 @@ class _MemberBudgetCard extends StatelessWidget {
                         height: 18,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(Icons.delete_outline),
+                    : const Icon(Icons.pause_circle_outline),
                 color: colorScheme.error,
-                tooltip: '删除$title预算',
+                tooltip: '停用$title预算',
               ),
             ],
           ),
           const SizedBox(height: 8),
-          _BudgetProgressBar(percentage: budget.percentage),
+          if (budget.hasKnownAllowance)
+            _BudgetProgressBar(percentage: budget.percentage),
           const SizedBox(height: 5),
           Row(
             children: [
@@ -1310,7 +1363,7 @@ class _SectionTitle extends StatelessWidget {
 class _BudgetProgressBar extends StatelessWidget {
   const _BudgetProgressBar({required this.percentage});
 
-  final double percentage;
+  final double? percentage;
 
   @override
   Widget build(BuildContext context) {
@@ -1318,7 +1371,7 @@ class _BudgetProgressBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(99),
       child: LinearProgressIndicator(
         minHeight: 10,
-        value: math.min(percentage, 100) / 100,
+        value: math.min(percentage ?? 0, 100) / 100,
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
         color: _budgetStatusColor(context, percentage),
       ),
@@ -1329,6 +1382,7 @@ class _BudgetProgressBar extends StatelessWidget {
 Future<_BudgetFormResult?> _showBudgetFormDialog({
   required BuildContext context,
   required String title,
+  required BudgetMetadata metadata,
   double? amount,
   int alertThreshold = 80,
   List<Category> categories = const [],
@@ -1336,11 +1390,13 @@ Future<_BudgetFormResult?> _showBudgetFormDialog({
   List<FamilyMember> members = const [],
   String? selectedMemberId,
   bool allowTotalScope = false,
+  bool stopping = false,
 }) {
   return showDialog<_BudgetFormResult>(
     context: context,
     builder: (context) => _BudgetFormDialog(
       title: title,
+      metadata: metadata,
       amount: amount,
       alertThreshold: alertThreshold,
       categories: categories,
@@ -1348,6 +1404,7 @@ Future<_BudgetFormResult?> _showBudgetFormDialog({
       members: members,
       selectedMemberId: selectedMemberId,
       allowTotalScope: allowTotalScope,
+      stopping: stopping,
     ),
   );
 }
@@ -1355,21 +1412,25 @@ Future<_BudgetFormResult?> _showBudgetFormDialog({
 class _BudgetFormDialog extends StatefulWidget {
   const _BudgetFormDialog({
     required this.title,
+    required this.metadata,
     required this.alertThreshold,
     required this.categories,
     required this.members,
     required this.allowTotalScope,
+    required this.stopping,
     this.amount,
     this.selectedCategoryId,
     this.selectedMemberId,
   });
 
   final String title;
+  final BudgetMetadata metadata;
   final double? amount;
   final int alertThreshold;
   final List<Category> categories;
   final List<FamilyMember> members;
   final bool allowTotalScope;
+  final bool stopping;
   final String? selectedCategoryId;
   final String? selectedMemberId;
 
@@ -1383,6 +1444,7 @@ class _BudgetFormDialogState extends State<_BudgetFormDialog> {
   late int _selectedThreshold;
   String? _selectedCategory;
   String? _selectedMember;
+  String? _effectiveMonth;
 
   @override
   void initState() {
@@ -1414,6 +1476,28 @@ class _BudgetFormDialogState extends State<_BudgetFormDialog> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('budget-effective-month'),
+                  decoration: const InputDecoration(
+                    labelText: '生效月份',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: widget.metadata.currentMonth,
+                      child: Text('本月（${widget.metadata.currentMonth}）'),
+                    ),
+                    DropdownMenuItem(
+                      value: widget.metadata.nextMonth,
+                      child: Text('下月（${widget.metadata.nextMonth}）'),
+                    ),
+                  ],
+                  onChanged: (value) => setState(() => _effectiveMonth = value),
+                  validator: (value) => value == null ? '请选择生效月份' : null,
+                ),
+                const SizedBox(height: 12),
+                const Text('从所选月份起沿用，既往额度不回填。'),
+                const SizedBox(height: 12),
                 if (widget.members.isNotEmpty) ...[
                   DropdownButtonFormField<String>(
                     initialValue: _selectedMember,
@@ -1475,44 +1559,49 @@ class _BudgetFormDialogState extends State<_BudgetFormDialog> {
                   ),
                   const SizedBox(height: 12),
                 ],
-                TextFormField(
-                  controller: _amountController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                if (!widget.stopping)
+                  TextFormField(
+                    controller: _amountController,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: '预算金额',
+                      prefixText: '¥ ',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      if (parseBudgetRevisionAmount(value ?? '') == null) {
+                        return '请输入可精确保存的正数金额，最多两位小数';
+                      }
+                      return null;
+                    },
                   ),
-                  decoration: const InputDecoration(
-                    labelText: '预算金额',
-                    prefixText: '¥ ',
-                    border: OutlineInputBorder(),
-                  ),
-                  validator: (value) {
-                    final amount = double.tryParse(value?.trim() ?? '');
-                    if (amount == null || amount <= 0) {
-                      return '请输入大于 0 的金额';
-                    }
-                    return null;
-                  },
-                ),
                 const SizedBox(height: 12),
-                DropdownButtonFormField<int>(
-                  initialValue: _selectedThreshold,
-                  decoration: const InputDecoration(
-                    labelText: '提醒阈值',
-                    border: OutlineInputBorder(),
+                if (!widget.stopping)
+                  DropdownButtonFormField<int>(
+                    initialValue: _selectedThreshold,
+                    decoration: const InputDecoration(
+                      labelText: '提醒阈值',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final value in ({
+                        50,
+                        70,
+                        80,
+                        90,
+                        100,
+                        _selectedThreshold,
+                      }.toList()..sort()))
+                        DropdownMenuItem(value: value, child: Text('$value%')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) {
+                        setState(() => _selectedThreshold = value);
+                      }
+                    },
                   ),
-                  items: const [
-                    DropdownMenuItem(value: 50, child: Text('50%')),
-                    DropdownMenuItem(value: 70, child: Text('70%')),
-                    DropdownMenuItem(value: 80, child: Text('80%')),
-                    DropdownMenuItem(value: 90, child: Text('90%')),
-                    DropdownMenuItem(value: 100, child: Text('100%')),
-                  ],
-                  onChanged: (value) {
-                    if (value != null) {
-                      setState(() => _selectedThreshold = value);
-                    }
-                  },
-                ),
               ],
             ),
           ),
@@ -1523,7 +1612,10 @@ class _BudgetFormDialogState extends State<_BudgetFormDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(onPressed: _submit, child: const Text('保存预算')),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(widget.stopping ? '停用预算' : '保存预算'),
+        ),
       ],
     );
   }
@@ -1535,10 +1627,13 @@ class _BudgetFormDialogState extends State<_BudgetFormDialog> {
 
     Navigator.of(context).pop(
       _BudgetFormResult(
-        amount: double.parse(_amountController.text.trim()),
+        amount: widget.stopping
+            ? 0
+            : parseBudgetRevisionAmount(_amountController.text)!,
         alertThreshold: _selectedThreshold,
         categoryId: _selectedCategory,
         memberId: _selectedMember,
+        effectiveMonth: _effectiveMonth!,
       ),
     );
   }
@@ -1548,22 +1643,25 @@ class _BudgetFormResult {
   const _BudgetFormResult({
     required this.amount,
     required this.alertThreshold,
+    required this.effectiveMonth,
     this.categoryId,
     this.memberId,
   });
 
   final double amount;
   final int alertThreshold;
+  final String effectiveMonth;
   final String? categoryId;
   final String? memberId;
 }
 
-String _formatMoney(double value) {
-  return formatMoney(value);
+String _formatMoney(double? value) {
+  return value == null ? '额度未知' : formatMoney(value);
 }
 
-Color _budgetStatusColor(BuildContext context, double percentage) {
+Color _budgetStatusColor(BuildContext context, double? percentage) {
   final financeColors = AppTheme.financeColors(context);
+  if (percentage == null) return Theme.of(context).colorScheme.outline;
   if (percentage >= 100) {
     return Theme.of(context).colorScheme.error;
   }
@@ -1574,21 +1672,31 @@ Color _budgetStatusColor(BuildContext context, double percentage) {
 }
 
 String _budgetStatusText(BudgetItem budget) {
+  if (!budget.hasKnownAllowance) return budget.basisLabel ?? '额度未知';
   if (budget.isOverBudget) {
     return '已超出预算';
   }
   if (budget.isNearLimit) {
     return '接近预算上限';
   }
-  return '控制良好';
+  return budget.basisLabel ?? '控制良好';
 }
 
 String? _budgetRiskText(BudgetItem budget) {
+  if (!budget.hasKnownAllowance) return budget.basisLabel ?? '额度未知';
   if (budget.isOverBudget) {
     return '已超出预算';
   }
   if (budget.isNearLimit) {
     return '接近预算上限';
   }
-  return null;
+  return budget.basisLabel;
 }
+
+String _budgetPercentageText(BudgetItem budget) => budget.hasKnownAllowance
+    ? '${budget.percentage!.toStringAsFixed(0)}%'
+    : budget.basisLabel ?? '额度未知';
+
+String _budgetRemainingText(BudgetItem budget) => budget.hasKnownAllowance
+    ? '剩余 ${_formatMoney(budget.remaining)}'
+    : budget.basisLabel ?? '额度未知';

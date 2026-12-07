@@ -27,8 +27,8 @@ async function mockOptions(page: Page) {
     route.fulfill({ json: { code: 0, data: { list: categories } } }))
   await page.route(/\/api\/v1\/accounts(?:\?|$)/, route =>
     route.fulfill({ json: { code: 0, data: {
-      list: [{ id: 'cash', name: '模拟钱包', type: 'cash', current_balance: 132032 }],
-      total_assets: 132032, total_liabilities: 165687,
+      list: [{ id: 'cash', name: '模拟钱包', type: 'cash', initial_balance: 132032, current_balance: 132032, is_archived: false }],
+      total_assets: 132032, total_liabilities: 165687, net_assets: -33655,
     } } }))
 }
 
@@ -57,6 +57,7 @@ for (const width of [320, 390, 1440]) {
         route.fulfill({ json: { code: 0, data: {
           id: 'historical-category', type: 'expense', amount: 10, account_id: 'cash',
           category_id: 'interest-22', transaction_date: '2026-10-01T12:00:00+08:00',
+          edit_version: 'fixture-historical-v1',
         } } }))
       await page.route(/\/api\/v1\/transactions(?:\?|$)/, route =>
         route.fulfill({ json: { code: 0, data: {
@@ -81,6 +82,7 @@ for (const width of [320, 390, 1440]) {
 
     test('account summaries retain every cent and sign at narrow widths', async ({ page }) => {
       await page.goto('/#/accounts')
+      await page.reload()
       await expect(page.getByText('¥-33,655.00', { exact: true })).toBeVisible()
       for (const text of ['¥-33,655.00', '¥132,032.00', '¥165,687.00']) {
         const value = page.getByText(text, { exact: true }).first()
@@ -116,6 +118,7 @@ for (const width of [320, 390, 1440]) {
       await expect(page).toHaveURL(/#\/family$/)
       state = 'disabled'
       await page.goto('/#/budgets')
+      await page.reload()
       await expect(page.getByText('暂无启用成员', { exact: true })).toBeVisible()
       await expect(page.getByRole('link', { name: '管理家庭成员', exact: true })).toBeVisible()
       state = 'enabled'

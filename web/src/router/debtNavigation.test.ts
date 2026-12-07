@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { RouteRecordRaw } from 'vue-router'
-import { ref } from 'vue'
-import { componentScript, flushWork } from '@/test/componentScript'
+import { componentScript, flushWork } from '@/modules/liabilities/componentScript.test-utils'
 
 vi.mock('@/stores/auth', () => ({
   useAuthStore: () => ({ initialized: true, isLoggedIn: true }),
@@ -39,18 +38,17 @@ describe('unified debt navigation', () => {
 
 describe('legacy reminders inside debt management', () => {
   function setup() {
-    const view = componentScript('views/ReminderView.vue', [
+    const view = componentScript('modules/liabilities/pages/ReminderPage.vue', [
       'debtAccounts', 'openCreate', 'openEdit', 'showDialog', 'openPayment', 'showPaymentDialog',
       'confirmDelete', 'showDeleteModal',
     ], {
-      '@/api/account': { accountApi: { getList: async () => ({ list: [
+      '@/modules/accounts': { accountApi: { getList: async () => ({ list: [
         { id: 'legacy-card', type: 'credit', debt_tracking_mode: 'legacy' },
         { id: 'managed-card', type: 'credit', debt_tracking_mode: 'managed' },
         { id: 'cash', type: 'cash' },
       ] }) }, isDebtAccount: (type: string) => type === 'credit' },
-      '@/api/reminder': { reminderApi: { getList: async () => [], getDebtSummary: async () => null } },
-      '@/utils/attachmentCleanup': { deleteRemovedAttachments: vi.fn() },
-      '@/composables/useLedgerMutation': { useLedgerMutationRevision: () => ref(0) },
+      '@/modules/liabilities': { reminderApi: { getList: async () => [], getDebtSummary: async () => null } },
+      '@/modules/transactions': { deleteRemovedAttachments: vi.fn() },
       '@/composables/useToast': { toast: { error: vi.fn() } },
     }, { embedded: true, active: true })
     view.mount()

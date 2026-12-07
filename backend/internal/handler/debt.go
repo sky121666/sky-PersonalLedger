@@ -21,7 +21,7 @@ func (h *DebtHandler) RegisterRoutes(group *gin.RouterGroup) {
 	group.GET("/capabilities", func(c *gin.Context) {
 		response.Success(c, gin.H{"contract_version": 1, "multiple_plans": true, "explicit_allocation": true,
 			"reversal": true, "backup_version": "2.5", "managed_accounts": "new_accounts_only",
-			"external_cash_interest": false, "operation_history": true})
+			"external_cash_interest": false, "operation_history": true, "reminder_spending_policy_version": 1})
 	})
 	group.GET("/plans", func(c *gin.Context) {
 		rows, err := h.service.ListPlans(middleware.GetUserID(c), c.Query("account_id"))

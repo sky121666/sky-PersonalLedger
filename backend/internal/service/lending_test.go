@@ -221,7 +221,7 @@ func TestDeleteLendingPreservesHistoryAndLinkedTransactionCanStillRollback(t *te
 	}
 
 	if _, err := lendingSvc.RecordRepayment(lending.ID, userID, RecordRepaymentRequest{
-		Amount:            100,
+		Amount:            300,
 		RecordDate:        time.Now().Format(time.RFC3339),
 		AccountID:         &accountID,
 		CreateTransaction: true,

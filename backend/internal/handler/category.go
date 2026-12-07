@@ -93,7 +93,8 @@ func (h *CategoryHandler) Delete(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	id := c.Param("id")
 
-	if err := h.service.Delete(id, userID); err != nil {
+	result, err := h.service.DeleteWithResult(id, userID)
+	if err != nil {
 		if errors.Is(err, service.ErrSystemCategoryProtected) {
 			response.Forbidden(c, "system category cannot be deleted")
 			return
@@ -106,5 +107,5 @@ func (h *CategoryHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, nil)
+	response.Success(c, result)
 }

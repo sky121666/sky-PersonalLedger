@@ -58,6 +58,10 @@ func (h *BudgetHandler) SetTotal(c *gin.Context) {
 
 	budget, err := h.service.SetTotalBudget(userID, req)
 	if err != nil {
+		if errors.Is(err, service.ErrBudgetUpgradeRequired) {
+			response.Error(c, 409, 40917, err.Error())
+			return
+		}
 		internalServerError(c, err, "failed to update total budget")
 		return
 	}
@@ -76,6 +80,10 @@ func (h *BudgetHandler) SetCategory(c *gin.Context) {
 
 	budget, err := h.service.SetCategoryBudget(userID, req)
 	if err != nil {
+		if errors.Is(err, service.ErrBudgetUpgradeRequired) {
+			response.Error(c, 409, 40917, err.Error())
+			return
+		}
 		if errors.Is(err, service.ErrCategoryNotFound) || errors.Is(err, service.ErrFamilyMemberNotFound) {
 			response.NotFound(c, "budget scope not found")
 			return
@@ -92,9 +100,35 @@ func (h *BudgetHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 
 	if err := h.service.Delete(id, userID); err != nil {
+		if errors.Is(err, service.ErrBudgetUpgradeRequired) {
+			response.Error(c, 409, 40917, err.Error())
+			return
+		}
 		response.NotFound(c, "budget not found")
 		return
 	}
 
 	response.Success(c, nil)
+}
+
+func (h *BudgetHandler) SetRevision(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	var req service.SetBudgetRevisionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid budget revision")
+		return
+	}
+	revision, err := h.service.SetRevision(userID, req)
+	switch {
+	case errors.Is(err, service.ErrBudgetRevisionConflict):
+		response.Error(c, 409, 40916, err.Error())
+	case errors.Is(err, service.ErrInvalidBudgetRevision), errors.Is(err, service.ErrBudgetEffectiveMonth):
+		response.BadRequest(c, err.Error())
+	case errors.Is(err, service.ErrCategoryNotFound), errors.Is(err, service.ErrFamilyMemberNotFound):
+		response.NotFound(c, "budget scope not found")
+	case err != nil:
+		internalServerError(c, err, "failed to save budget revision")
+	default:
+		response.Success(c, revision)
+	}
 }

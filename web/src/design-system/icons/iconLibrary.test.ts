@@ -1,0 +1,52 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { iconQuery, iconURL, validIcon } from './iconLibrary'
+afterEach(() => { vi.unstubAllGlobals(); vi.resetModules() })
+describe('物品图标边界', () => {
+  it('中文同义词映射并保留完整ID和英文', () => {
+    expect(iconQuery(' 西红柿 ')).toBe('tomato')
+    expect(iconQuery('番茄')).toBe('tomato')
+    expect(iconQuery(' MDI:Carrot ')).toBe('mdi:carrot')
+    expect(iconQuery('未收录中文')).toBe('未收录中文')
+    expect(iconQuery('银行卡')).toBe('bank')
+    expect(iconQuery('信用卡')).toBe('credit-card')
+    expect(iconQuery(' 钱包 ')).toBe('wallet')
+    expect(iconQuery('微信')).toBe('wechat')
+    expect(iconQuery('餐饮')).toBe('food')
+    expect(iconQuery(' 报销 ')).toBe('receipt')
+    expect(iconQuery('标签')).toBe('tag')
+  })
+  it('只生成固定图标服务URL，不把任意地址或样式放进页面', () => {
+    expect(validIcon('https://evil.test/x')).toBe(false)
+    expect(iconURL('mdi:carrot','red;url(x)')).toBe('https://api.iconify.design/mdi/carrot.svg?color=%23007aff')
+    expect(iconURL('../x:svg')).toBe('')
+  })
+  it('跨库搜索不过滤成常用库，去除非法结果', async () => {
+    const { findIcons } = await import('./iconLibrary')
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ icons:['tabler:carrot','game-icons:carrot','https://evil.test/a'],collections:{tabler:{name:'Tabler',total:10}} })))
+    const result = await findIcons('carrot')
+    expect(result.icons).toEqual(['tabler:carrot','game-icons:carrot'])
+    expect(result.collections?.tabler?.name).toBe('Tabler')
+  })
+  it('可浏览非常用图标集且不列出hidden图标', async () => {
+    const { findIcons } = await import('./iconLibrary')
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ categories:{food:['apple','hidden','apple']},uncategorized:['bean'],hidden:['hidden'] })))
+    expect((await findIcons('', 'test-icons')).icons).toEqual(['test-icons:bean','test-icons:apple'])
+  })
+  it('服务失败明确拒绝，常用结果无需网络', async () => {
+    const { findIcons } = await import('./iconLibrary')
+    vi.stubGlobal('fetch', async () => { throw Error('offline') })
+    await expect(findIcons('new-query')).rejects.toThrow('offline')
+    expect((await findIcons('')).icons).toContain('mdi:carrot')
+  })
+  it('并发图标共用目录请求，失败不缓存并允许重试', async () => {
+    const { getCollections } = await import('./iconLibrary')
+    const fetch = vi.fn().mockRejectedValueOnce(Error('offline')).mockResolvedValue(new Response(JSON.stringify({ tabler: { name: 'Tabler', total: 10, palette: false } })))
+    vi.stubGlobal('fetch', fetch)
+    await expect(Promise.all([getCollections(), getCollections()])).rejects.toThrow('offline')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const [a, b] = await Promise.all([getCollections(), getCollections()])
+    expect(a.tabler?.name).toBe('Tabler')
+    expect(b).toBe(a)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+})

@@ -243,12 +243,14 @@ func TestAuditR4InitialDeleteGuardAndSafeReverseOrder(t *testing.T) {
 		for _, archived := range []bool{false, true} {
 			name := lendingType + "/active"
 			if archived {
-				name = lendingType + "/archived"
+				name = lendingType + "/legacy_deleted"
 			}
 			t.Run(name, func(t *testing.T) {
 				f := newAuditR4Fixture(t, lendingType, "natural", true)
 				if archived {
-					if err := f.lendingSvc.Delete(f.lendingID, f.userID); err != nil {
+					// Model an old tombstone; new nonzero-balance deletes are blocked.
+					if err := f.repos.Transaction.DB().Where("id = ? AND user_id = ?", f.lendingID, f.userID).
+						Delete(&model.Lending{}).Error; err != nil {
 						t.Fatal(err)
 					}
 				}

@@ -1,27 +1,46 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/core_providers.dart';
+import '../../../core/network/api_exception.dart';
 import '../data/account.dart';
 import '../data/account_repository.dart';
+import 'account_creation_intent.dart';
 
 final accountRepositoryProvider = Provider<AccountRepository>((ref) {
   return AccountRepository(ref.watch(ledgerApiClientProvider));
+});
+
+final accountCreationIntentProvider = Provider<AccountCreationIntent>((ref) {
+  ref.watch(ledgerSessionRevisionProvider);
+  return AccountCreationIntent();
 });
 
 final accountListControllerProvider =
     StateNotifierProvider<AccountListController, AsyncValue<AccountListResult>>(
       (ref) {
         ref.watch(accountRepositoryProvider);
-        return AccountListController(ref)..load();
+        final intent = ref.watch(accountCreationIntentProvider);
+        return AccountListController(ref, intent)..load();
       },
     );
 
 class AccountListController
     extends StateNotifier<AsyncValue<AccountListResult>> {
-  AccountListController(this._ref) : super(const AsyncValue.loading());
+  AccountListController(this._ref, this._creation)
+    : super(const AsyncValue.loading());
 
   final Ref _ref;
+  final AccountCreationIntent _creation;
   int _loadGeneration = 0;
+
+  CreateAccountRequest? get pendingCreation => _creation.request;
+  bool get creationTerminal => _creation.terminal;
+  Object get creationScope => _creation;
+
+  void finishCreationConfirmation() {
+    if (_creation.saving || !_creation.terminal) return;
+    _creation.complete();
+  }
 
   /// 加载账户列表。
   Future<void> load() async {
@@ -36,8 +55,34 @@ class AccountListController
 
   /// 创建账户并刷新列表。
   Future<void> create(CreateAccountRequest request) async {
-    await _ref.read(accountRepositoryProvider).create(request);
-    await load();
+    if (_creation.saving) {
+      throw const ApiException(message: '账户创建正在提交，请稍候');
+    }
+    // Restoration may replace repositories, but only an authenticated session
+    // change replaces the immutable creation intent.
+    final repository = _ref.read(accountRepositoryProvider);
+    final original =
+        _creation.request ??
+        request.withIdempotencyKey(
+          request.idempotencyKey ?? newAccountCreationKey(),
+        );
+    _creation.request = original;
+    final attempt = ++_creation.attempt;
+    _creation.saving = true;
+    try {
+      await repository.create(original);
+      _creation.complete();
+      if (mounted) await load();
+    } on ApiException catch (error) {
+      if (attempt == 1 && [400, 404, 422].contains(error.statusCode)) {
+        _creation.complete();
+      }
+      _creation.terminal =
+          error.statusCode == 409 && [40903, 40913].contains(error.code);
+      rethrow;
+    } finally {
+      _creation.saving = false;
+    }
   }
 
   /// 更新账户并刷新列表。

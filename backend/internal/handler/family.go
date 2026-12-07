@@ -106,6 +106,8 @@ func writeFamilyMemberError(c *gin.Context, err error) {
 		response.NotFound(c, err.Error())
 	case errors.Is(err, service.ErrFamilyMemberNameEmpty):
 		response.BadRequest(c, err.Error())
+	case errors.Is(err, service.ErrFamilyMemberDefaultDisabled):
+		response.BadRequest(c, "默认成员必须启用，请先启用成员或取消默认")
 	case errors.Is(err, service.ErrAttachmentRecoveryPending):
 		response.Error(c, http.StatusServiceUnavailable, 50302, "attachment recovery is pending")
 	case errors.Is(err, service.ErrUploadPathInvalid), errors.Is(err, service.ErrUploadPathForbidden), errors.Is(err, service.ErrAttachmentFileUnavailable):

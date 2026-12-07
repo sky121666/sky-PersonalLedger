@@ -11,8 +11,9 @@ import (
 )
 
 var (
-	ErrFamilyMemberNotFound  = errors.New("family member not found")
-	ErrFamilyMemberNameEmpty = errors.New("family member name is required")
+	ErrFamilyMemberNotFound        = errors.New("family member not found")
+	ErrFamilyMemberNameEmpty       = errors.New("family member name is required")
+	ErrFamilyMemberDefaultDisabled = errors.New("default family member must be enabled")
 )
 
 type FamilyMemberService struct {
@@ -48,13 +49,13 @@ type CreateFamilyMemberRequest struct {
 }
 
 type UpdateFamilyMemberRequest struct {
-	Name         string `json:"name" binding:"required"`
-	Relationship string `json:"relationship"`
-	Avatar       string `json:"avatar"`
-	Color        string `json:"color"`
-	SortOrder    *int   `json:"sort_order"`
-	IsDefault    *bool  `json:"is_default"`
-	IsEnabled    *bool  `json:"is_enabled"`
+	Name         string  `json:"name" binding:"required"`
+	Relationship string  `json:"relationship"`
+	Avatar       *string `json:"avatar"`
+	Color        string  `json:"color"`
+	SortOrder    *int    `json:"sort_order"`
+	IsDefault    *bool   `json:"is_default"`
+	IsEnabled    *bool   `json:"is_enabled"`
 }
 
 func (s *FamilyMemberService) Create(userID uint, req CreateFamilyMemberRequest) (*model.FamilyMember, error) {
@@ -105,8 +106,10 @@ func (s *FamilyMemberService) List(userID uint) ([]model.FamilyMember, error) {
 func (s *FamilyMemberService) Update(id string, userID uint, req UpdateFamilyMemberRequest) (*model.FamilyMember, error) {
 	releaseStorage := acquireAttachmentStorageRead()
 	defer releaseStorage()
-	if err := s.uploadService.validateStoredAvatarReference(userID, strings.TrimSpace(req.Avatar)); err != nil {
-		return nil, err
+	if req.Avatar != nil {
+		if err := s.uploadService.validateStoredAvatarReference(userID, strings.TrimSpace(*req.Avatar)); err != nil {
+			return nil, err
+		}
 	}
 	member, err := s.GetByID(id, userID)
 	if err != nil {
@@ -118,24 +121,34 @@ func (s *FamilyMemberService) Update(id string, userID uint, req UpdateFamilyMem
 		return nil, ErrFamilyMemberNameEmpty
 	}
 
+	enabled := member.IsEnabled
+	if req.IsEnabled != nil {
+		enabled = *req.IsEnabled
+	}
+	if req.IsDefault != nil && *req.IsDefault && !enabled {
+		return nil, ErrFamilyMemberDefaultDisabled
+	}
+
 	member.Name = name
 	member.Relationship = strings.TrimSpace(req.Relationship)
-	member.Avatar = strings.TrimSpace(req.Avatar)
+	if req.Avatar != nil {
+		member.Avatar = strings.TrimSpace(*req.Avatar)
+	}
 	member.Color = strings.TrimSpace(req.Color)
 	if req.SortOrder != nil {
 		member.SortOrder = *req.SortOrder
 	}
-	if req.IsEnabled != nil {
-		member.IsEnabled = *req.IsEnabled
-	}
+	member.IsEnabled = enabled
 	if req.IsDefault != nil {
 		member.IsDefault = *req.IsDefault
 		if *req.IsDefault {
 			if err := s.repo.ClearDefault(userID, member.ID); err != nil {
 				return nil, err
 			}
-			member.IsEnabled = true
 		}
+	}
+	if !member.IsEnabled {
+		member.IsDefault = false
 	}
 
 	if err := s.repo.Update(member); err != nil {
@@ -231,7 +244,10 @@ func (s *FamilyMemberService) SummaryByPeriod(userID uint, month, period string)
 		return nil, err
 	}
 	for _, sum := range sums {
-		response.TotalExpense = response.TotalExpense.Add(sum.Total)
+		response.TotalExpense, err = response.TotalExpense.AddChecked(sum.Total)
+		if err != nil {
+			return nil, err
+		}
 		if sum.MemberID == "" {
 			continue
 		}
@@ -294,7 +310,10 @@ func (s *FamilyMemberService) StatisticsByPeriod(userID uint, month, period stri
 	}
 	memberIndex := make(map[string]int, len(sums))
 	for _, sum := range sums {
-		response.TotalExpense = response.TotalExpense.Add(sum.Total)
+		response.TotalExpense, err = response.TotalExpense.AddChecked(sum.Total)
+		if err != nil {
+			return nil, err
+		}
 		if sum.MemberID == "" {
 			continue
 		}

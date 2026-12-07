@@ -1,5 +1,7 @@
 # Web 小组件技术决策与风险边界
 
+> 当前规则（2026-10-28）：已按用户决定取消 Web 全站体积硬上限和体积报告，改为[按需加载与缓存检查](../development/web-loading.md)；下文包体数字及旧门禁结论仅保留为历史记录，不继续约束新功能。
+
 日期：2026-10-20。状态：开发前技术决策记录；当前实施结果见准备记录及 Task 6 交付报告，未变更依赖。
 
 配套文件：[产品规格](../superpowers/specs/2026-10-19-web-widgets-design.md)、[实施计划](../superpowers/plans/2026-10-19-web-widgets.md)、[基线记录](../development/2026-10-19-web-widgets-readiness.md)。

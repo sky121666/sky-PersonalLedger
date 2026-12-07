@@ -67,7 +67,7 @@ func (s *BackupService) attachmentRestoreMarkerCommitted(plan *attachmentRestore
 		return false, errors.New("attachment restore database is unavailable")
 	}
 	var setting model.SystemSetting
-	err := s.db.Where("key = ?", attachmentRestoreSettingKey(plan.userID)).First(&setting).Error
+	err := s.db.Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: attachmentRestoreSettingKey(plan.userID)}).First(&setting).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, nil
 	}
@@ -115,7 +115,9 @@ func (s *BackupService) RecoverAttachmentRestores() error {
 	defer releaseStorage()
 
 	var settings []model.SystemSetting
-	if err := s.db.Where("key >= ? AND key < ?", attachmentRestoreSettingPrefix, attachmentRestoreSettingUpper).Order("key ASC").Find(&settings).Error; err != nil {
+	if err := s.db.Where(clause.Gte{Column: clause.Column{Name: "key"}, Value: attachmentRestoreSettingPrefix}).
+		Where(clause.Lt{Column: clause.Column{Name: "key"}, Value: attachmentRestoreSettingUpper}).
+		Order(clause.OrderByColumn{Column: clause.Column{Name: "key"}}).Find(&settings).Error; err != nil {
 		return fmt.Errorf("load attachment restore state: %w", err)
 	}
 	if !s.hasUploadStorage() {
@@ -158,11 +160,19 @@ func (s *BackupService) RecoverAttachmentRestores() error {
 			active, activeErr := s.attachmentRestoreGenerationActive(plan)
 			if !errors.Is(commitErr, ErrAttachmentRecoveryPending) && active {
 				s.cleanupWarning(fmt.Errorf("cleanup recovered attachment generation for user %d: %w", userID, errors.Join(commitErr, activeErr)))
+				if err := s.completeRestoreGeneration(userID, plan.generation); err != nil {
+					markAttachmentRecoveryPending(userID)
+					return err
+				}
 				clearAttachmentRecoveryPending(userID)
 				continue
 			}
 			markAttachmentRecoveryPending(userID)
 			return fmt.Errorf("recover attachment generation for user %d: %w", userID, errors.Join(commitErr, activeErr))
+		}
+		if err := s.completeRestoreGeneration(userID, plan.generation); err != nil {
+			markAttachmentRecoveryPending(userID)
+			return err
 		}
 		clearAttachmentRecoveryPending(userID)
 	}

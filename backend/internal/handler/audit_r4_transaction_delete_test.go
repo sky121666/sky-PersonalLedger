@@ -110,7 +110,13 @@ func TestAuditR4TransactionDeleteConflictAndRecovery(t *testing.T) {
 }
 
 func auditR4BatchRequest(h *TransactionHandler, userID uint, ids []string) *httptest.ResponseRecorder {
-	body, err := json.Marshal(BatchDeleteRequest{IDs: ids})
+	revisions := make(map[string]string, len(ids))
+	for _, id := range ids {
+		if transaction, err := h.service.GetByID(id, userID); err == nil {
+			revisions[id] = service.TransactionEditVersion(transaction)
+		}
+	}
+	body, err := json.Marshal(BatchDeleteRequest{IDs: ids, ExpectedRevisions: revisions})
 	if err != nil {
 		panic(err)
 	}

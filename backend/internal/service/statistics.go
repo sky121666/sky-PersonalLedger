@@ -1,12 +1,16 @@
 package service
 
 import (
+	"context"
+	"fmt"
+	"math"
 	"strings"
 	"time"
 
 	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/money"
 	"github.com/sky/personal-ledger/internal/repository"
+	"gorm.io/gorm"
 )
 
 type StatisticsService struct {
@@ -28,6 +32,23 @@ func NewStatisticsService(
 		accountRepo:  accountRepo,
 		accountLogs:  accountLogs,
 	}
+}
+
+func (s *StatisticsService) WithContext(ctx context.Context) *StatisticsService {
+	scoped := *s
+	if s.txRepo != nil {
+		scoped.txRepo = s.txRepo.WithContext(ctx)
+	}
+	if s.categoryRepo != nil {
+		scoped.categoryRepo = repository.NewCategoryRepository(s.categoryRepo.DB().WithContext(ctx))
+	}
+	if s.accountRepo != nil {
+		scoped.accountRepo = repository.NewAccountRepository(s.accountRepo.DB().WithContext(ctx))
+	}
+	if s.accountLogs != nil {
+		scoped.accountLogs = s.accountLogs.WithContext(ctx)
+	}
+	return &scoped
 }
 
 type OverviewResponse struct {
@@ -66,19 +87,31 @@ func (s *StatisticsService) GetOverviewByPeriod(userID uint, month, period strin
 	response := &OverviewResponse{
 		Income:           currentSum.Income,
 		Expense:          currentSum.Expense,
-		Balance:          currentSum.Income.Sub(currentSum.Expense),
 		TransactionCount: currentSum.Count,
+	}
+	response.Balance, err = currentSum.Income.SubChecked(currentSum.Expense)
+	if err != nil {
+		return nil, fmt.Errorf("statistics balance: %w", err)
 	}
 
 	daysInPeriod := statRange.ElapsedDays()
 	if daysInPeriod > 0 {
-		response.DailyAverage = currentSum.Expense.Divide(int64(daysInPeriod))
+		response.DailyAverage, err = currentSum.Expense.DivideChecked(int64(daysInPeriod))
+		if err != nil {
+			return nil, fmt.Errorf("statistics daily average: %w", err)
+		}
 	}
 	if prevSum != nil && prevSum.Income > 0 {
-		response.IncomeChange = moneyChangePercentage(currentSum.Income, prevSum.Income)
+		response.IncomeChange, err = moneyChangePercentageChecked(currentSum.Income, prevSum.Income)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if prevSum != nil && prevSum.Expense > 0 {
-		response.ExpenseChange = moneyChangePercentage(currentSum.Expense, prevSum.Expense)
+		response.ExpenseChange, err = moneyChangePercentageChecked(currentSum.Expense, prevSum.Expense)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return response, nil
@@ -139,14 +172,24 @@ func (s *StatisticsService) GetTrendByPeriod(userID uint, month, period string) 
 	}
 
 	for _, ds := range sums {
+		balance, err := ds.Income.SubChecked(ds.Expense)
+		if err != nil {
+			return nil, fmt.Errorf("statistics trend balance: %w", err)
+		}
+		response.TotalIncome, err = response.TotalIncome.AddChecked(ds.Income)
+		if err != nil {
+			return nil, fmt.Errorf("statistics trend income: %w", err)
+		}
+		response.TotalExpense, err = response.TotalExpense.AddChecked(ds.Expense)
+		if err != nil {
+			return nil, fmt.Errorf("statistics trend expense: %w", err)
+		}
 		response.Items = append(response.Items, TrendItem{
 			Date:    ds.Date,
 			Income:  ds.Income,
 			Expense: ds.Expense,
-			Balance: ds.Income.Sub(ds.Expense),
+			Balance: balance,
 		})
-		response.TotalIncome = response.TotalIncome.Add(ds.Income)
-		response.TotalExpense = response.TotalExpense.Add(ds.Expense)
 	}
 
 	return response, nil
@@ -190,7 +233,10 @@ func (s *StatisticsService) GetCategoryStatsByPeriod(userID uint, month, period,
 
 	var total money.Amount
 	for _, cs := range sums {
-		total = total.Add(cs.Total)
+		total, err = total.AddChecked(cs.Total)
+		if err != nil {
+			return nil, fmt.Errorf("statistics category total: %w", err)
+		}
 	}
 
 	response := &CategoryStatResponse{
@@ -206,7 +252,10 @@ func (s *StatisticsService) GetCategoryStatsByPeriod(userID uint, month, period,
 			Count:        cs.Count,
 		}
 		if total > 0 {
-			item.Percentage = moneyRatioPercentage(cs.Total, total)
+			item.Percentage, err = moneyRatioPercentageChecked(cs.Total, total)
+			if err != nil {
+				return nil, err
+			}
 		}
 		if cat, ok := categoryMap[cs.CategoryID]; ok {
 			item.CategoryName = cat.Name
@@ -243,7 +292,7 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		months = 120
 	}
 
-	accounts, err := s.accountRepo.GetByUserIDForHistory(userID)
+	accounts, err := loadStatisticsAccountBalances(s.accountRepo.DB(), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -253,16 +302,29 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		if acc.DeletedAt.Valid {
 			continue
 		}
-		accountAssets, accountDebts := classifyAccountBalance(acc.Type, acc.CurrentBalance)
-		currentAssets = currentAssets.Add(accountAssets)
-		currentDebts = currentDebts.Add(accountDebts)
+		accountAssets, accountDebts, err := statisticsAccountBalance(acc.Type, acc.CurrentBalance)
+		if err != nil {
+			return nil, err
+		}
+		currentAssets, err = currentAssets.AddChecked(accountAssets)
+		if err != nil {
+			return nil, fmt.Errorf("statistics current assets: %w", err)
+		}
+		currentDebts, err = currentDebts.AddChecked(accountDebts)
+		if err != nil {
+			return nil, fmt.Errorf("statistics current debts: %w", err)
+		}
 	}
 
+	currentNetWorth, err := currentAssets.SubChecked(currentDebts)
+	if err != nil {
+		return nil, fmt.Errorf("statistics current net worth: %w", err)
+	}
 	response := &AssetTrendResponse{
 		Items:           make([]AssetTrendItem, 0),
 		CurrentAssets:   currentAssets,
 		CurrentDebts:    currentDebts,
-		CurrentNetWorth: currentAssets.Sub(currentDebts),
+		CurrentNetWorth: currentNetWorth,
 	}
 
 	now := time.Now()
@@ -286,17 +348,24 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		debts := currentDebts
 		if !monthStart.Equal(currentMonthStart) {
 			monthEnd := monthStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
-			snapshots, err := s.accountLogs.LatestBalancesAt(userID, monthEnd)
+			snapshots, err := s.accountLogs.LatestExactBalancesAt(userID, monthEnd)
 			if err != nil {
 				return nil, err
 			}
-			assets, debts = balancesFromAccountSnapshots(accounts, snapshots, monthEnd)
+			assets, debts, err = balancesFromAccountSnapshotsChecked(accounts, snapshots, monthEnd)
+			if err != nil {
+				return nil, err
+			}
+		}
+		netWorth, err := assets.SubChecked(debts)
+		if err != nil {
+			return nil, fmt.Errorf("statistics historical net worth: %w", err)
 		}
 		item := AssetTrendItem{
 			Month:        monthKey,
 			TotalAssets:  assets,
 			TotalDebts:   debts,
-			NetWorth:     assets.Sub(debts),
+			NetWorth:     netWorth,
 			MonthIncome:  monthSum.Income,
 			MonthExpense: monthSum.Expense,
 		}
@@ -311,6 +380,18 @@ func balancesFromAccountSnapshots(
 	snapshots []repository.AccountBalanceSnapshot,
 	at time.Time,
 ) (money.Amount, money.Amount) {
+	assets, debts, err := balancesFromAccountSnapshotsChecked(accounts, snapshots, at)
+	if err != nil {
+		return money.Amount(math.NaN()), money.Amount(math.NaN())
+	}
+	return assets, debts
+}
+
+func balancesFromAccountSnapshotsChecked(
+	accounts []model.Account,
+	snapshots []repository.AccountBalanceSnapshot,
+	at time.Time,
+) (money.Amount, money.Amount, error) {
 	balances := make(map[string]money.Amount, len(snapshots))
 	for _, snapshot := range snapshots {
 		balances[snapshot.AccountID] = snapshot.Balance
@@ -327,22 +408,101 @@ func balancesFromAccountSnapshots(
 		if !exists {
 			balance = account.InitialBalance
 		}
-		accountAssets, accountDebts := classifyAccountBalance(account.Type, balance)
-		assets = assets.Add(accountAssets)
-		debts = debts.Add(accountDebts)
+		accountAssets, accountDebts, err := statisticsAccountBalance(account.Type, balance)
+		if err != nil {
+			return 0, 0, err
+		}
+		assets, err = assets.AddChecked(accountAssets)
+		if err != nil {
+			return 0, 0, fmt.Errorf("statistics historical assets: %w", err)
+		}
+		debts, err = debts.AddChecked(accountDebts)
+		if err != nil {
+			return 0, 0, fmt.Errorf("statistics historical debts: %w", err)
+		}
 	}
-	return assets, debts
+	return assets, debts, nil
 }
 
 func moneyRatioPercentage(value, total money.Amount) float64 {
-	if total.Cents() == 0 {
-		return 0
+	percentage, err := moneyRatioPercentageChecked(value, total)
+	if err != nil {
+		return math.NaN()
 	}
-	return float64(value.Cents()) / float64(total.Cents()) * 100
+	return percentage
+}
+
+func moneyRatioPercentageChecked(value, total money.Amount) (float64, error) {
+	valueMinor, err := value.MinorUnits()
+	if err != nil {
+		return 0, err
+	}
+	totalMinor, err := total.MinorUnits()
+	if err != nil {
+		return 0, err
+	}
+	if totalMinor.Cents() == 0 {
+		return 0, nil
+	}
+	return float64(valueMinor.Cents()) / float64(totalMinor.Cents()) * 100, nil
 }
 
 func moneyChangePercentage(current, previous money.Amount) float64 {
-	return moneyRatioPercentage(current.Sub(previous), previous)
+	percentage, err := moneyChangePercentageChecked(current, previous)
+	if err != nil {
+		return math.NaN()
+	}
+	return percentage
+}
+
+func moneyChangePercentageChecked(current, previous money.Amount) (float64, error) {
+	change, err := current.SubChecked(previous)
+	if err != nil {
+		return 0, fmt.Errorf("statistics percentage change: %w", err)
+	}
+	return moneyRatioPercentageChecked(change, previous)
+}
+
+func statisticsAccountBalance(accountType string, balance money.Amount) (money.Amount, money.Amount, error) {
+	minor, err := balance.MinorUnits()
+	if err != nil {
+		return 0, 0, err
+	}
+	isDebt := IsDebtAccount(accountType)
+	if minor.Cents() < 0 {
+		minor = minor.Negate()
+		isDebt = !isDebt
+	}
+	absolute, err := money.FromMinor(minor)
+	if err != nil {
+		return 0, 0, err
+	}
+	if isDebt {
+		return 0, absolute, nil
+	}
+	return absolute, 0, nil
+}
+
+func loadStatisticsAccountBalances(db *gorm.DB, userID uint) ([]model.Account, error) {
+	var rows []struct {
+		model.Account
+		StoredInitialBalance money.ExactAmount
+		StoredCurrentBalance money.ExactAmount
+	}
+	if err := db.Unscoped().Model(&model.Account{}).
+		Select("accounts.*, accounts.initial_balance_cents AS stored_initial_balance, accounts.current_balance_cents AS stored_current_balance").
+		Where("user_id = ?", userID).
+		Order("created_at ASC, id ASC").
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	accounts := make([]model.Account, len(rows))
+	for index, row := range rows {
+		row.Account.InitialBalance = row.StoredInitialBalance.Amount()
+		row.Account.CurrentBalance = row.StoredCurrentBalance.Amount()
+		accounts[index] = row.Account
+	}
+	return accounts, nil
 }
 
 type statisticsRange struct {

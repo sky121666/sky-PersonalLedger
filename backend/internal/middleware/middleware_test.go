@@ -82,6 +82,28 @@ func TestCORSExactOriginList(t *testing.T) {
 	}
 }
 
+func TestCORSRestoreOperationHeaderForAllowedOrigin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(CORS("https://ledger.example.com"))
+	r.POST("/restore", func(c *gin.Context) { c.Status(http.StatusOK) })
+	for _, origin := range []string{"https://ledger.example.com", "https://untrusted.example.com"} {
+		req := httptest.NewRequest(http.MethodOptions, "/restore", nil)
+		req.Header.Set("Origin", origin)
+		req.Header.Set("Access-Control-Request-Method", "POST")
+		req.Header.Set("Access-Control-Request-Headers", "X-Restore-Operation-ID")
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, req)
+		if origin == "https://ledger.example.com" {
+			if res.Code != 204 || !strings.Contains(res.Header().Get("Access-Control-Allow-Headers"), "X-Restore-Operation-ID") {
+				t.Fatalf("restore header not allowed: status=%d headers=%v", res.Code, res.Header())
+			}
+		} else if res.Code != 403 {
+			t.Fatalf("expanded origin access: %d", res.Code)
+		}
+	}
+}
+
 func TestAuthWithAPITokenReturnsExpiredCodeForExpiredJWT(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	manager := ledgerjwt.NewManager("test-secret-with-enough-length", -1, 30)

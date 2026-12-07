@@ -11,6 +11,16 @@ const NON_SESSION_401_MESSAGES = new Map([
   ['/auth/status', '认证状态检查失败，请稍后重试']
 ])
 
+export class SessionUnavailableError extends Error {
+  readonly status?: number
+
+  constructor(status?: number) {
+    super('登录续期暂时不可用，请稍后重试')
+    this.name = 'SessionUnavailableError'
+    if (typeof status === 'number' && Number.isInteger(status) && status >= 100 && status <= 599) this.status = status
+  }
+}
+
 export interface TokenRefreshDecision {
   status?: number
   code?: number

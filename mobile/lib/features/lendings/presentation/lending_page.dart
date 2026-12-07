@@ -9,6 +9,7 @@ import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/idempotency_key.dart';
 import '../../accounts/data/account.dart';
 import '../../attachments/data/attachment_cleanup.dart';
 import '../../attachments/data/attachment_after_save_exception.dart';
@@ -1831,6 +1832,7 @@ class _LendingFormDialogState extends State<_LendingFormDialog> {
           remark: _remarkController.text.trim(),
           evidence: evidence,
           createTransaction: _accountId != null && _createTransaction,
+          idempotencyKey: newIdempotencyKey(),
         ),
         attachments: _attachments,
         pendingFiles: _pendingAttachmentFiles,

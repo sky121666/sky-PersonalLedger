@@ -58,6 +58,7 @@ func performBudgetHandlerRequest(handler *BudgetHandler, userID uint, method, ta
 	router.GET("/budgets/summary", withUser(handler.GetSummary))
 	router.PUT("/budgets/total", withUser(handler.SetTotal))
 	router.POST("/budgets/category", withUser(handler.SetCategory))
+	router.POST("/budgets/revisions", withUser(handler.SetRevision))
 	router.DELETE("/budgets/:id", withUser(handler.Delete))
 	request := httptest.NewRequest(method, target, bytes.NewBufferString(body))
 	if body != "" {

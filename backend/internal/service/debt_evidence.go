@@ -1,6 +1,8 @@
 package service
 
 import (
+	"math"
+
 	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/money"
 	"gorm.io/gorm"
@@ -11,8 +13,23 @@ type debtAccountEffect struct {
 }
 
 func debtLogEffect(log model.AccountLog) debtAccountEffect {
-	return debtAccountEffect{Balance: log.BalanceAfter.Sub(log.BalanceBefore), Unplanned: log.UnplannedDebtDelta,
+	// Backup callers retain the value-only adapter and reject invalid effects.
+	// The write/reversal path propagates the checked error directly below.
+	effect, err := debtLogEffectChecked(log)
+	if err != nil {
+		effect.Balance = money.Amount(math.NaN())
+	}
+	return effect
+}
+
+func debtLogEffectChecked(log model.AccountLog) (debtAccountEffect, error) {
+	balance, err := log.BalanceAfter.SubChecked(log.BalanceBefore)
+	effect := debtAccountEffect{Balance: balance, Unplanned: log.UnplannedDebtDelta,
 		Pending: log.UnappliedDelta, Principal: log.PrincipalPaidDelta, Review: log.UnclassifiedDelta}
+	if err != nil || !effect.valid() {
+		return effect, ErrDebtDependency
+	}
+	return effect, nil
 }
 
 func (e debtAccountEffect) negate() debtAccountEffect {
@@ -20,7 +37,12 @@ func (e debtAccountEffect) negate() debtAccountEffect {
 }
 
 func (e debtAccountEffect) valid() bool {
-	return e.Balance.IsValid() && e.Unplanned.IsValid() && e.Pending.IsValid() && e.Principal.IsValid() && e.Review.IsValid()
+	for _, value := range []money.Amount{e.Balance, e.Unplanned, e.Pending, e.Principal, e.Review} {
+		if _, err := value.MinorUnits(); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 func (e debtAccountEffect) equals(other debtAccountEffect) bool {
@@ -32,21 +54,33 @@ func (e debtAccountEffect) equals(other debtAccountEffect) bool {
 func expectedDebtEffects(op model.DebtOperation, parts []model.DebtAllocation,
 	transactions []model.Transaction, accounts map[string]model.Account) (map[string]debtAccountEffect, error) {
 	expected := make(map[string]debtAccountEffect)
+	if !validDebtMoney(op.Amount) {
+		return nil, ErrDebtDependency
+	}
 	var principal, interest, cash money.Amount
 	for _, part := range parts {
 		if part.UserID != op.UserID || part.OperationID != op.ID || part.ReversalOf != nil {
 			return nil, ErrDebtDependency
 		}
-		principal = principal.Add(part.PrincipalPaidDelta)
-		interest = interest.Add(part.InterestPaidDelta)
-		cash = cash.Add(part.CashInterest)
-		if !principal.IsValid() || !interest.IsValid() || !cash.IsValid() {
+		var err error
+		principal, err = sumDebtMoney(principal, part.PrincipalPaidDelta)
+		if err != nil {
+			return nil, ErrDebtDependency
+		}
+		interest, err = sumDebtMoney(interest, part.InterestPaidDelta)
+		if err != nil {
+			return nil, ErrDebtDependency
+		}
+		cash, err = sumDebtMoney(cash, part.CashInterest)
+		if err != nil {
 			return nil, ErrDebtDependency
 		}
 		switch op.Kind {
 		case "payment", "allocation":
-			if part.PrincipalDelta.Cents() != part.PrincipalPaidDelta.Negate().Cents() ||
-				part.InterestDelta.Cents() != part.InterestPaidDelta.Sub(part.CashInterest).Negate().Cents() ||
+			bookedInterest, err := part.InterestPaidDelta.SubChecked(part.CashInterest)
+			if err != nil || !part.PrincipalDelta.IsValid() || !part.InterestDelta.IsValid() ||
+				part.PrincipalDelta.Cents() != part.PrincipalPaidDelta.Negate().Cents() ||
+				part.InterestDelta.Cents() != bookedInterest.Negate().Cents() ||
 				!validDebtMoney(part.PrincipalPaidDelta) || !validDebtMoney(part.InterestPaidDelta) ||
 				!validDebtMoney(part.CashInterest) || part.CashInterest > part.InterestPaidDelta {
 				return nil, ErrDebtDependency
@@ -75,8 +109,12 @@ func expectedDebtEffects(op model.DebtOperation, parts []model.DebtAllocation,
 		if len(parts) != 1 {
 			return nil, ErrDebtDependency
 		}
+		total, err := sumDebtMoney(parts[0].PrincipalDelta, parts[0].InterestDelta)
+		if err != nil {
+			return nil, ErrDebtDependency
+		}
 		if op.AccountID != nil {
-			expected[*op.AccountID] = debtAccountEffect{Unplanned: parts[0].PrincipalDelta.Add(parts[0].InterestDelta).Negate()}
+			expected[*op.AccountID] = debtAccountEffect{Unplanned: total.Negate()}
 		}
 	case "interest_charge":
 		if len(parts) != 1 || op.Amount <= 0 {
@@ -112,12 +150,16 @@ func expectedDebtEffects(op model.DebtOperation, parts []model.DebtAllocation,
 			if op.SourceAccountID != nil && *op.AccountID == *op.SourceAccountID {
 				return nil, ErrDebtDependency
 			}
-			expected[*op.AccountID] = debtAccountEffect{Balance: op.Amount.Sub(cash).Negate(),
+			reduction, err := op.Amount.SubChecked(cash)
+			if err != nil || !validDebtMoney(reduction) {
+				return nil, ErrDebtDependency
+			}
+			expected[*op.AccountID] = debtAccountEffect{Balance: reduction.Negate(),
 				Unplanned: op.UnplannedPayment.Negate(), Pending: op.UnappliedAmount, Principal: principal}
 		}
 	case "allocation":
 		total, sumErr := sumDebtMoney(principal, interest, op.UnplannedPayment)
-		if op.AccountID == nil || op.PaymentID == nil || cash != 0 ||
+		if op.AccountID == nil || op.PaymentID == nil || cash != 0 || op.Amount <= 0 || !validDebtMoney(op.UnplannedPayment) ||
 			sumErr != nil || total.Cents() != op.Amount.Cents() {
 			return nil, ErrDebtDependency
 		}
@@ -147,8 +189,9 @@ func validateDebtEffects(op model.DebtOperation, parts []model.DebtAllocation, l
 	seen := make(map[string]bool)
 	for _, log := range logs {
 		want, ok := expected[log.AccountID]
-		if !ok || seen[log.AccountID] || log.UserID != op.UserID || log.DebtOperationID == nil ||
-			*log.DebtOperationID != op.ID || !debtLogEffect(log).equals(want) {
+		effect, err := debtLogEffectChecked(log)
+		if err != nil || !ok || seen[log.AccountID] || log.UserID != op.UserID || log.DebtOperationID == nil ||
+			*log.DebtOperationID != op.ID || !effect.equals(want) {
 			return ErrDebtDependency
 		}
 		seen[log.AccountID] = true

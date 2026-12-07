@@ -57,7 +57,8 @@ void main() {
       await _pumpPage(tester, repository);
 
       expect(find.text('资产概览'), findsNothing);
-      expect(find.text('净资产'), findsOneWidget);
+      expect(find.text('账户净值'), findsOneWidget);
+      expect(find.text('仅汇总账户资产与负债'), findsOneWidget);
       expect(find.text('手机钱包'), findsOneWidget);
       expect(find.text('住房贷款'), findsOneWidget);
       expect(find.text('资产账户'), findsNothing);

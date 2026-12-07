@@ -258,7 +258,7 @@ func TestAutoBackupRollsBackCurrentRunWhenLaterUserFails(t *testing.T) {
 		if callCount == 2 {
 			return nil, wantErr
 		}
-		return &FullBackupData{Version: "test"}, nil
+		return &FullBackupData{Version: currentBackupVersion}, nil
 	}
 	settings := validAutoBackupSettings("2026-07-12 03:00:00")
 
@@ -382,7 +382,7 @@ func TestAutoBackupManualAndScheduledTriggersAreSerialized(t *testing.T) {
 	scheduler, repos := newBackupSchedulerTestSubject(t)
 	createBackupSchedulerTestUser(t, repos, "admin")
 	scheduler.createBackup = func(uint) (*FullBackupData, error) {
-		return &FullBackupData{Version: "test"}, nil
+		return &FullBackupData{Version: currentBackupVersion}, nil
 	}
 
 	var active atomic.Int32

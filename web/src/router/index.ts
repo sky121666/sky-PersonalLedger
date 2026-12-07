@@ -7,49 +7,50 @@ const router = createRouter({
     {
       path: '/login',
       name: 'login',
-      component: () => import('@/views/LoginView.vue'),
+      component: () => import('@/modules/identity/pages/LoginPage.vue'),
       meta: { requiresAuth: false }
     },
     {
       path: '/setup',
       name: 'setup',
-      component: () => import('@/views/SetupView.vue'),
+      component: () => import('@/modules/identity/pages/SetupPage.vue'),
       meta: { requiresAuth: false }
     },
     {
       path: '/',
-      component: () => import('@/views/LayoutView.vue'),
+      component: () => import('@/app/workspace/WorkspaceLayout.vue'),
       meta: { requiresAuth: true },
       children: [
+        { path: 'inventory', name: 'inventory', component: () => import('@/modules/inventory/pages/InventoryPage.vue') },
         {
           path: '',
           name: 'home',
-          component: () => import('@/views/HomeView.vue')
+          component: () => import('@/app/workspace/HomePage.vue')
         },
         {
           path: 'transactions',
           name: 'transactions',
-          component: () => import('@/views/TransactionsView.vue')
+          component: () => import('@/modules/transactions/TransactionsPage.vue')
         },
         {
           path: 'statistics',
           name: 'statistics',
-          component: () => import('@/views/StatisticsView.vue')
+          component: () => import('@/modules/statistics/pages/StatisticsPage.vue')
         },
         {
           path: 'settings',
           name: 'settings',
-          component: () => import('@/views/SettingsView.vue')
+          component: () => import('@/modules/settings/pages/SettingsPage.vue')
         },
         {
           path: 'appearance',
           name: 'appearance',
-          component: () => import('@/views/AppearanceView.vue')
+          component: () => import('@/app/workspace/AppearancePage.vue')
         },
         {
           path: 'accounts',
           name: 'accounts',
-          component: () => import('@/views/AccountsView.vue')
+          component: () => import('@/modules/accounts/pages/AccountsPage.vue')
         },
         {
           path: 'debt',
@@ -59,62 +60,62 @@ const router = createRouter({
         {
           path: 'categories',
           name: 'categories',
-          component: () => import('@/views/CategoryView.vue')
+          component: () => import('@/modules/classification/pages/CategoryPage.vue')
         },
         {
           path: 'tags',
           name: 'tags',
-          component: () => import('@/views/TagView.vue')
+          component: () => import('@/modules/classification/pages/TagPage.vue')
         },
         {
           path: 'templates',
           name: 'templates',
-          component: () => import('@/views/TemplateView.vue')
+          component: () => import('@/modules/transactions/TemplatesPage.vue')
         },
         {
           path: 'budgets',
           name: 'budgets',
-          component: () => import('@/views/BudgetView.vue')
+          component: () => import('@/modules/budgets/pages/BudgetPage.vue')
         },
         {
           path: 'reminders',
           name: 'reminders',
-          component: () => import('@/views/DebtManagementView.vue')
+          component: () => import('@/modules/liabilities/pages/DebtManagementPage.vue')
         },
         {
           path: 'lendings',
           name: 'lendings',
-          component: () => import('@/views/LendingView.vue')
+          component: () => import('@/modules/liabilities/pages/LendingPage.vue')
         },
         {
           path: 'report',
           name: 'report',
-          component: () => import('@/views/ReportView.vue')
+          component: () => import('@/modules/statistics/pages/ReportPage.vue')
         },
         {
           path: 'family',
           name: 'family',
-          component: () => import('@/views/FamilyView.vue')
+          component: () => import('@/modules/family/pages/FamilyPage.vue')
         },
         {
           path: 'ai/settings',
           name: 'ai-settings',
-          component: () => import('@/views/AISettingsView.vue')
+          component: () => import('@/modules/ai/pages/AISettingsPage.vue')
         },
         {
           path: 'ai',
           name: 'ai',
-          component: () => import('@/views/AIView.vue')
+          component: () => import('@/modules/ai/pages/AIPage.vue')
         },
         {
           path: 'account-logs',
           name: 'account-logs',
-          component: () => import('@/views/AccountLogView.vue')
+          component: () => import('@/modules/accounts/pages/AccountLogPage.vue')
         },
         {
           path: 'account-logs/:id',
           name: 'account-log-detail',
-          component: () => import('@/views/AccountLogView.vue')
+          component: () => import('@/modules/accounts/pages/AccountLogPage.vue')
         }
       ]
     }
@@ -124,7 +125,7 @@ const router = createRouter({
 router.beforeEach(async (to) => {
   const authStore = useAuthStore()
 
-  if (authStore.initialized === null) {
+  if (authStore.initialized === null && !(to.path === '/login' && authStore.sessionUnavailable)) {
     await authStore.checkAuth()
   }
 
@@ -138,7 +139,9 @@ router.beforeEach(async (to) => {
   }
 
   if (to.meta.requiresAuth && !authStore.isLoggedIn) {
-    return '/login'
+    return authStore.sessionUnavailable
+      ? { path: '/login', query: { retry: to.fullPath } }
+      : '/login'
   }
   if (to.path === '/login' && authStore.isLoggedIn) {
     return '/'

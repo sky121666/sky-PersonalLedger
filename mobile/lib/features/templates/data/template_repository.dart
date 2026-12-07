@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/network/idempotency_key.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../transactions/data/transaction_models.dart';
 
@@ -45,9 +46,11 @@ class TemplateRepository {
   }
 
   Future<TransactionItem> apply(String id, ApplyTemplateRequest request) async {
+    final data = request.toJson();
+    data.putIfAbsent('idempotency_key', newIdempotencyKey);
     final result = await _apiClient.post<TransactionItem>(
       '/templates/$id/apply',
-      data: request.toJson(),
+      data: data,
       fromJsonT: (json) =>
           TransactionItem.fromJson(json as Map<String, dynamic>? ?? const {}),
     );
@@ -178,13 +181,20 @@ class QuickTemplateRequest {
 }
 
 class ApplyTemplateRequest {
-  const ApplyTemplateRequest({this.transactionDate, this.amount});
+  const ApplyTemplateRequest({
+    this.idempotencyKey,
+    this.transactionDate,
+    this.amount,
+  });
 
+  final String? idempotencyKey;
   final DateTime? transactionDate;
   final double? amount;
 
   Map<String, dynamic> toJson() {
     return {
+      if (idempotencyKey != null && idempotencyKey!.isNotEmpty)
+        'idempotency_key': idempotencyKey,
       if (transactionDate != null)
         'transaction_date': _formatDate(transactionDate!),
       if (amount != null) 'amount': amount,

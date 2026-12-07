@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createDebtJournal, isDebtWriteRejection } from './debtWriteJournal'
+import { createDebtJournal, isDebtWriteRejection } from '@/modules/liabilities'
 
 function storage() {
   const data = new Map<string, string>()

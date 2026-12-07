@@ -34,7 +34,7 @@ function modal(page: Page) {
 }
 
 async function closeModal(page: Page) {
-  await modal(page).locator('button').filter({ has: page.locator('svg.lucide-x') }).click()
+  await modal(page).locator('button[aria-label^="关闭"]').first().click()
   await expect(page.locator('.finance-layer, body > .fixed > .relative')).toHaveCount(0)
 }
 
@@ -58,23 +58,52 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '添加新账户', exact: true }).click()
       await page.getByPlaceholder('例如：招商银行', { exact: true }).fill(name)
       await modal(page).getByRole('button', { name: '保存卡片', exact: true }).click()
-      await expect(page.getByText(name, { exact: true })).toBeVisible()
-      await page.getByRole('button', { name: `编辑账户 ${name}`, exact: true }).click()
+      await expect(modal(page)).toHaveCount(0)
+      if (width < 768) {
+        await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+        const switcher = page.getByRole('dialog', { name: '切换账户', exact: true })
+        await switcher.getByRole('button', { name: new RegExp(name) }).first().click()
+        await expect(switcher).toHaveCount(0)
+      } else {
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(name) }).first().click()
+      }
+      await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible()
+      await page.getByRole('button', { name: `账户操作 ${name}`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '编辑', exact: true }).click()
       await page.getByPlaceholder('例如：招商银行', { exact: true }).fill(`${name}改`)
       await modal(page).getByRole('button', { name: '保存卡片', exact: true }).click()
-      await page.getByRole('button', { name: `归档账户 ${name}改`, exact: true }).click()
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '归档', exact: true }).click()
       await expect(page.getByText(`${name}改`, { exact: true })).toHaveCount(0)
       if (width < 768) {
-        const action = (await page.getByRole('button', { name: '查看归档账户', exact: true }).boundingBox())!
+        const action = (await page.getByRole('button', { name: '显示归档账户', exact: true }).boundingBox())!
         for (const close of await page.getByRole('button', { name: /^关闭提示：/ }).all()) {
           const box = await close.boundingBox()
           if (box) expect(box.x + box.width <= action.x || box.x >= action.x + action.width || box.y + box.height <= action.y || box.y >= action.y + action.height).toBe(true)
         }
       }
-      await page.getByRole('button', { name: '查看归档账户', exact: true }).click()
-      await page.getByRole('button', { name: `恢复账户 ${name}改`, exact: true }).click()
-      await page.getByRole('button', { name: '查看在用账户', exact: true }).click()
-      await page.getByRole('button', { name: `删除账户 ${name}改`, exact: true }).click()
+      await page.getByRole('button', { name: '显示归档账户', exact: true }).click()
+      if (width < 768) {
+        await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+        const switcher = page.getByRole('dialog', { name: '切换账户', exact: true })
+        await switcher.getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+        await expect(switcher).toHaveCount(0)
+      } else {
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+      }
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '恢复', exact: true }).click()
+      await page.getByRole('button', { name: '显示归档账户', exact: true }).click()
+      if (width < 768) {
+        await page.getByRole('button', { name: /^切换账户，当前/ }).click()
+        const switcher = page.getByRole('dialog', { name: '切换账户', exact: true })
+        await switcher.getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+        await expect(switcher).toHaveCount(0)
+      } else {
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+      }
+      await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
+      await page.getByRole('menuitem', { name: '删除', exact: true }).click()
       await modal(page).getByRole('button', { name: '销户', exact: true }).click()
       await expect(page.getByText(`${name}改`, { exact: true })).toHaveCount(0)
 
@@ -86,7 +115,7 @@ for (const width of [390, 1440]) {
       await page.getByPlaceholder('例如：餐饮、交通', { exact: true }).fill(`${name}改`)
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await page.getByRole('button', { name: `删除分类 ${name}改`, exact: true }).click()
-      await modal(page).getByRole('button', { name: '确认删除', exact: true }).click()
+      await modal(page).getByRole('button', { name: '确认', exact: true }).click()
       await expect(page.getByText(`${name}改`, { exact: true })).toHaveCount(0)
       await page.getByRole('button', { name: '收入', exact: true }).click()
       await expect(page.getByText('工资', { exact: true })).toBeVisible()
@@ -115,6 +144,7 @@ for (const width of [390, 1440]) {
       const categories = (await call('/categories')).list
       const food = categories.find((c: { name: string }) => c.name === '餐饮')
       await page.goto('/#/templates')
+      await page.reload()
       await page.getByRole('main').locator('header button').filter({ has: page.locator('svg.lucide-plus') }).click()
       await page.getByLabel('模板名称', { exact: true }).fill(name)
       await page.getByLabel('默认金额', { exact: true }).fill('20')
@@ -151,7 +181,7 @@ for (const width of [390, 1440]) {
       await expect(page.getByText('转出', { exact: true }).first()).toBeVisible()
       await fits(page)
       await page.goto('/#/report')
-      await expect(page.getByText('年度财务总结', { exact: true })).toBeVisible()
+      await expect(page.getByRole('heading', { name: '年度报告', exact: true })).toBeVisible()
       const downloading = page.waitForEvent('download')
       await page.locator('button').filter({ has: page.locator('svg.lucide-download') }).click()
       const download = await downloading
@@ -180,31 +210,32 @@ for (const width of [390, 1440]) {
       const member = (await call('/family/members')).find((m: { name: string }) => m.name === name)
       expect(member.relationship).toBe('已修改关系')
       await page.goto('/#/budgets')
-      await page.getByRole('button', { name: /^(修改|立即设置)$/ }).first().click()
-      await modal(page).getByRole('spinbutton').fill('10000')
+      await page.reload()
+      await page.locator('main').getByRole('button', { name: /^(修改|设置|立即设置)$/ }).first().click()
+      await modal(page).getByLabel('预算金额').fill('10000')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await expect(page.getByText('¥10,000', { exact: true }).first()).toBeVisible()
       await page.getByRole('button', { name: '添加成员预算', exact: true }).click()
-      await modal(page).getByRole('combobox').first().selectOption(member.id)
-      await modal(page).getByRole('spinbutton').fill('1200')
+      await modal(page).getByLabel('选择成员').selectOption(member.id)
+      await modal(page).getByLabel('预算金额').fill('1200')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await page.getByRole('button', { name: `编辑${name}的总预算`, exact: true }).click()
-      await modal(page).getByRole('spinbutton').fill('1500')
+      await modal(page).getByLabel('预算金额').fill('1500')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await expect(page.locator('.finance-layer')).toHaveCount(0)
       await page.getByRole('button', { name: `编辑${name}的总预算`, exact: true }).click()
-      await expect(modal(page).getByRole('spinbutton')).toHaveValue('1500')
+      await expect(modal(page).getByLabel('预算金额')).toHaveValue('1500')
       await page.getByRole('button', { name: '关闭编辑成员预算', exact: true }).click()
       await page.getByRole('button', { name: '添加分类预算', exact: true }).first().click()
-      await modal(page).getByRole('combobox').selectOption(category.id)
-      await modal(page).getByRole('spinbutton').fill('500')
+      await modal(page).getByLabel('选择分类').selectOption(category.id)
+      await modal(page).getByLabel('预算金额').fill('500')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await page.getByRole('button', { name: `编辑${category.name}预算`, exact: true }).click()
-      await modal(page).getByRole('spinbutton').fill('650')
+      await modal(page).getByLabel('预算金额').fill('650')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       await expect(page.locator('.finance-layer')).toHaveCount(0)
       await page.getByRole('button', { name: `编辑${category.name}预算`, exact: true }).click()
-      await expect(modal(page).getByRole('spinbutton')).toHaveValue('650')
+      await expect(modal(page).getByLabel('预算金额')).toHaveValue('650')
       await page.getByRole('button', { name: '关闭编辑分类预算', exact: true }).click()
       await fits(page)
       await page.goto('/#/family')
@@ -227,7 +258,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '其他', exact: true }).click()
       await page.getByPlaceholder('例如：房贷、花呗', { exact: true }).fill(name)
       await page.getByPlaceholder('1-31', { exact: true }).fill('20')
-      await page.getByPlaceholder('本金/额度', { exact: true }).fill('200')
+      await page.getByLabel('追踪起点本金', { exact: true }).fill('200')
       await page.getByPlaceholder('待还金额', { exact: true }).fill('200')
       await modal(page).getByRole('button', { name: '保存', exact: true }).click()
       const debt = page.locator('.group').filter({ hasText: name }).first()
@@ -235,7 +266,8 @@ for (const width of [390, 1440]) {
       await modal(page).getByRole('spinbutton').nth(0).fill('55')
       await modal(page).getByRole('spinbutton').nth(1).fill('50')
       await modal(page).getByRole('spinbutton').nth(2).fill('5')
-      await modal(page).getByRole('combobox').selectOption(account.id)
+      await modal(page).getByRole('combobox', { name: '还款账户', exact: true }).selectOption(account.id)
+      await modal(page).getByRole('combobox', { name: '本次本金消费口径', exact: true }).selectOption('repayment')
       await modal(page).getByRole('button', { name: '确认还款', exact: true }).click()
       await expect(page.getByText('还款记录成功，已同步到明细', { exact: true })).toBeVisible()
       expect((await call(`/accounts/${account.id}`)).current_balance).toBe(945)
@@ -290,16 +322,19 @@ for (const width of [390, 1440]) {
       const lending = await call('/lendings', 'POST', {
         type: 'borrow_in', contact_name: name, principal: 100,
         lend_date: '2026-10-14T08:30:00+08:00', create_transaction: false,
+        idempotency_key: crypto.randomUUID(),
       })
       const key = '11111111-1111-4111-8111-111111111111'
       const payload = { amount: 100, record_date: '2026-10-15T08:30', account_id: account.id, create_transaction: true }
       // Represent a pre-upgrade request that was committed but lost its response.
       await call(`/lendings/${lending.id}/repay`, 'POST', { ...payload, idempotency_key: key })
-      await page.evaluate(({ id, key, payload }) => {
+      const profile = await call('/auth/profile')
+      await page.evaluate(({ id, key, payload, userId }) => {
         sessionStorage.setItem(`personal-ledger:pending-repayment:v1:lending:${id}`, JSON.stringify({
           version: 1, kind: 'lending', targetId: id, key, payload, attempt: 1,
+          owner: { origin: window.location.origin, apiBase: '/api/v1', userId },
         }))
-      }, { id: lending.id, key, payload })
+      }, { id: lending.id, key, payload, userId: profile.id })
       await page.goto('/#/lendings')
       await page.getByRole('button', { name: '确认上次还款结果', exact: true }).click()
       const date = modal(page).locator('input[type=datetime-local]')
@@ -375,7 +410,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '生成预览', exact: true }).click()
       await expect(page.getByText('可导入', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: '确认导入 1 条', exact: true }).click()
-      await expect(page.getByText('已导入 1 条；会话到期前可原子撤销。', { exact: true })).toBeVisible()
+      await expect(page.getByText('已导入 1 条。撤销会移除本批导入的全部记录，不能只撤销其中几条。', { exact: true })).toBeVisible()
       expect((await call(`/accounts/${account.id}`)).current_balance).toBe(487.5)
       await page.getByRole('button', { name: '撤销本次导入', exact: true }).click()
       await expect(page.getByText('已撤销 1 条，本次导入未再影响账本。', { exact: true })).toBeVisible()
@@ -390,7 +425,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '恢复备份', exact: true }).click()
       await modal(page).locator('input[type=file]').setInputFiles(file)
       await page.getByRole('button', { name: '开始恢复', exact: true }).click()
-      await expect(page.getByText('恢复成功', { exact: true })).toBeVisible()
+      await expect(page.getByText('恢复完成', { exact: true })).toBeVisible()
       // Restore changes auth revision, so use a newly authenticated API session.
       const restored = await api(request)
       expect((await restored(`/accounts/${account.id}`)).name).toBe(name)
@@ -400,7 +435,7 @@ for (const width of [390, 1440]) {
       await page.goto('/#/settings')
       await page.getByRole('button', { name: '安全入口', exact: true }).click()
       const generate = modal(page).getByTitle('生成随机路径', { exact: true })
-      const notices = page.getByRole('button', { name: '关闭提示：已生成随机路径，保存后生效', exact: true })
+      const notices = page.locator('button[aria-label="关闭提示：已生成随机路径，保存后生效"]')
       for (let count = 1; count <= 2; count++) {
         await generate.click()
         await expect(notices).toHaveCount(count)
@@ -409,7 +444,7 @@ for (const width of [390, 1440]) {
         button.parentElement!.getAnimations().some(animation => animation.playState === 'running'),
       ))).toBe(false)
       await expect(notices).toHaveCount(2)
-      const close = modal(page).locator('button').filter({ has: page.locator('svg.lucide-x') })
+      const close = modal(page).getByRole('button', { name: '关闭安全入口', exact: true })
       // Check hit testing while both notices remain visible, without letting
       // locator retries hide an interception by waiting for toast expiry.
       const target = await close.evaluate(button => {
@@ -432,13 +467,15 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '编辑个人信息', exact: true }).click()
       await page.getByPlaceholder('输入昵称', { exact: true }).fill('界面验证用户')
       await modal(page).getByRole('button', { name: /保存/ }).click()
-      await expect(page.getByRole('heading', { name: '界面验证用户', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '编辑个人信息', exact: true }).getByText('界面验证用户', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: '外观设置', exact: true }).click()
       await page.getByRole('button', { name: '深色', exact: true }).click()
+      await page.getByRole('button', { name: '应用外观', exact: true }).click()
       await expect(page.locator('html')).toHaveClass(/dark/)
       await page.reload()
       await expect(page.locator('html')).toHaveClass(/dark/)
       await page.getByRole('button', { name: '浅色', exact: true }).click()
+      await page.getByRole('button', { name: '应用外观', exact: true }).click()
       await page.getByRole('button', { name: '返回设置', exact: true }).click()
       await expect(page.locator('html')).not.toHaveClass(/dark/)
       for (const title of ['通知设置', '修改密码', '安全入口', 'API Token', '自动备份']) {

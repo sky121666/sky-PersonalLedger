@@ -1,10 +1,10 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { authApi } from '@/api/auth'
+import { authApi } from '@/platform/session/api'
 import { useAuthStore } from './auth'
 
-vi.mock('@/api/auth', () => ({
+vi.mock('@/platform/session/api', () => ({
   authApi: {
     getStatus: vi.fn(),
     login: vi.fn(),
@@ -71,13 +71,76 @@ describe('auth store session cleanup', () => {
 
   it('keeps the browser logged out when no refresh cookie can restore a session', async () => {
     vi.mocked(authApi.getStatus).mockResolvedValue({ initialized: true })
-    vi.mocked(authApi.refresh).mockRejectedValue(new Error('no cookie'))
+    vi.mocked(authApi.refresh).mockRejectedValue(Object.assign(new Error('no cookie'), { status: 401 }))
     const store = useAuthStore()
 
     await store.checkAuth()
 
     expect(store.accessToken).toBeNull()
     expect(store.isLoggedIn).toBe(false)
+  })
+})
+
+describe('temporary session recovery failures', () => {
+  beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks() })
+
+  it.each([503, 502, 429, undefined])('preserves session identity on a temporary refresh failure (%s)', async status => {
+    const store = useAuthStore()
+    store.accessToken = 'expired-access'
+    const generation = store.sessionGeneration
+    const expired = vi.fn()
+    vi.mocked(authApi.refresh).mockRejectedValue(Object.assign(new Error('private transport details'), { status }))
+
+    await expect(store.refresh(false, expired)).rejects.toThrow('登录续期暂时不可用')
+
+    expect(store.accessToken).toBe('expired-access')
+    expect(store.sessionGeneration).toBe(generation)
+    expect(expired).not.toHaveBeenCalled()
+    expect(store.sessionUnavailable).toBe(true)
+    vi.mocked(authApi.refresh).mockResolvedValue({ access_token: 'recovered-access', expires_in: 900 })
+    await expect(store.refresh()).resolves.toBe(true)
+    expect(store.accessToken).toBe('recovered-access')
+    expect(store.sessionUnavailable).toBe(false)
+  })
+
+  it.each([401, 403])('still clears an explicitly rejected refresh (%s)', async status => {
+    const store = useAuthStore()
+    store.accessToken = 'rejected-access'
+    const expired = vi.fn()
+    vi.mocked(authApi.refresh).mockRejectedValue(Object.assign(new Error('rejected'), { status }))
+    await expect(store.refresh(false, expired)).resolves.toBe(false)
+    expect(store.isLoggedIn).toBe(false)
+    expect(expired).toHaveBeenCalledOnce()
+    expect(store.sessionUnavailable).toBe(false)
+  })
+
+  it('lets a failed cold-start recovery be retried without requiring a password', async () => {
+    const store = useAuthStore()
+    vi.mocked(authApi.getStatus).mockResolvedValue({ initialized: true })
+    vi.mocked(authApi.refresh).mockRejectedValue(Object.assign(new Error('unavailable'), { status: 503 }))
+    await store.checkAuth()
+    expect(store.initialized).toBe(true)
+    expect(store.isLoggedIn).toBe(false)
+    expect(store.sessionUnavailable).toBe(true)
+
+    vi.mocked(authApi.refresh).mockResolvedValue({ access_token: 'restored-access', expires_in: 900 })
+    await store.checkAuth()
+    expect(store.accessToken).toBe('restored-access')
+    expect(store.sessionUnavailable).toBe(false)
+  })
+
+  it('does not mark a newer login unavailable after a late 503', async () => {
+    let reject!: (error: unknown) => void
+    vi.mocked(authApi.refresh).mockReturnValue(new Promise((_, no) => { reject = no }))
+    vi.mocked(authApi.login).mockResolvedValue({ access_token: 'new-login', expires_in: 900 })
+    const store = useAuthStore()
+    store.accessToken = 'old-login'
+    const refreshing = store.refresh()
+    await store.login('synthetic-password')
+    reject(Object.assign(new Error('unavailable'), { status: 503 }))
+    await expect(refreshing).resolves.toBe(false)
+    expect(store.accessToken).toBe('new-login')
+    expect(store.sessionUnavailable).toBe(false)
   })
 })
 

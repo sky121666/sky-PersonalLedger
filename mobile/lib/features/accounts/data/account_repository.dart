@@ -1,4 +1,5 @@
 import '../../../core/network/api_client.dart';
+import '../../../core/network/api_exception.dart';
 import 'account.dart';
 
 class AccountRepository {
@@ -41,7 +42,10 @@ class AccountRepository {
       fromJsonT: (json) =>
           Account.fromJson((json as Map).cast<String, dynamic>()),
     );
-    return result!;
+    if (result == null || result.id.trim().isEmpty) {
+      throw const ApiException(message: '账户创建响应缺少账户 ID，请使用原请求确认结果');
+    }
+    return result;
   }
 
   /// 更新账户基础信息。

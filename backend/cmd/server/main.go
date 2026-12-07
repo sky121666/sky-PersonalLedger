@@ -613,6 +613,7 @@ func setupStaticFiles(r *gin.Engine, webPath string, systemService *service.Syst
 
 	const cookieName = "entry_verified"
 	const cookieMaxAge = 86400 * 30 // 30 days
+	immutableAssets := immutableWebAssets(webPath)
 
 	// Helper function to check entry path access
 	checkEntryAccess := func(c *gin.Context) bool {
@@ -651,7 +652,7 @@ func setupStaticFiles(r *gin.Engine, webPath string, systemService *service.Syst
 		if !checkEntryAccess(c) {
 			return
 		}
-		serveStaticFile(c, filepath.Join(webPath, "assets"), c.Param("filepath"))
+		serveStaticFile(c, filepath.Join(webPath, "assets"), c.Param("filepath"), immutableAssets)
 	})
 
 	// Serve static files in root (favicon.svg, manifest.json, etc.)
@@ -659,12 +660,12 @@ func setupStaticFiles(r *gin.Engine, webPath string, systemService *service.Syst
 		if !checkEntryAccess(c) {
 			return
 		}
-		c.File(filepath.Join(webPath, "favicon.svg"))
+		serveRevalidatedFile(c, filepath.Join(webPath, "favicon.svg"))
 	})
 
 	r.GET("/manifest.json", func(c *gin.Context) {
 		// manifest.json 公开访问 - 只包含应用名称/图标，无敏感信息
-		c.File(filepath.Join(webPath, "manifest.json"))
+		serveRevalidatedFile(c, filepath.Join(webPath, "manifest.json"))
 	})
 
 	// Serve index.html for SPA routing (protected)
@@ -682,7 +683,7 @@ func setupStaticFiles(r *gin.Engine, webPath string, systemService *service.Syst
 		}
 
 		// For SPA, serve index.html
-		c.File(filepath.Join(webPath, "index.html"))
+		serveRevalidatedFile(c, filepath.Join(webPath, "index.html"))
 	})
 }
 
@@ -692,7 +693,7 @@ func entryAccessCookieValue(secret string, entryPath string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-func serveStaticFile(c *gin.Context, rootPath string, requestPath string) {
+func serveStaticFile(c *gin.Context, rootPath string, requestPath string, immutableAssets map[string]bool) {
 	cleanPath := filepath.Clean(strings.TrimPrefix(requestPath, "/"))
 	if cleanPath == "." ||
 		cleanPath == ".." ||
@@ -721,5 +722,11 @@ func serveStaticFile(c *gin.Context, rootPath string, requestPath string) {
 		return
 	}
 
-	c.File(fullPath)
+	// A filename pattern alone cannot prove that an asset is content-addressed.
+	if immutableAssets[filepath.ToSlash(cleanPath)] {
+		c.Header("Cache-Control", "private, max-age=31536000, immutable")
+		c.File(fullPath)
+		return
+	}
+	serveRevalidatedFile(c, fullPath)
 }

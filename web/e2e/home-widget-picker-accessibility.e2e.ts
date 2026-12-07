@@ -1,25 +1,23 @@
+import { financeFixture } from './fixtures/financeApp'
+import { openHomeCanvas } from './homeCanvas'
 import { expect, test } from '@playwright/test'
+
+test.beforeEach(async ({ page }) => {
+  await financeFixture(page, 'top', { clock: false, contextRoutes: true, navigation: false })
+})
 
 for (const dark of [false, true]) {
   test(`account picker keeps readable metadata and predictable Tab focus in ${dark ? 'dark' : 'light'} theme`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: 390, height: 844 })
-    const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
-    const status = await page.request.get('/api/v1/auth/status')
-    if (!(await status.json()).data?.initialized) {
-      expect((await page.request.post('/api/v1/auth/init', { data: { password } })).ok()).toBeTruthy()
-    }
     await page.route(/\/api\/v1\/accounts(?:\?|$)/, route => route.fulfill({ json: { code: 0, data: {
       list: Array.from({ length: 40 }, (_, index) => ({
         id: `contrast-bank-${index}`, name: `合成银行卡 ${index}`, type: 'bank_card', icon: 'wallet', color: '#007AFF',
         current_balance: 800, initial_balance: 800, total_paid: 0, is_archived: false, sort_order: 0,
       })), total_assets: 32000, total_liabilities: 0, net_assets: 32000,
     } } }))
-    await page.goto('/#/login')
-    await page.getByLabel('密码', { exact: true }).fill(password)
-    await page.getByRole('button', { name: '解锁', exact: true }).click()
-    await expect(page).toHaveURL(/\/#\/$/)
+    await page.goto('/#/')
     await page.locator('html').evaluate((el, enabled) => el.classList.toggle('dark', enabled), dark)
-    await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+    await openHomeCanvas(page)
     await page.getByRole('button', { name: '添加小组件', exact: true }).click()
     const gallery = page.getByRole('dialog', { name: '组件画廊' })
     await gallery.getByRole('button', { name: '预览指定账户', exact: true }).click()
@@ -72,12 +70,27 @@ for (const dark of [false, true]) {
   })
 }
 
+test('account picker moves focus to completion without wrapping in the home editor', async ({ page }) => {
+  await page.goto('/#/')
+  await page.getByRole('button', { name: '首页卡片', exact: true }).click()
+  const editor = page.getByRole('dialog', { name: '首页卡片', exact: true })
+  await editor.getByRole('button', { name: '添加指定账户', exact: true }).click()
+  const trigger = editor.getByRole('button', { name: '组件关联账户', exact: true })
+  await trigger.click()
+  await editor.getByRole('combobox', { name: '搜索账户', exact: true }).press('Tab')
+  await expect(editor.getByRole('button', { name: '完成', exact: true })).toBeFocused()
+  await expect(editor.getByRole('combobox', { name: '搜索账户', exact: true })).toHaveCount(0)
+  await trigger.click()
+  await editor.getByRole('combobox', { name: '搜索账户', exact: true }).press('Shift+Tab')
+  await expect(trigger).toBeFocused()
+  await expect(editor.getByRole('combobox', { name: '搜索账户', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(editor).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(editor).toHaveCount(0)
+})
+
 test('optional cards distinguish outstanding balances, report states, empty results and outages', async ({ page }) => {
-  const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
-  const status = await page.request.get('/api/v1/auth/status')
-  if (!(await status.json()).data?.initialized) {
-    expect((await page.request.post('/api/v1/auth/init', { data: { password } })).ok()).toBeTruthy()
-  }
   let phase = 'populated'
   let reportStatus = 'running'
   const month = '2026-10'
@@ -99,13 +112,11 @@ test('optional cards distinguish outstanding balances, report states, empty resu
       provider_id: 'synthetic', provider_name: '合成提供商', model: 'synthetic', prompt_version: '1',
       created_at: `${month}-21`, updated_at: `${month}-21`,
     }] } }))
-  await page.goto('/#/login')
-  await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '解锁', exact: true }).click()
-  await expect(page).toHaveURL(/\/#\/$/)
+  await page.goto('/#/')
+  await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeEnabled()
   const writes: string[] = []
   page.on('request', request => { if (request.url().includes('/api/v1/') && request.method() !== 'GET') writes.push(request.url()) })
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
   await page.getByRole('button', { name: '添加小组件', exact: true }).click()
   const gallery = page.getByRole('dialog', { name: '组件画廊' })
   for (const title of ['借贷往来', '家庭支出', 'AI 分析']) {

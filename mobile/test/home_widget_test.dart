@@ -12,6 +12,105 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('HomePage', () {
+    test('首页预算摘要未知额度保留 null，实际消费保留', () {
+      final summary = BudgetSummary.fromJson({
+        'total_amount': null,
+        'total_spent': 321,
+        'percentage': null,
+        'daily_available': null,
+        'days_remaining': 10,
+        'scope_basis': 'unknown',
+        'over_budget_categories': [],
+      });
+      expect(summary.totalAmount, isNull);
+      expect(summary.percentage, isNull);
+      expect(summary.dailyAvailable, isNull);
+      expect(summary.remainingAmount, isNull);
+      expect(summary.totalSpent, 321);
+    });
+
+    for (final basis in ['unknown', 'inactive', 'current_settings_trial']) {
+      testWidgets('首页预算摘要按 $basis 展示口径而非零额度', (tester) async {
+        final known = basis == 'current_settings_trial';
+        final summary = BudgetSummary.fromJson({
+          'total_amount': known ? 1000 : null,
+          'total_spent': 321,
+          'percentage': known ? 32.1 : null,
+          'daily_available': known ? 67.9 : null,
+          'days_remaining': 10,
+          'scope_basis': basis,
+          'over_budget_categories': [],
+        });
+        await _pumpPage(
+          tester,
+          _FakeHomeRepository(summaries: [_summary(budgetSummary: summary)]),
+        );
+        final card = find.byKey(const ValueKey('home-budget-summary-card'));
+        await tester.scrollUntilVisible(
+          card,
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        final label = switch (basis) {
+          'inactive' => '已停用',
+          'current_settings_trial' => '按当前额度试算',
+          _ => '额度未知',
+        };
+        expect(
+          find.descendant(of: card, matching: find.textContaining(label)),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(of: card, matching: find.textContaining('¥321.00')),
+          findsWidgets,
+        );
+        expect(
+          find.descendant(of: card, matching: find.text('¥0.00')),
+          findsNothing,
+        );
+      });
+    }
+
+    testWidgets('最近付款全额与消费贡献明确分开显示', (tester) async {
+      final repository = _FakeHomeRepository(
+        summaries: [
+          _summary(
+            recentTransactions: [
+              TransactionItem(
+                id: 'mixed-payment',
+                type: TransactionType.expense,
+                amount: 1020,
+                accountId: 'account-1',
+                transactionDate: DateTime(2026, 11, 3),
+                source: 'reminder',
+                reminderId: 'r1',
+                spendingPolicyVersion: 1,
+                spendingAmount: 20,
+              ),
+            ],
+          ),
+        ],
+      );
+      await _pumpPage(tester, repository);
+      final row = find.byKey(const ValueKey('home-transaction-mixed-payment'));
+      await tester.scrollUntilVisible(
+        row,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('-¥1,020.00')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: row,
+          matching: find.text('实际付款 ¥1,020.00 · 计入消费 ¥20.00'),
+        ),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('首页数据加载失败时展示错误并可重试', (tester) async {
       final repository = _FakeHomeRepository()..summaryErrors = 1;
       await _pumpPage(tester, repository);
@@ -23,7 +122,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.summaryCalls, 2);
-      expect(find.text('资产概览'), findsOneWidget);
+      expect(find.text('账户概览'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.text('现金'),
         300,
@@ -108,7 +207,7 @@ void main() {
       );
       await _pumpPage(tester, repository);
 
-      expect(find.text('资产概览'), findsOneWidget);
+      expect(find.text('账户概览'), findsOneWidget);
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('home-family-summary-unavailable')),
         300,
@@ -495,6 +594,7 @@ HomeSummary _summary({
   double netAssets = 1280,
   List<Account>? accounts,
   bool emptyBudget = false,
+  BudgetSummary? budgetSummary,
   double familyExpense = 0,
   bool familySummaryUnavailable = false,
   List<TransactionItem>? recentTransactions,
@@ -525,14 +625,16 @@ HomeSummary _summary({
       balance: emptyBudget ? 0 : 600,
       transactionCount: emptyBudget ? 0 : 5,
     ),
-    budgetSummary: BudgetSummary(
-      totalAmount: emptyBudget ? 0 : 3000,
-      totalSpent: emptyBudget ? 0 : 1200,
-      percentage: emptyBudget ? 0 : 40,
-      dailyAvailable: emptyBudget ? 0 : 90,
-      daysRemaining: emptyBudget ? 0 : 20,
-      overBudgetCategories: const [],
-    ),
+    budgetSummary:
+        budgetSummary ??
+        BudgetSummary(
+          totalAmount: emptyBudget ? 0 : 3000,
+          totalSpent: emptyBudget ? 0 : 1200,
+          percentage: emptyBudget ? 0 : 40,
+          dailyAvailable: emptyBudget ? 0 : 90,
+          daysRemaining: emptyBudget ? 0 : 20,
+          overBudgetCategories: const [],
+        ),
     trend: emptyBudget
         ? const TrendResponse(items: [], totalIncome: 0, totalExpense: 0)
         : const TrendResponse(

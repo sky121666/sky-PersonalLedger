@@ -100,6 +100,10 @@ func (h *LendingHandler) Delete(c *gin.Context) {
 	id := c.Param("id")
 
 	if err := h.service.Delete(id, userID); err != nil {
+		if errors.Is(err, service.ErrLendingHasBalance) {
+			response.Error(c, http.StatusConflict, 40900, "借贷仍有未结清余额，暂不能删除；请先核对并结清。删除不会自动回冲历史流水。")
+			return
+		}
 		if errors.Is(err, service.ErrLendingNotFound) {
 			response.NotFound(c, "lending not found")
 			return
@@ -170,7 +174,9 @@ func handleLendingRequestError(c *gin.Context, err error) bool {
 	switch {
 	case errors.Is(err, service.ErrManagedDebt):
 		debtResponseError(c, err)
-	case errors.Is(err, service.ErrIdempotencyConflict):
+	case errors.Is(err, service.ErrCreationRequestUnavailable):
+		response.Error(c, http.StatusConflict, 40913, err.Error())
+	case errors.Is(err, service.ErrIdempotencyConflict), errors.Is(err, service.ErrTransactionIdempotencyConflict):
 		response.Error(c, http.StatusConflict, 40903, err.Error())
 	case errors.Is(err, service.ErrInvalidIdempotencyKey):
 		response.BadRequest(c, err.Error())

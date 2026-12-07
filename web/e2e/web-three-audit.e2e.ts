@@ -22,6 +22,7 @@ async function fixtures(page: Page) {
   }
   const reads: Record<string, unknown> = {
     '/auth/status': { initialized: true },
+    '/auth/profile': { id: 1, username: 'audit-fixture', nickname: '', avatar: '', bio: '' },
     '/accounts': {
       list: [{
         id: 'managed-credit', name: '分期账户', type: 'credit', debt_tracking_mode: 'managed',
@@ -74,7 +75,7 @@ async function fixtures(page: Page) {
 }
 
 function editDialog(page: Page) {
-  return page.getByRole('heading', { name: '编辑记录', exact: true }).locator('../..')
+  return page.getByRole('dialog', { name: '编辑记录', exact: true })
 }
 
 function file(name: string) {
@@ -116,7 +117,7 @@ for (const width of [390, 1440]) {
       expect(state.updates[0]).not.toHaveProperty('principal')
       expect(state.updates[0]).not.toHaveProperty('lend_date')
       await page.getByRole('button', { name: '记一笔借出', exact: true }).click()
-      const create = page.getByRole('heading', { name: '记一笔借出', exact: true }).locator('../..')
+      const create = page.getByRole('dialog', { name: '记一笔借出', exact: true })
       await expect(create.getByLabel('借贷本金', { exact: true })).toBeEditable()
       await expect(create.getByLabel('借贷发生日期', { exact: true })).toBeEditable()
       await create.getByPlaceholder('对方姓名').fill('新增借款人')
@@ -146,7 +147,7 @@ for (const width of [390, 1440]) {
       await page.goto('/#/lendings')
       await page.getByRole('button', { name: '编辑借款 审计借款人' }).click()
       const dialog = editDialog(page)
-      const input = dialog.getByLabel('上传凭证附件')
+      const input = dialog.locator('input[type="file"][aria-label="上传凭证附件"]')
       await input.setInputFiles([file('first.txt'), file('failed.txt'), file('last.txt')])
       await expect.poll(() => uploaded).toEqual(['first.txt', 'failed.txt'])
       await expect(dialog.getByText('first.txt', { exact: true })).toBeVisible()

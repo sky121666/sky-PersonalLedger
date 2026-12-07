@@ -12,6 +12,25 @@ import (
 
 const currentBackupVersion = "2.4"
 const managedDebtBackupVersion = "2.5"
+const importDedupBackupVersion = "2.8"
+const creationIntentBackupVersion = "2.9"
+
+func hasBackupImportEvidence(version string) bool {
+	return version == importDedupBackupVersion || version == creationIntentBackupVersion || hasBackupSpendingEvidence(version)
+}
+
+// 2.8 preserves the original import evidence on every transaction, including
+// tombstones. Inventory remains optional: omission must not clear the target.
+type backupV28 struct {
+	backupV25
+	Transactions []backupImportTransaction `json:"transactions"`
+	*inventoryBackupData
+}
+
+type backupV26 struct {
+	backupV25
+	inventoryBackupData
+}
 
 type backupV25 struct {
 	backupV24
@@ -66,7 +85,16 @@ func (d *backupDeletedAt) UnmarshalJSON(data []byte) error {
 // All current producers (HTTP exports and scheduled backups) marshal this same
 // service value. Legacy values retain their original model JSON representation.
 func (b FullBackupData) MarshalJSON() ([]byte, error) {
-	if b.Version != currentBackupVersion && b.Version != managedDebtBackupVersion {
+	if !supportedBackupVersion(b.Version) {
+		return nil, invalidBackupJSON(fmt.Errorf("unsupported backup version"))
+	}
+	if err := validateBackup211Facts(&b); err != nil {
+		return nil, err
+	}
+	if err := validateBackupSpending(&b); err != nil {
+		return nil, err
+	}
+	if b.Version != currentBackupVersion && b.Version != managedDebtBackupVersion && !isInventoryBackupVersion(b.Version) && !hasBackupImportEvidence(b.Version) {
 		type legacy FullBackupData
 		return json.Marshal(legacy(b))
 	}
@@ -89,6 +117,37 @@ func (b FullBackupData) MarshalJSON() ([]byte, error) {
 	wire.AIReports = mapBackupSlice(b.AIReports, encodeBackupAIReport)
 	wire.AccountLogs = mapBackupSlice(b.AccountLogs, encodeBackupAccountLog)
 	wire.NotificationLogs = mapBackupSlice(b.NotificationLogs, encodeBackupNotificationLog)
+	if hasBackupImportEvidence(b.Version) {
+		if err := validateBackupImportFingerprints(&b); err != nil {
+			return nil, err
+		}
+		all := backupV28{
+			backupV25:    backupV25{backupV24: wire, DebtPlans: nonNilDebtSlice(b.DebtPlans), DebtOperations: nonNilDebtSlice(b.DebtOperations), DebtAllocations: nonNilDebtSlice(b.DebtAllocations)},
+			Transactions: mapBackupSlice(b.Transactions, encodeBackupImportTransaction), inventoryBackupData: b.Inventory,
+		}
+		if hasBackupSpendingEvidence(b.Version) {
+			spending := backupV210{
+				backupV28: all, Transactions: mapBackupSlice(b.Transactions, encodeBackupSpendingTransaction),
+				Reminders:         mapBackupSlice(b.Reminders, encodeBackupSpendingReminder),
+				RepaymentRequests: nonNilDebtSlice(b.RepaymentRequests), RepaymentRequestCount: len(b.RepaymentRequests),
+			}
+			if b.Version == budgetNetBackupVersion {
+				return json.Marshal(backupV211{
+					backupV210:        spending,
+					BudgetRevisions:   nonNilDebtSlice(mapBackupSlice(b.BudgetRevisions, encodeBackupBudgetRevision)),
+					NetWorthDecisions: nonNilDebtSlice(mapBackupSlice(b.NetWorthDecisions, encodeBackupNetWorthDecision)),
+				})
+			}
+			return json.Marshal(spending)
+		}
+		return json.Marshal(all)
+	}
+	if isInventoryBackupVersion(b.Version) {
+		if b.Inventory == nil {
+			return nil, invalidBackupJSON(fmt.Errorf("inventory backup is required"))
+		}
+		return json.Marshal(backupV26{backupV25: backupV25{backupV24: wire, DebtPlans: nonNilDebtSlice(b.DebtPlans), DebtOperations: nonNilDebtSlice(b.DebtOperations), DebtAllocations: nonNilDebtSlice(b.DebtAllocations)}, inventoryBackupData: *b.Inventory})
+	}
 	if b.Version == managedDebtBackupVersion {
 		return json.Marshal(backupV25{backupV24: wire,
 			DebtPlans: nonNilDebtSlice(b.DebtPlans), DebtOperations: nonNilDebtSlice(b.DebtOperations),
@@ -107,20 +166,24 @@ func nonNilDebtSlice[T any](rows []T) []T {
 func (b *FullBackupData) UnmarshalJSON(data []byte) error {
 	// Restore runs streaming preflight before this allocation. This method also
 	// supports decoding exported service values without changing business models.
+	if _, err := preflightBackupJSON(data); err != nil {
+		return err
+	}
 	var version struct {
-		Version         string          `json:"version"`
-		DebtPlans       json.RawMessage `json:"debt_plans"`
-		DebtOperations  json.RawMessage `json:"debt_operations"`
-		DebtAllocations json.RawMessage `json:"debt_allocations"`
+		Version              string          `json:"version"`
+		DebtPlans            json.RawMessage `json:"debt_plans"`
+		DebtOperations       json.RawMessage `json:"debt_operations"`
+		DebtAllocations      json.RawMessage `json:"debt_allocations"`
+		InventoryInitialized json.RawMessage `json:"inventory_initialized"`
 	}
 	if err := json.Unmarshal(data, &version); err != nil {
 		return err
 	}
-	if version.Version != managedDebtBackupVersion &&
+	if version.Version != managedDebtBackupVersion && !isInventoryBackupVersion(version.Version) && !hasBackupImportEvidence(version.Version) &&
 		(len(version.DebtPlans) != 0 || len(version.DebtOperations) != 0 || len(version.DebtAllocations) != 0) {
 		return invalidBackupJSON(fmt.Errorf("legacy backup cannot contain debt evidence"))
 	}
-	if version.Version != currentBackupVersion && version.Version != managedDebtBackupVersion {
+	if version.Version != currentBackupVersion && version.Version != managedDebtBackupVersion && !isInventoryBackupVersion(version.Version) && !hasBackupImportEvidence(version.Version) {
 		type legacy FullBackupData
 		var decoded legacy
 		if err := json.Unmarshal(data, &decoded); err != nil {
@@ -131,7 +194,57 @@ func (b *FullBackupData) UnmarshalJSON(data []byte) error {
 	}
 	var wire backupV24
 	var debt backupV25
-	if version.Version == managedDebtBackupVersion {
+	var inventory *inventoryBackupData
+	var importTransactions []backupImportTransaction
+	var spendingTransactions []backupSpendingTransaction
+	var spendingReminders []backupSpendingReminder
+	var budgetRevisions []backupBudgetRevision
+	var netWorthDecisions []backupNetWorthDecision
+	if hasBackupSpendingEvidence(version.Version) {
+		all := backupV210{backupV28: backupV28{inventoryBackupData: &inventoryBackupData{}}}
+		if version.Version == budgetNetBackupVersion {
+			facts := backupV211{backupV210: all}
+			if err := json.Unmarshal(data, &facts); err != nil {
+				return err
+			}
+			all = facts.backupV210
+			budgetRevisions, netWorthDecisions = facts.BudgetRevisions, facts.NetWorthDecisions
+		} else {
+			if err := json.Unmarshal(data, &all); err != nil {
+				return err
+			}
+		}
+		debt = all.backupV25
+		wire = debt.backupV24
+		wire.RepaymentRequests = all.RepaymentRequests
+		spendingTransactions, spendingReminders = all.Transactions, all.Reminders
+		wire.Transactions = mapBackupSlice(spendingTransactions, func(row backupSpendingTransaction) backupTransaction { return row.backupTransaction })
+		wire.Reminders = mapBackupSlice(spendingReminders, func(row backupSpendingReminder) backupReminder { return row.backupReminder })
+		importTransactions = mapBackupSlice(spendingTransactions, func(row backupSpendingTransaction) backupImportTransaction { return row.backupImportTransaction })
+		if len(version.InventoryInitialized) != 0 {
+			inventory = all.inventoryBackupData
+		}
+	} else if hasBackupImportEvidence(version.Version) {
+		all := backupV28{inventoryBackupData: &inventoryBackupData{}}
+		if err := json.Unmarshal(data, &all); err != nil {
+			return err
+		}
+		debt = all.backupV25
+		wire = debt.backupV24
+		importTransactions = all.Transactions
+		wire.Transactions = mapBackupSlice(importTransactions, func(row backupImportTransaction) backupTransaction { return row.backupTransaction })
+		if len(version.InventoryInitialized) != 0 {
+			inventory = all.inventoryBackupData
+		}
+	} else if isInventoryBackupVersion(version.Version) {
+		var all backupV26
+		if err := json.Unmarshal(data, &all); err != nil {
+			return err
+		}
+		debt = all.backupV25
+		wire = debt.backupV24
+		inventory = &all.inventoryBackupData
+	} else if version.Version == managedDebtBackupVersion {
 		if err := json.Unmarshal(data, &debt); err != nil {
 			return err
 		}
@@ -145,6 +258,7 @@ func (b *FullBackupData) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	decoded := FullBackupData{
+		Inventory: inventory,
 		DebtPlans: debt.DebtPlans, DebtOperations: debt.DebtOperations, DebtAllocations: debt.DebtAllocations,
 		RepaymentRequests: wire.RepaymentRequests,
 		Version:           wire.Version, ExportedAt: wire.ExportedAt, SourceUserID: wire.SourceUserID,
@@ -164,6 +278,34 @@ func (b *FullBackupData) UnmarshalJSON(data []byte) error {
 	decoded.AIReports = mapBackupSlice(wire.AIReports, decodeBackupAIReport)
 	decoded.AccountLogs = mapBackupSlice(wire.AccountLogs, decodeBackupAccountLog)
 	decoded.NotificationLogs = mapBackupSlice(wire.NotificationLogs, decodeBackupNotificationLog)
+	if hasBackupImportEvidence(version.Version) {
+		for i, row := range importTransactions {
+			if !row.ImportFingerprint.present {
+				return invalidBackupJSON(fmt.Errorf("transactions[%d] requires an explicit import_fingerprint", i))
+			}
+			decoded.Transactions[i].ImportFingerprint = row.ImportFingerprint.value
+		}
+		if err := validateBackupImportFingerprints(&decoded); err != nil {
+			return err
+		}
+	}
+	for i, row := range spendingTransactions {
+		decoded.Transactions[i].SpendingPolicyVersion = row.SpendingPolicyVersion
+		decoded.Transactions[i].SpendingAmount = row.SpendingAmount
+		decoded.Transactions[i].PrincipalSpendingMode = row.PrincipalSpendingMode
+		decoded.Transactions[i].InterestSpendingMode = row.InterestSpendingMode
+	}
+	for i, row := range spendingReminders {
+		decoded.Reminders[i].PrincipalSpendingMode = row.PrincipalSpendingMode
+	}
+	decoded.BudgetRevisions = mapBackupSlice(budgetRevisions, decodeBackupBudgetRevision)
+	decoded.NetWorthDecisions = mapBackupSlice(netWorthDecisions, decodeBackupNetWorthDecision)
+	if err := validateBackup211Facts(&decoded); err != nil {
+		return err
+	}
+	if err := validateBackupSpending(&decoded); err != nil {
+		return err
+	}
 	*b = decoded
 	return nil
 }

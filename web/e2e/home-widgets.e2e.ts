@@ -1,20 +1,18 @@
+import { financeFixture } from './fixtures/financeApp'
+import { openHomeCanvas } from './homeCanvas'
 import { selectWidgetAccount } from './widgetGallery'
 import { expect, test, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
-import { createDefaultHomeLayout, type HomeLayout } from '../src/components/home/model'
+import { createDefaultHomeLayout, type HomeLayout } from '../src/app/workspace/home/model'
 
-const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
+test.beforeEach(async ({ page }) => {
+  await financeFixture(page, 'top', { clock: false, contextRoutes: true, navigation: false })
+})
 
-async function login(page: Page) {
-  const status = await page.request.get('/api/v1/auth/status')
-  expect(status.ok()).toBeTruthy()
-  if (!(await status.json()).data?.initialized) {
-    expect((await page.request.post('/api/v1/auth/init', { data: { password } })).ok()).toBeTruthy()
-  }
-  await page.goto('/#/login')
-  await page.getByLabel('密码', { exact: true }).fill(password)
-  await page.getByRole('button', { name: '解锁', exact: true }).click()
+async function login(page: Page, waitForPreferences = true) {
+  await page.goto('/#/')
   await expect(page).toHaveURL(/\/#\/$/)
+  if (waitForPreferences) await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeEnabled()
 }
 
 const account = {
@@ -62,16 +60,17 @@ for (const width of [390, 1440]) {
   test(`widget drafts save, cancel and undo at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 }); await mockHome(page); await login(page)
     const grid = page.getByRole('region', { name: '首页小组件' })
-    await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+    await openHomeCanvas(page)
     await removeBudget(page)
     await expect(grid.getByRole('heading', { name: '本月预算', exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '撤销布局操作' }).click()
     await expect(grid.getByRole('heading', { name: '本月预算', exact: true })).toBeVisible()
     await (await widgetOptions(page)).getByRole('button', { name: '本月预算：下移' }).click()
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
-    await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+    await openHomeCanvas(page)
     await removeBudget(page)
     await page.getByRole('button', { name: '完成编辑', exact: true }).click()
+    await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
     await page.reload()
     await expect(grid.getByRole('heading', { name: '本月预算', exact: true })).toHaveCount(0)
   })
@@ -81,11 +80,11 @@ test('gallery has every approved widget and adds to draft only without finance w
   await page.setViewportSize({ width: 1280, height: 900 }); await mockHome(page); await login(page)
   const writes: string[] = []
   page.on('request', r => { if (/\/api\/v1\//.test(r.url()) && r.method() !== 'GET') writes.push(r.url()) })
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
   await page.getByRole('button', { name: '添加小组件', exact: true }).click()
   const gallery = page.getByRole('dialog', { name: '组件画廊' })
   await expect(gallery).toBeVisible()
-  for (const title of ['净资产','本月收支','本月预算','还款提醒','最近交易','我的账户','指定账户','收支日历','借贷往来','家庭支出','AI 分析']) {
+  for (const title of ['账户净值','本月收支','本月预算','还款提醒','最近交易','我的账户','指定账户','收支日历','借贷往来','家庭支出','AI 分析']) {
     await gallery.getByRole('button', { name: `预览${title}`, exact: true }).click()
     await expect(gallery.getByRole('region', { name: '组件尺寸预览' })).toBeVisible()
   }
@@ -109,7 +108,7 @@ async function removeBudget(page: Page) {
 
 const gridOf = (page: Page) => page.getByRole('region', { name: '首页小组件' })
 const ids = (page: Page) => gridOf(page).locator('[data-widget-id]').evaluateAll(els => els.map(el => el.getAttribute('data-widget-id')))
-async function edit(page: Page, width = 1440, accounts = [account]) { await page.setViewportSize({ width, height: 900 }); await mockHome(page, accounts); await login(page); await page.getByRole('button', { name: '编辑小组件', exact: true }).click() }
+async function edit(page: Page, width = 1440, accounts = [account]) { await page.setViewportSize({ width, height: 900 }); await mockHome(page, accounts); await login(page); await openHomeCanvas(page) }
 async function widgetOptions(page: Page, label = '本月预算') {
   const menu = page.getByRole('region', { name: `${label}选项菜单`, exact: true })
   const trigger = gridOf(page).getByRole('button', { name: `${label}选项`, exact: true })
@@ -126,8 +125,9 @@ for (const width of [390, 1440]) {
       const rect = element.getBoundingClientRect()
       return { id: element.getAttribute('data-widget-id'), width: rect.width, height: rect.height }
     }))
+    await expect(page.getByRole('button', { name: '刷新首页数据', exact: true })).toBeEnabled()
     const before = await geometry()
-    await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+    await openHomeCanvas(page)
     expect(await geometry()).toEqual(before)
     await expect(grid.getByRole('button', { name: '本月预算：下移' })).toBeHidden()
     const trigger = grid.getByRole('button', { name: '本月预算选项', exact: true })
@@ -165,8 +165,9 @@ test('gallery filtering never offers an unrelated component and identifies added
 test('dark editor surfaces keep local theme styles without recoloring the document', async ({ page }) => {
   await edit(page)
   await page.getByRole('button', { name: '切换到深色模式', exact: true }).click()
+  await expect(page.locator('html')).toHaveClass(/\bdark\b/)
   const rootColor = await page.locator('html').evaluate(element => getComputedStyle(element).backgroundColor)
-  const handle = gridOf(page).getByRole('button', { name: '拖动净资产', exact: true })
+  const handle = gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true })
   const luminance = (color: string) => {
     const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(Number)
     return rgb.reduce((sum, value) => sum + value, 0) / (3 * 255)
@@ -187,7 +188,7 @@ test('dragging feedback follows the pointer and Escape restores the card without
   const cell = gridOf(page).locator('[data-widget-id="net-assets"]')
   const renderer = cell.locator('.widget-renderer')
   const before = (await renderer.boundingBox())!
-  const handle = (await cell.getByRole('button', { name: '拖动净资产', exact: true }).boundingBox())!
+  const handle = (await cell.getByRole('button', { name: '拖动账户净值', exact: true }).boundingBox())!
   await page.mouse.move(handle.x + 22, handle.y + 22)
   await page.mouse.down()
   await page.mouse.move(handle.x + 102, handle.y + 72, { steps: 5 })
@@ -209,7 +210,7 @@ test('edge dragging never grows the underlying scroll extent', async ({ page }) 
   const main = page.getByRole('main')
   expect(await main.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(40)
   const originalHeight = await main.evaluate(element => element.scrollHeight)
-  const handle = (await gridOf(page).getByRole('button', { name: '拖动净资产', exact: true }).boundingBox())!
+  const handle = (await gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true }).boundingBox())!
   const bounds = (await main.boundingBox())!
   await page.mouse.move(handle.x + 22, handle.y + 22); await page.mouse.down()
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 8)
@@ -249,9 +250,12 @@ test('desktop and mobile orders and sizes are independent and a valid empty home
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect.poll(() => ids(page)).toEqual(desktopOrder)
   while (await gridOf(page).getByRole('button', { name: /^移除/ }).count()) await gridOf(page).getByRole('button', { name: /^移除/ }).last().click()
-  await page.getByRole('button', { name: '完成编辑', exact: true }).click(); await page.reload()
+  await page.getByRole('button', { name: '完成编辑', exact: true }).click()
+  await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeEnabled()
   await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(0)
-  await page.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(page)
   await page.locator('.widget-editor-toolbar summary').click()
   await page.getByRole('button', { name: '恢复桌面与手机默认布局' }).click()
   await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(6)
@@ -262,7 +266,7 @@ test('desktop and mobile orders and sizes are independent and a valid empty home
 test('pointer release reorders while Escape, blur, pointercancel and resize preserve order', async ({ page }) => {
   await edit(page)
   const original = await ids(page)
-  const handle = gridOf(page).getByRole('button', { name: '拖动净资产', exact: true })
+  const handle = gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true })
   async function start() { await handle.scrollIntoViewIfNeeded(); const a = (await handle.boundingBox())!; await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down() }
   await start()
   const target = (await gridOf(page).locator('[data-widget-id="accounts"]').boundingBox())!
@@ -333,7 +337,7 @@ test('another tab cannot replace an active draft until explicit reload, and navi
   await page.getByRole('button', { name: '切换到侧栏导航' }).click()
   expect(await ids(page)).toEqual(draft)
   const other = await context.newPage(); await mockHome(other); await other.goto('/#/')
-  await other.getByRole('button', { name: '编辑小组件', exact: true }).click()
+  await openHomeCanvas(other)
   await gridOf(other).getByRole('button', { name: '移除还款提醒（两端）' }).click()
   await other.getByRole('button', { name: '完成编辑' }).click()
   await page.getByRole('button', { name: '完成编辑' }).click()
@@ -342,7 +346,7 @@ test('another tab cannot replace an active draft until explicit reload, and navi
   await page.getByRole('button', { name: '载入最新布局（放弃当前草稿）' }).click()
   await expect(gridOf(page).getByRole('heading', { name: '还款提醒' })).toHaveCount(0)
   await page.getByRole('button', { name: '完成编辑' }).click()
-  await expect(page.getByRole('button', { name: '编辑小组件', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
 })
 
 test('keyboard ordering and pointer edge scrolling use the existing scroll container', async ({ page }, info) => {
@@ -355,7 +359,7 @@ test('keyboard ordering and pointer edge scrolling use the existing scroll conta
   const main = page.getByRole('main')
   expect(await main.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(40)
   await main.evaluate(el => { el.scrollTop=0 })
-  const handle = gridOf(page).getByRole('button', { name: '拖动净资产', exact: true })
+  const handle = gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true })
   const a=(await handle.boundingBox())!; const bounds=(await main.boundingBox())!
   await page.mouse.move(a.x+20,a.y+20);await page.mouse.down()
   await page.mouse.move(a.x+20,bounds.y+bounds.height-10)
@@ -374,7 +378,7 @@ const thirdAccount = { ...account, id: 'widget-third', name: '合成零钱', cur
 async function expectAccountCard(page: Page, item: typeof account) {
   const card = gridOf(page).locator(`[data-widget-id="account-${item.id}"]`)
   await expect(card).toHaveCount(1)
-  await expect(card.locator('.widget-meta')).toContainText(item.name)
+  await expect(card.locator('.widget-meta').filter({ hasText: item.name })).toHaveCount(1)
   await expect(card.getByText(item.current_balance.toLocaleString('en-US', { minimumFractionDigits: 2 }), { exact: true })).toBeVisible()
 }
 
@@ -391,7 +395,7 @@ for (const width of [390, 1440]) {
     }
     await page.keyboard.press('Escape')
     await page.getByRole('button', { name: '完成编辑' }).click()
-    await expect(page.getByRole('button', { name: '编辑小组件', exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
     await page.reload()
     await expectAccountCard(page, account)
     await expectAccountCard(page, secondAccount)
@@ -469,7 +473,7 @@ test('native handle touch reorders on Chromium; other engines use the move menu'
   }
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-  const handle = (await gridOf(page).getByRole('button', { name: '拖动净资产', exact: true }).boundingBox())!
+  const handle = (await gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true }).boundingBox())!
   const target = (await gridOf(page).locator('[data-widget-id="accounts"]').boundingBox())!
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: handle.x + 20, y: handle.y + 20 }] })
   await expect(gridOf(page).locator('.widget-drag-source')).toHaveCount(1)
@@ -495,7 +499,9 @@ test('every approved renderer can be added, saved and read back without paid or 
     await gallery.getByRole('button',{name:'添加到首页',exact:true}).click();await page.keyboard.press('Escape')
   }
   await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(11)
-  await page.getByRole('button',{name:'完成编辑',exact:true}).click();await page.reload()
+  await page.getByRole('button',{name:'完成编辑',exact:true}).click()
+  await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
+  await page.reload()
   await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(11)
   await expect(page.getByRole('button',{name:/天气|气温|降雨/})).toHaveCount(0)
   expect(prohibited).toEqual([])
@@ -511,7 +517,7 @@ for(const version of ['invalid','future']){
     expect(await page.evaluate(key=>localStorage.getItem(key),key)).toBe(raw)
     await page.getByRole('button',{name:'完成编辑'}).click()
     if(version==='invalid'){
-      await expect(page.getByRole('button',{name:'编辑小组件',exact:true})).toBeVisible()
+      await expect(page.getByRole('button',{name:'首页卡片',exact:true})).toBeVisible()
       expect(await page.evaluate(key=>JSON.parse(localStorage.getItem(key)!).version,key)).toBe(1)
     }else{
       await expect(page.getByText('首页布局来自更高版本，原配置已保留，当前草稿不能保存。')).toBeVisible()
@@ -545,14 +551,42 @@ for (const width of [320,390,1440]) {
   })
 }
 
-test('home refresh reloads the enabled calendar month without business writes',async({page})=>{
-  await page.setViewportSize({width:1280,height:900});await mockHome(page)
+for (const width of [390, 834, 1440]) for (const theme of ['light', 'dark'] as const) {
+ test(`home refresh reloads the enabled calendar month without business writes ${width} ${theme}`,async({page}, info)=>{
+  await page.setViewportSize({width,height:900});await page.emulateMedia({colorScheme:theme,reducedMotion:'reduce'});await mockHome(page)
   let calls=0
   await page.route(/\/api\/v1\/statistics\/trend(?:\?|$)/,r=>{calls++;return r.fulfill({json:{code:0,data:{month,items:[]}}})})
   await login(page)
-  await page.getByRole('button',{name:'编辑小组件',exact:true}).click()
+  await openHomeCanvas(page)
   await page.getByRole('button',{name:'添加小组件',exact:true}).click()
   const gallery=page.getByRole('dialog',{name:'组件画廊'});await gallery.getByRole('button',{name:'预览收支日历'}).click();await gallery.getByRole('button',{name:'添加到首页',exact:true}).click();await page.keyboard.press('Escape')
   await page.getByRole('button',{name:'完成编辑',exact:true}).click();await expect.poll(()=>calls).toBe(1)
   await page.getByRole('button',{name:'刷新首页数据'}).click();await expect.poll(()=>calls).toBe(2)
-})
+  const calendar = gridOf(page).getByRole('region', { name: '收支日历', exact: true })
+  await expect(calendar.locator('.calendar-day')).toHaveCount(42)
+  await calendar.scrollIntoViewIfNeeded()
+  const contrast = await calendar.getByRole('heading').evaluate(el => {
+    // Computed Tailwind surfaces may use oklab/color-mix, not just rgb().
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d')!
+    const rgb = (value: string) => {
+      context.clearRect(0, 0, 1, 1)
+      context.fillStyle = value
+      context.fillRect(0, 0, 1, 1)
+      const [r, g, b, alpha] = context.getImageData(0, 0, 1, 1).data
+      return [r!, g!, b!, alpha! / 255]
+    }
+    const layers: number[][] = []
+    for (let node: Element | null = el; node; node = node.parentElement) layers.unshift(rgb(getComputedStyle(node).backgroundColor))
+    let background = [255, 255, 255]
+    for (const layer of layers) background = background.map((v, i) => (layer[i] ?? 0) * (layer[3] ?? 1) + v * (1 - (layer[3] ?? 1)))
+    const luminance = (color: number[]) => color.map(v => v / 255).map(v => v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [.2126, .7152, .0722][i]!, 0)
+    const foreground = luminance(rgb(getComputedStyle(el).color).slice(0, 3)), backdrop = luminance(background)
+    return (Math.max(foreground, backdrop) + .05) / (Math.min(foreground, backdrop) + .05)
+  })
+  expect(contrast).toBeGreaterThanOrEqual(4.5)
+  expect(await calendar.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.screenshot({ path: info.outputPath('calendar.png') })
+ })
+}

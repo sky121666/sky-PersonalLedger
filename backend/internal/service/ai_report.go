@@ -27,6 +27,7 @@ var (
 	ErrAIReportContentInvalid    = errors.New("AI report content is invalid; provider must return a meaningful summary and correctly typed fields")
 	ErrAIReportGenerationLimited = errors.New("AI report generation limit reached; try again later")
 	ErrAIReportScheduleDisabled  = errors.New("AI automatic report schedule was disabled before sending")
+	ErrAIReportRunning           = errors.New("AI report is still running; check its status before deleting")
 )
 
 const aiReportPromptVersion = "personal-ledger-v5"
@@ -144,6 +145,10 @@ type aiReportBudgetSnapshot struct {
 	PeriodStart          string                         `json:"period_start"`
 	PeriodEnd            string                         `json:"period_end"`
 	SettingsBasis        string                         `json:"settings_basis"`
+	Revision             uint64                         `json:"revision"`
+	EffectiveMonth       string                         `json:"effective_month"`
+	MonthTimezone        string                         `json:"month_timezone,omitempty"`
+	UnknownScopeCount    int                            `json:"unknown_scope_count,omitempty"`
 	MonthlyBudget        *money.Amount                  `json:"monthly_budget"`
 	Spent                money.Amount                   `json:"spent"`
 	Remaining            *money.Amount                  `json:"remaining"`
@@ -153,19 +158,25 @@ type aiReportBudgetSnapshot struct {
 }
 
 type aiReportBudgetLimitSnapshot struct {
-	Name       string       `json:"name"`
-	Amount     money.Amount `json:"amount"`
-	Spent      money.Amount `json:"spent"`
-	Percentage int          `json:"percentage"`
+	Name           string       `json:"name"`
+	SettingsBasis  string       `json:"settings_basis"`
+	Revision       uint64       `json:"revision"`
+	EffectiveMonth string       `json:"effective_month"`
+	Amount         money.Amount `json:"amount"`
+	Spent          money.Amount `json:"spent"`
+	Percentage     int          `json:"percentage"`
 }
 
 type aiReportMemberBudgetSnapshot struct {
-	MemberName   string       `json:"member_name"`
-	CategoryName string       `json:"category_name,omitempty"`
-	Amount       money.Amount `json:"amount"`
-	Spent        money.Amount `json:"spent"`
-	Remaining    money.Amount `json:"remaining"`
-	Percentage   int          `json:"percentage"`
+	MemberName     string       `json:"member_name"`
+	CategoryName   string       `json:"category_name,omitempty"`
+	SettingsBasis  string       `json:"settings_basis,omitempty"`
+	Revision       uint64       `json:"revision"`
+	EffectiveMonth string       `json:"effective_month"`
+	Amount         money.Amount `json:"amount"`
+	Spent          money.Amount `json:"spent"`
+	Remaining      money.Amount `json:"remaining"`
+	Percentage     int          `json:"percentage"`
 }
 
 type aiReportCategorySnapshot struct {
@@ -204,6 +215,9 @@ func (s *AIReportService) generate(ctx context.Context, userID uint, req Generat
 	}
 	start, end, err := parseAIReportPeriod(req.PeriodStart, req.PeriodEnd)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.recoverInterruptedReports(&userID); err != nil {
 		return nil, err
 	}
 	provider, err := s.selectProvider(userID, req.ProviderID)
@@ -255,9 +269,11 @@ func (s *AIReportService) generate(ctx context.Context, userID uint, req Generat
 		Model:            provider.Model,
 		PromptVersion:    promptVersion,
 	}
-	if err := s.repo.Create(report); err != nil {
+	finishActivity, err := s.createActiveReport(report)
+	if err != nil {
 		return nil, err
 	}
+	defer finishActivity()
 
 	apiKey, err := revealAISecretWithKeyring(provider.APIKeyCiphertext, s.credentialKeys)
 	if err != nil {
@@ -384,6 +400,9 @@ func isSupportedAIReportType(reportType string) bool {
 }
 
 func (s *AIReportService) List(userID uint) ([]AIReportResponse, error) {
+	if err := s.recoverInterruptedReports(&userID); err != nil {
+		return nil, err
+	}
 	reports, err := s.repo.GetByUserID(userID)
 	if err != nil {
 		return nil, err
@@ -396,6 +415,9 @@ func (s *AIReportService) List(userID uint) ([]AIReportResponse, error) {
 }
 
 func (s *AIReportService) Get(id string, userID uint) (*AIReportResponse, error) {
+	if err := s.recoverInterruptedReports(&userID); err != nil {
+		return nil, err
+	}
 	report, err := s.getOwnedReport(id, userID)
 	if err != nil {
 		return nil, err
@@ -404,11 +426,14 @@ func (s *AIReportService) Get(id string, userID uint) (*AIReportResponse, error)
 }
 
 func (s *AIReportService) Delete(id string, userID uint) error {
+	if err := s.recoverInterruptedReports(&userID); err != nil {
+		return err
+	}
 	report, err := s.getOwnedReport(id, userID)
 	if err != nil {
 		return err
 	}
-	return s.repo.Delete(report)
+	return s.deleteInactiveReport(report)
 }
 
 func (s *AIReportService) selectProvider(userID uint, providerID string) (*model.AIProvider, error) {
@@ -456,11 +481,15 @@ func (s *AIReportService) buildSnapshotFromRepositories(userID uint, start time.
 	if err != nil {
 		return "", err
 	}
+	netCashflow, err := sum.Income.SubChecked(sum.Expense)
+	if err != nil {
+		return "", err
+	}
 	snapshot := aiReportSnapshot{
 		Currency:       "CNY",
 		IncomeTotal:    sum.Income,
 		ExpenseTotal:   sum.Expense,
-		NetCashflow:    sum.Income.Sub(sum.Expense),
+		NetCashflow:    netCashflow,
 		Budget:         aiReportBudgetSnapshot{OverBudgetCategories: []aiReportBudgetLimitSnapshot{}, MemberBudgets: []aiReportMemberBudgetSnapshot{}},
 		AccountChanges: []aiReportAccountSnapshot{},
 	}
@@ -507,21 +536,27 @@ func (s *AIReportService) appendBudgetSnapshot(userID uint, end time.Time, membe
 	var totalSpent money.Amount
 	for _, sum := range categorySums {
 		categorySpent[sum.CategoryID] = sum.Total
-		totalSpent = totalSpent.Add(sum.Total)
+		totalSpent, err = totalSpent.AddChecked(sum.Total)
+		if err != nil {
+			return err
+		}
 	}
 	// Spending remains a known fact even when no allowance is configured.
 	snapshot.Budget.Spent = totalSpent
 	if s.budgets == nil {
 		return nil
 	}
-	budgets, err := s.budgets.GetByUserID(userID)
+	resolution, err := s.budgets.ResolveByMonth(userID, start.Format("2006-01"))
 	if err != nil {
 		return err
 	}
+	budgets := resolution.Budgets
+	snapshot.Budget.MonthTimezone = resolution.Metadata.MonthTimezone
+	snapshot.Budget.UnknownScopeCount = resolution.Metadata.UnknownScopeCount
 	if len(budgets) == 0 {
 		return nil
 	}
-	sort.Slice(budgets, func(i, j int) bool { return budgets[i].ID < budgets[j].ID })
+	sort.Slice(budgets, func(i, j int) bool { return budgets[i].Budget.ID < budgets[j].Budget.ID })
 	memberCategorySums, err := s.txs.SumExpenseByMemberAndCategory(userID, start, end)
 	if err != nil {
 		return err
@@ -529,34 +564,66 @@ func (s *AIReportService) appendBudgetSnapshot(userID uint, end time.Time, membe
 	memberSpent := make(map[string]money.Amount)
 	memberCategorySpent := make(map[string]money.Amount)
 	for _, sum := range memberCategorySums {
-		memberSpent[sum.MemberID] = memberSpent[sum.MemberID].Add(sum.Total)
+		memberSpent[sum.MemberID], err = memberSpent[sum.MemberID].AddChecked(sum.Total)
+		if err != nil {
+			return err
+		}
 		memberCategorySpent[budgetScopeKey(sum.MemberID, sum.CategoryID)] = sum.Total
 	}
 
-	for _, budget := range budgets {
+	for _, resolved := range budgets {
+		budget := resolved.Budget
+		var revision uint64
+		effectiveMonth := ""
+		if resolved.AppliedRevision != nil {
+			revision = resolved.AppliedRevision.Revision
+			effectiveMonth = resolved.AppliedRevision.EffectiveMonth
+		}
+		// The main allowance basis is independent of the other, overlapping
+		// monitors. Missing pre-version facts must never become a zero allowance.
+		if budget.MemberID == nil && budget.CategoryID == nil && resolved.ScopeBasis != repository.BudgetBasisTrial {
+			snapshot.Budget.SettingsBasis = resolved.ScopeBasis
+		}
+		if budget.MemberID == nil && budget.CategoryID == nil {
+			snapshot.Budget.Revision = revision
+			snapshot.Budget.EffectiveMonth = effectiveMonth
+		}
+		if resolved.ScopeBasis == repository.BudgetBasisUnknown || resolved.ScopeBasis == repository.BudgetBasisInactive {
+			continue
+		}
 		if !budget.IsActive {
 			continue
 		}
 		if budget.MemberID == nil && budget.CategoryID == nil {
+			remaining, err := budget.Amount.SubChecked(totalSpent)
+			if err != nil {
+				return err
+			}
+			percentage, err := moneyPercentage(totalSpent, budget.Amount)
+			if err != nil {
+				return err
+			}
 			snapshot.Budget.MonthlyBudget = moneyAmountPtr(budget.Amount)
 			snapshot.Budget.Spent = totalSpent
-			snapshot.Budget.Remaining = moneyAmountPtr(budget.Amount.Sub(totalSpent))
-			snapshot.Budget.UsedPercent = percentPtr(totalSpent, budget.Amount)
+			snapshot.Budget.Remaining = moneyAmountPtr(remaining)
+			snapshot.Budget.UsedPercent = &percentage
 			continue
 		}
 		if budget.MemberID == nil && budget.CategoryID != nil {
 			spent := categorySpent[*budget.CategoryID]
-			percentage := percentValue(spent, budget.Amount)
+			percentage, err := moneyPercentage(spent, budget.Amount)
+			if err != nil {
+				return err
+			}
 			if spent > budget.Amount || percentage >= budget.AlertThreshold {
 				name := "未分类"
 				if budget.Category != nil && budget.Category.Name != "" {
 					name = budget.Category.Name
 				}
 				snapshot.Budget.OverBudgetCategories = append(snapshot.Budget.OverBudgetCategories, aiReportBudgetLimitSnapshot{
-					Name:       name,
-					Amount:     budget.Amount,
-					Spent:      spent,
-					Percentage: percentage,
+					Name: name, SettingsBasis: resolved.ScopeBasis,
+					Revision: revision, EffectiveMonth: effectiveMonth,
+					Amount: budget.Amount, Spent: spent, Percentage: percentage,
 				})
 			}
 			continue
@@ -574,13 +641,24 @@ func (s *AIReportService) appendBudgetSnapshot(userID uint, end time.Time, membe
 			if memberName == "" {
 				memberName = "成员"
 			}
+			remaining, err := budget.Amount.SubChecked(spent)
+			if err != nil {
+				return err
+			}
+			percentage, err := moneyPercentage(spent, budget.Amount)
+			if err != nil {
+				return err
+			}
 			snapshot.Budget.MemberBudgets = append(snapshot.Budget.MemberBudgets, aiReportMemberBudgetSnapshot{
-				MemberName:   memberName,
-				CategoryName: categoryName,
-				Amount:       budget.Amount,
-				Spent:        spent,
-				Remaining:    budget.Amount.Sub(spent),
-				Percentage:   percentValue(spent, budget.Amount),
+				MemberName:     memberName,
+				CategoryName:   categoryName,
+				SettingsBasis:  resolved.ScopeBasis,
+				Revision:       revision,
+				EffectiveMonth: effectiveMonth,
+				Amount:         budget.Amount,
+				Spent:          spent,
+				Remaining:      remaining,
+				Percentage:     percentage,
 			})
 		}
 	}
@@ -601,7 +679,7 @@ func (s *AIReportService) appendAccountSnapshot(userID uint, start time.Time, en
 	if err != nil {
 		return err
 	}
-	accounts, err := s.accounts.GetByUserID(userID, true)
+	accounts, err := loadExactAccountBalances(s.accounts.DB(), userID)
 	if err != nil {
 		return err
 	}
@@ -755,18 +833,6 @@ func sanitizeAIError(err error) string {
 
 func moneyAmountPtr(value money.Amount) *money.Amount {
 	return &value
-}
-
-func percentPtr(spent, amount money.Amount) *int {
-	value := percentValue(spent, amount)
-	return &value
-}
-
-func percentValue(spent, amount money.Amount) int {
-	if amount.Cents() <= 0 {
-		return 0
-	}
-	return int(spent.Cents() * 100 / amount.Cents())
 }
 
 func aiReportResponse(report *model.AIReport) *AIReportResponse {

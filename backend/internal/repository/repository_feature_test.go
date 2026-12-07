@@ -55,7 +55,7 @@ func TestAIRepositoriesManageProvidersAndReusableReports(t *testing.T) {
 	periodEnd := time.Date(2026, 1, 31, 23, 59, 59, 0, time.UTC)
 	completed := &model.AIReport{
 		UserID: owner.ID, ReportType: "monthly", PeriodStart: periodStart, PeriodEnd: periodEnd,
-		Status: "completed", ProviderID: provider.ID, Model: "model-a", PromptVersion: "v1", ContentJSON: "{}",
+		Status: "running", ProviderID: provider.ID, Model: "model-a", PromptVersion: "v1",
 	}
 	pending := &model.AIReport{
 		UserID: owner.ID, ReportType: "monthly", PeriodStart: periodStart, PeriodEnd: periodEnd,
@@ -73,6 +73,11 @@ func TestAIRepositoriesManageProvidersAndReusableReports(t *testing.T) {
 			t.Fatal("report id was not generated")
 		}
 	}
+	completed.Status = "completed"
+	completed.ContentJSON = `{"summary":"completed"}`
+	if err := repos.AIReport.Update(completed); err != nil {
+		t.Fatalf("complete running report: %v", err)
+	}
 	reusable, err := repos.AIReport.GetReusableCompleted(owner.ID, "monthly", periodStart, periodEnd, provider.ID, "model-a", "v1")
 	if err != nil || reusable.ID != completed.ID {
 		t.Fatalf("reusable report = %#v, err=%v", reusable, err)
@@ -81,12 +86,8 @@ func TestAIRepositoriesManageProvidersAndReusableReports(t *testing.T) {
 		t.Fatalf("mismatched reusable report error = %v", err)
 	}
 	loadedReport, err := repos.AIReport.GetByID(completed.ID)
-	if err != nil {
-		t.Fatalf("get report: %v", err)
-	}
-	loadedReport.ContentJSON = `{"summary":"updated"}`
-	if err := repos.AIReport.Update(loadedReport); err != nil {
-		t.Fatalf("update report: %v", err)
+	if err != nil || loadedReport.Status != "completed" || loadedReport.ContentJSON != `{"summary":"completed"}` {
+		t.Fatalf("completed report = %#v, err=%v", loadedReport, err)
 	}
 	reports, err := repos.AIReport.GetByUserID(owner.ID)
 	if err != nil || len(reports) != 2 {
@@ -97,6 +98,83 @@ func TestAIRepositoriesManageProvidersAndReusableReports(t *testing.T) {
 	}
 	if err := repos.AIProvider.Delete(loadedProvider); err != nil {
 		t.Fatalf("delete provider: %v", err)
+	}
+}
+
+func TestAIReportRepositoryRejectsOverwritingTerminalState(t *testing.T) {
+	for _, status := range []string{"completed", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			repos, owner, _ := newRepositoryTestFixture(t)
+			report := &model.AIReport{
+				UserID: owner.ID, ReportType: "weekly", Status: "running",
+				PeriodStart:  time.Date(2026, 5, 18, 0, 0, 0, 0, time.UTC),
+				PeriodEnd:    time.Date(2026, 5, 24, 23, 59, 59, 0, time.UTC),
+				SnapshotJSON: `{"expense_total":120}`,
+			}
+			if err := repos.AIReport.Create(report); err != nil {
+				t.Fatal(err)
+			}
+			report.Status = status
+			report.ContentJSON = `{"summary":"original terminal content"}`
+			report.ErrorMessage = "original terminal explanation"
+			if err := repos.AIReport.Update(report); err != nil {
+				t.Fatalf("finish running report as %s: %v", status, err)
+			}
+			late := *report
+			late.Status = "completed"
+			late.ContentJSON = `{"summary":"late overwrite"}`
+			late.ErrorMessage = ""
+			if err := repos.AIReport.Update(&late); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Errorf("terminal overwrite error = %v, want rejected transition", err)
+			}
+			stored, err := repos.AIReport.GetByID(report.ID)
+			if err != nil || stored.Status != status || stored.ContentJSON != `{"summary":"original terminal content"}` ||
+				stored.ErrorMessage != "original terminal explanation" || !stored.UpdatedAt.Equal(report.UpdatedAt) {
+				t.Fatalf("late write changed terminal history: report=%+v err=%v", stored, err)
+			}
+		})
+	}
+}
+
+func TestAIReportRepositoryLateWriteCannotResurrectDeletedReport(t *testing.T) {
+	for _, status := range []string{"running", "completed", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			repos, owner, _ := newRepositoryTestFixture(t)
+			report := &model.AIReport{
+				UserID: owner.ID, ReportType: "weekly", Status: "running",
+				PeriodStart:  time.Date(2026, 5, 18, 0, 0, 0, 0, time.UTC),
+				PeriodEnd:    time.Date(2026, 5, 24, 23, 59, 59, 0, time.UTC),
+				SnapshotJSON: `{"expense_total":120}`,
+			}
+			if err := repos.AIReport.Create(report); err != nil {
+				t.Fatal(err)
+			}
+			if status != "running" {
+				report.Status = status
+				if err := repos.AIReport.Update(report); err != nil {
+					t.Fatal(err)
+				}
+			}
+			deleted := *report
+			if err := repos.AIReport.Delete(&deleted); err != nil {
+				t.Fatal(err)
+			}
+			report.Status = "completed"
+			report.ContentJSON = `{"summary":"late result"}`
+			if err := repos.AIReport.Update(report); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Errorf("deleted report accepted a late write: %v", err)
+			}
+			if _, err := repos.AIReport.GetByID(report.ID); !errors.Is(err, gorm.ErrRecordNotFound) {
+				t.Errorf("deleted report became visible: %v", err)
+			}
+			var rows []model.AIReport
+			if err := repos.AIReport.db.Unscoped().Where("id = ?", report.ID).Find(&rows).Error; err != nil {
+				t.Fatal(err)
+			}
+			if len(rows) != 1 || !rows[0].DeletedAt.Valid || rows[0].ContentJSON != "" {
+				t.Fatalf("late result inserted or revived deleted history: %+v", rows)
+			}
+		})
 	}
 }
 

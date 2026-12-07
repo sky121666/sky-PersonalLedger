@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sort"
@@ -76,11 +77,13 @@ type CreateTransactionRequest struct {
 	PaidByMemberID       *string      `json:"paid_by_member_id"`
 	importFingerprint    *string
 	IdempotencyKey       string `json:"idempotency_key"`
+	ExpectedRevision     string `json:"expected_revision,omitempty"` // Update-only; omit to preserve existing create hashes.
 	requestTransactionID string
 }
 
 type UpdateTransactionAttachmentsRequest struct {
-	Images *string `json:"images"`
+	Images           *string `json:"images"`
+	ExpectedRevision string  `json:"expected_revision"`
 }
 
 func (s *TransactionService) Create(userID uint, req CreateTransactionRequest) (*model.Transaction, error) {
@@ -195,22 +198,30 @@ func validateTransactionRequest(req CreateTransactionRequest) error {
 	return nil
 }
 
-func (s *TransactionService) validateTransactionReferencesTx(txdb *gorm.DB, userID uint, req CreateTransactionRequest) error {
+func (s *TransactionService) validateTransactionReferencesTx(txdb *gorm.DB, userID uint, req CreateTransactionRequest, existing ...*model.Transaction) error {
+	var current *model.Transaction
+	if len(existing) > 0 {
+		current = existing[0]
+	}
 	if req.Type == "transfer" {
 		if req.ToAccountID == nil || *req.ToAccountID == "" || *req.ToAccountID == req.AccountID {
 			return ErrSameAccount
 		}
 	}
-	var targetAccountID *string
-	if req.Type == "transfer" {
-		targetAccountID = req.ToAccountID
-	}
-	if _, err := getAccountsForUserTx(txdb, userID, &req.AccountID, targetAccountID); err != nil {
+	// Validate every persisted account reference, including legacy clients
+	// that send a target account on an income or expense.
+	if _, err := getAccountsForUserTx(txdb, userID, &req.AccountID, req.ToAccountID); err != nil {
 		return err
 	}
 	if req.CategoryID != nil && *req.CategoryID != "" {
 		var category model.Category
-		if err := txdb.First(&category, "id = ? AND user_id = ?", *req.CategoryID, userID).Error; err != nil {
+		categoryQuery := txdb
+		// An existing historical reference may survive retirement. New writes,
+		// category switches and type changes still require an active category.
+		if current != nil && current.Type == req.Type && current.CategoryID != nil && *current.CategoryID == *req.CategoryID {
+			categoryQuery = categoryQuery.Unscoped()
+		}
+		if err := categoryQuery.First(&category, "id = ? AND user_id = ?", *req.CategoryID, userID).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return ErrCategoryNotFound
 			}
@@ -347,28 +358,53 @@ func (s *TransactionService) GetByID(id string, userID uint) (*model.Transaction
 	return tx, nil
 }
 
+var ErrInvalidTransactionFilter = errors.New("交易筛选条件无效：请检查类型、范围、日期及互斥选项")
+
 type ListTransactionRequest struct {
-	Page          int          `form:"page"`
-	PageSize      int          `form:"page_size"`
-	StartDate     string       `form:"start_date"`
-	EndDate       string       `form:"end_date"`
-	Type          string       `form:"type"`
-	AccountID     string       `form:"account_id"`
-	CategoryID    string       `form:"category_id"`
-	MinAmount     money.Amount `form:"min_amount"`
-	MaxAmount     money.Amount `form:"max_amount"`
-	Keyword       string       `form:"keyword"`
-	IncludeSystem bool         `form:"include_system"`
+	Scope            string       `form:"scope"`
+	MemberID         string       `form:"member_id"`
+	UnassignedMember bool         `form:"unassigned_member"`
+	Uncategorized    bool         `form:"uncategorized"`
+	TagName          string       `form:"tag_name"`
+	WithSummary      bool         `form:"with_summary"`
+	Page             int          `form:"page"`
+	PageSize         int          `form:"page_size"`
+	StartDate        string       `form:"start_date"`
+	EndDate          string       `form:"end_date"`
+	Type             string       `form:"type"`
+	AccountID        string       `form:"account_id"`
+	CategoryID       string       `form:"category_id"`
+	MinAmount        money.Amount `form:"min_amount"`
+	MaxAmount        money.Amount `form:"max_amount"`
+	Keyword          string       `form:"keyword"`
+	IncludeSystem    bool         `form:"include_system"`
 }
 
 type ListTransactionResponse struct {
-	List     []model.Transaction `json:"list"`
-	Total    int64               `json:"total"`
-	Page     int                 `json:"page"`
-	PageSize int                 `json:"page_size"`
+	Summary  *repository.TransactionSummary `json:"summary,omitempty"`
+	List     []model.Transaction            `json:"list"`
+	Total    int64                          `json:"total"`
+	Page     int                            `json:"page"`
+	PageSize int                            `json:"page_size"`
 }
 
 func (s *TransactionService) List(userID uint, req ListTransactionRequest) (*ListTransactionResponse, error) {
+	return s.list(s.txRepo, userID, req)
+}
+
+func (s *TransactionService) ListWithContext(ctx context.Context, userID uint, req ListTransactionRequest) (*ListTransactionResponse, error) {
+	return s.list(s.txRepo.WithContext(ctx), userID, req)
+}
+
+func (s *TransactionService) list(txRepo *repository.TransactionRepository, userID uint, req ListTransactionRequest) (*ListTransactionResponse, error) {
+	if req.Scope != "" && req.Scope != "ledger" && req.Scope != "statistics" ||
+		req.Type != "" && req.Type != "income" && req.Type != "expense" && req.Type != "transfer" ||
+		req.Scope == "statistics" && (req.Type != "income" && req.Type != "expense" || req.IncludeSystem) ||
+		req.WithSummary && req.Scope != "statistics" || req.UnassignedMember && req.MemberID != "" || req.Uncategorized && req.CategoryID != "" ||
+		!req.MinAmount.IsValid() || !req.MaxAmount.IsValid() || req.MinAmount < 0 || req.MaxAmount < 0 || req.MinAmount > 0 && req.MaxAmount > 0 && req.MinAmount > req.MaxAmount {
+		return nil, ErrInvalidTransactionFilter
+	}
+
 	if req.Page <= 0 {
 		req.Page = 1
 	}
@@ -377,6 +413,7 @@ func (s *TransactionService) List(userID uint, req ListTransactionRequest) (*Lis
 	}
 
 	filter := repository.TransactionFilter{
+		StatisticsScope: req.Scope == "statistics", MemberID: req.MemberID, UnassignedMember: req.UnassignedMember, Uncategorized: req.Uncategorized, TagName: req.TagName,
 		UserID:        userID,
 		Type:          req.Type,
 		AccountID:     req.AccountID,
@@ -402,6 +439,9 @@ func (s *TransactionService) List(userID uint, req ListTransactionRequest) (*Lis
 		endOfDay := t.AddDate(0, 0, 1).Add(-time.Nanosecond)
 		filter.EndDate = &endOfDay
 	}
+	if filter.StartDate != nil && filter.EndDate != nil && filter.StartDate.After(*filter.EndDate) {
+		return nil, ErrInvalidTransactionFilter
+	}
 	if req.MinAmount > 0 {
 		filter.MinAmount = &req.MinAmount
 	}
@@ -409,12 +449,23 @@ func (s *TransactionService) List(userID uint, req ListTransactionRequest) (*Lis
 		filter.MaxAmount = &req.MaxAmount
 	}
 
-	list, total, err := s.txRepo.List(filter)
+	list, total, err := txRepo.List(filter)
 	if err != nil {
 		return nil, err
 	}
 
+	var summary *repository.TransactionSummary
+	if req.WithSummary {
+		summary, err = txRepo.FilterSummary(filter)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err := txRepo.DB().Statement.Context.Err(); err != nil {
+		return nil, err
+	}
 	return &ListTransactionResponse{
+		Summary:  summary,
 		List:     list,
 		Total:    total,
 		Page:     req.Page,
@@ -423,6 +474,10 @@ func (s *TransactionService) List(userID uint, req ListTransactionRequest) (*Lis
 }
 
 func (s *TransactionService) Update(id string, userID uint, req CreateTransactionRequest) (*model.Transaction, error) {
+	return s.update(id, userID, req, false)
+}
+
+func (s *TransactionService) update(id string, userID uint, req CreateTransactionRequest, requireRevision bool) (*model.Transaction, error) {
 	if err := validateTransactionRequest(req); err != nil {
 		return nil, err
 	}
@@ -458,7 +513,13 @@ func (s *TransactionService) Update(id string, userID uint, req CreateTransactio
 		if isBusinessManagedTransaction(current) {
 			return ErrManagedTransactionImmutable
 		}
-		if err := s.validateTransactionReferencesTx(txdb, userID, req); err != nil {
+		if requireRevision && strings.TrimSpace(req.ExpectedRevision) == "" {
+			return ErrTransactionRevisionRequired
+		}
+		if req.ExpectedRevision != "" && req.ExpectedRevision != TransactionEditVersion(current) {
+			return ErrTransactionEditConflict
+		}
+		if err := s.validateTransactionReferencesTx(txdb, userID, req, current); err != nil {
 			return err
 		}
 		normalizedImages, err := normalizeTransactionAttachmentImages(id, userID, req.Images)
@@ -507,6 +568,7 @@ func (s *TransactionService) Update(id string, userID uint, req CreateTransactio
 				"to_account_id":     req.ToAccountID,
 				"member_id":         req.MemberID,
 				"paid_by_member_id": req.PaidByMemberID,
+				"updated_at":        nextTransactionEditTime(txdb.NowFunc(), current.UpdatedAt),
 			})
 		if result.Error != nil {
 			return result.Error
@@ -565,6 +627,12 @@ func (s *TransactionService) UpdateAttachments(id string, userID uint, req Updat
 		if isBusinessManagedTransaction(current) && current.DebtOperationID == nil {
 			return ErrManagedTransactionImmutable
 		}
+		if strings.TrimSpace(req.ExpectedRevision) == "" {
+			return ErrTransactionRevisionRequired
+		}
+		if req.ExpectedRevision != TransactionEditVersion(current) {
+			return ErrTransactionEditConflict
+		}
 
 		images, err := normalizeTransactionAttachmentImages(id, userID, *req.Images)
 		if err != nil {
@@ -575,7 +643,8 @@ func (s *TransactionService) UpdateAttachments(id string, userID uint, req Updat
 				return err
 			}
 		}
-		if err := s.txRepo.UpdateImagesForUserWithDB(txdb, id, userID, images); err != nil {
+		updatedAt := nextTransactionEditTime(txdb.NowFunc(), current.UpdatedAt)
+		if err := s.txRepo.UpdateImagesForUserWithDB(txdb, id, userID, images, updatedAt); err != nil {
 			return err
 		}
 		updated, err = s.txRepo.GetByIDForUserWithDB(txdb, id, userID)
@@ -635,6 +704,10 @@ func (s *TransactionService) Delete(id string, userID uint) error {
 }
 
 func (s *TransactionService) deleteWithTx(txdb *gorm.DB, id string, userID uint) error {
+	return s.deleteWithRevisionTx(txdb, id, userID, "", false)
+}
+
+func (s *TransactionService) deleteWithRevisionTx(txdb *gorm.DB, id string, userID uint, revision string, requireRevision bool) error {
 	transaction, err := s.txRepo.GetByIDForUserWithDB(
 		txdb.Clauses(clause.Locking{Strength: "UPDATE"}),
 		id,
@@ -651,6 +724,9 @@ func (s *TransactionService) deleteWithTx(txdb *gorm.DB, id string, userID uint)
 	}
 	if transaction.DebtOperationID != nil {
 		return ErrManagedTransactionImmutable
+	}
+	if err := validateTransactionDeleteRevision(transaction, revision, requireRevision); err != nil {
+		return err
 	}
 
 	if err := guardLendingInitialTransactionDeleteTx(txdb, transaction); err != nil {
@@ -681,12 +757,12 @@ func (s *TransactionService) deleteWithTx(txdb *gorm.DB, id string, userID uint)
 		return err
 	}
 
-	result := txdb.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Transaction{})
-	if result.Error != nil {
-		return result.Error
+	deleted, err := s.txRepo.DeleteForUserWithDB(txdb, id, userID, transaction.UpdatedAt)
+	if err != nil {
+		return err
 	}
-	if result.RowsAffected != 1 {
-		return ErrTransactionNotFound
+	if deleted != 1 {
+		return ErrTransactionEditConflict
 	}
 	if err := repository.NewTagRepository(txdb).DecrementUsedCountsByNames(userID, transactionTagNames(transaction.Tags)); err != nil {
 		return err
@@ -715,14 +791,23 @@ func isBusinessManagedTransaction(transaction *model.Transaction) bool {
 }
 
 func (s *TransactionService) DeleteBatch(ids []string, userID uint) error {
+	return s.deleteBatch(ids, userID, nil, false)
+}
+
+func (s *TransactionService) deleteBatch(ids []string, userID uint, revisions map[string]string, requireRevision bool) error {
 	orderedIDs := append([]string(nil), ids...)
 	sort.Strings(orderedIDs)
 	return financeWriteTransaction(s.txRepo.DB(), func(txdb *gorm.DB) error {
+		if requireRevision {
+			if err := s.preflightDeleteRevisionsTx(txdb, orderedIDs, userID, revisions); err != nil {
+				return err
+			}
+		}
 		if err := s.preflightLendingTransactionDeletesTx(txdb, orderedIDs, userID); err != nil {
 			return err
 		}
 		for _, id := range orderedIDs {
-			if err := s.deleteWithTx(txdb, id, userID); err != nil {
+			if err := s.deleteWithRevisionTx(txdb, id, userID, revisions[id], requireRevision); err != nil {
 				return err
 			}
 		}

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/api_exception.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
@@ -18,6 +19,7 @@ import '../../attachments/data/attachment_repository.dart';
 import '../../attachments/data/attachment_staged_sync.dart';
 import '../../attachments/presentation/attachment_picker_field.dart';
 import '../../transactions/application/ledger_refresh.dart';
+import '../application/reminder_payment_controller.dart';
 import '../data/reminder_repository.dart';
 
 class ReminderPage extends ConsumerStatefulWidget {
@@ -40,6 +42,7 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
   @override
   Widget build(BuildContext context) {
     final dashboardState = ref.watch(reminderDashboardProvider);
+    final pendingPayments = ref.watch(reminderPaymentControllerProvider);
 
     final page = Scaffold(
       appBar: AppBar(
@@ -76,6 +79,8 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
           onDelete: _deleteReminder,
           onRecordPayment: (reminder) =>
               _openPaymentDialog(reminder, dashboard.paymentAccounts),
+          pendingPayments: pendingPayments,
+          onRetryPayment: _retryPayment,
         ),
       ),
     );
@@ -257,6 +262,12 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
     ReminderItem reminder,
     List<Account> paymentAccounts,
   ) async {
+    if (ref.read(reminderPaymentControllerProvider).containsKey(reminder.id)) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先通过“重试确认上次付款”确认原付款结果')));
+      return;
+    }
     final result = await _showPaymentDialog(
       context: context,
       reminder: reminder,
@@ -274,15 +285,21 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
       successMessage: '还款已记录',
       supersededAttachmentRetryRecordId: reminder.id,
       request: () => ref
-          .read(reminderRepositoryProvider)
-          .recordPayment(
-            reminder.id,
-            amount: result.amount,
-            accountId: result.accountId,
-            principalAmount: result.principalAmount,
-            interestAmount: result.interestAmount,
-          )
-          .then((_) {}),
+          .read(reminderPaymentControllerProvider.notifier)
+          .submit(reminder.id, result),
+    );
+  }
+
+  Future<void> _retryPayment(String id) async {
+    if (_isBusy || !await _confirmDiscardRetryForMutation(id) || !mounted) {
+      return;
+    }
+    await _runAction(
+      action: 'payment-$id',
+      successMessage: '还款已确认',
+      supersededAttachmentRetryRecordId: id,
+      request: () =>
+          ref.read(reminderPaymentControllerProvider.notifier).submit(id),
     );
   }
 
@@ -423,7 +440,13 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
           context,
         ).showSnackBar(SnackBar(content: Text(error.message)));
       } else {
-        setState(() => _errorMessage = '负债提醒保存失败');
+        setState(
+          () => _errorMessage = error is ApiException
+              ? error.message
+              : action.startsWith('payment-')
+              ? '付款结果尚未确认，请使用原请求重试。'
+              : '负债提醒保存失败',
+        );
       }
     } finally {
       if (mounted) {
@@ -537,6 +560,8 @@ class _ReminderContent extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     required this.onRecordPayment,
+    required this.pendingPayments,
+    required this.onRetryPayment,
   });
 
   final ReminderDashboard dashboard;
@@ -548,6 +573,8 @@ class _ReminderContent extends StatelessWidget {
   final ValueChanged<ReminderItem> onEdit;
   final ValueChanged<ReminderItem> onDelete;
   final ValueChanged<ReminderItem> onRecordPayment;
+  final Map<String, PendingReminderPayment> pendingPayments;
+  final ValueChanged<String> onRetryPayment;
 
   @override
   Widget build(BuildContext context) {
@@ -571,6 +598,17 @@ class _ReminderContent extends StatelessWidget {
                 ),
                 _ReminderRowKind.summary => _DebtSummaryCard(
                   summary: dashboard.summary,
+                ),
+                _ReminderRowKind.pending => Column(
+                  children: [
+                    for (final entry in pendingPayments.entries)
+                      _PendingPaymentPanel(
+                        id: entry.key,
+                        pending: entry.value,
+                        disabled: busyAction != null,
+                        onRetry: () => onRetryPayment(entry.key),
+                      ),
+                  ],
                 ),
                 _ReminderRowKind.empty => const _EmptyReminderCard(),
                 _ReminderRowKind.section => _ReminderSectionLabel(
@@ -599,12 +637,16 @@ class _ReminderContent extends StatelessWidget {
     if (dashboard.reminders.isEmpty) {
       return [
         if (errorMessage != null) const _ReminderRow(_ReminderRowKind.error),
+        if (pendingPayments.isNotEmpty)
+          const _ReminderRow(_ReminderRowKind.pending),
         const _ReminderRow(_ReminderRowKind.summary),
         const _ReminderRow(_ReminderRowKind.empty),
       ];
     }
     return [
       if (errorMessage != null) const _ReminderRow(_ReminderRowKind.error),
+      if (pendingPayments.isNotEmpty)
+        const _ReminderRow(_ReminderRowKind.pending),
       const _ReminderRow(_ReminderRowKind.summary),
       ..._sectionRows('进行中', dashboard.activeReminders),
       ..._sectionRows('已暂停', dashboard.inactiveReminders),
@@ -653,9 +695,49 @@ class _ReminderRow {
   final bool readOnly;
 }
 
-enum _ReminderRowKind { error, summary, empty, section, item }
+enum _ReminderRowKind { error, pending, summary, empty, section, item }
 
 enum _ReminderMenuAction { none, payment, edit, toggle, delete }
+
+class _PendingPaymentPanel extends StatelessWidget {
+  const _PendingPaymentPanel({
+    required this.id,
+    required this.pending,
+    required this.disabled,
+    required this.onRetry,
+  });
+
+  final String id;
+  final PendingReminderPayment pending;
+  final bool disabled;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final request = pending.request;
+    final spending = request.consumptionAmount;
+    return PremiumSurface(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text('上次付款结果未确认，原金额、账户及消费口径已锁定。'),
+          const SizedBox(height: 6),
+          Text(
+            '实际付款 ${_formatMoney(request.amount)} · 计入消费 ${spending == null ? '待确认' : _formatMoney(spending)}',
+          ),
+          if (request.spendingPolicyVersion == 0)
+            const Text('按原请求确认旧版付款，不转换为新口径。'),
+          TextButton(
+            key: ValueKey('reminder-payment-retry-$id'),
+            onPressed: disabled || pending.saving ? null : onRetry,
+            child: Text(pending.saving ? '确认中…' : '重试确认上次付款'),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
 class _ReminderErrorView extends StatelessWidget {
   const _ReminderErrorView({
@@ -1323,6 +1405,7 @@ class _ReminderFormDialogState extends State<_ReminderFormDialog> {
   late String _loanType;
   late String _color;
   String? _accountId;
+  String? _principalSpendingMode;
   bool _showMoreDetails = false;
   late List<LedgerAttachment> _attachments;
   List<PendingAttachmentFile> _pendingAttachmentFiles = const [];
@@ -1364,6 +1447,7 @@ class _ReminderFormDialogState extends State<_ReminderFormDialog> {
     );
     _remarkController = TextEditingController(text: request.remark);
     _loanType = request.loanType;
+    _principalSpendingMode = request.principalSpendingMode;
     _color = request.color;
     _attachments = decodeAttachmentPaths(
       request.evidence,
@@ -1467,6 +1551,31 @@ class _ReminderFormDialogState extends State<_ReminderFormDialog> {
                     }
                     return null;
                   },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  key: const ValueKey('reminder-principal-default'),
+                  initialValue: _principalSpendingMode ?? '',
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '新付款本金消费默认',
+                    helperText: '仅用于新付款；不根据关联账户推断，不改变历史',
+                    helperMaxLines: 2,
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: '', child: Text('未确认，付款时选择')),
+                    DropdownMenuItem(
+                      value: 'repayment',
+                      child: Text('偿还本金，不计消费'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'on_payment',
+                      child: Text('付款时确认本金消费'),
+                    ),
+                  ],
+                  onChanged: (value) =>
+                      setState(() => _principalSpendingMode = value),
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -1686,6 +1795,7 @@ class _ReminderFormDialogState extends State<_ReminderFormDialog> {
           color: _color,
           remark: _remarkController.text.trim(),
           evidence: _encodeAttachmentEvidence(_attachments),
+          principalSpendingMode: _principalSpendingMode,
         ),
         attachments: _attachments,
         pendingFiles: _pendingAttachmentFiles,
@@ -1710,12 +1820,12 @@ String _encodeAttachmentEvidence(List<LedgerAttachment> attachments) {
   return encodeAttachmentPaths(attachments.map((item) => item.path).toList());
 }
 
-Future<_PaymentFormResult?> _showPaymentDialog({
+Future<ReminderPaymentRequest?> _showPaymentDialog({
   required BuildContext context,
   required ReminderItem reminder,
   required List<Account> paymentAccounts,
 }) {
-  return showDialog<_PaymentFormResult>(
+  return showDialog<ReminderPaymentRequest>(
     context: context,
     builder: (context) =>
         _PaymentDialog(reminder: reminder, paymentAccounts: paymentAccounts),
@@ -1738,6 +1848,10 @@ class _PaymentDialogState extends State<_PaymentDialog> {
   late final TextEditingController _principalController;
   late final TextEditingController _interestController;
   String? _accountId;
+  String? _principalSpendingMode;
+  String _interestSpendingMode = 'new_expense';
+  bool _interestConfirmed = false;
+  String? _splitError;
 
   @override
   void initState() {
@@ -1749,9 +1863,40 @@ class _PaymentDialogState extends State<_PaymentDialog> {
     );
     _principalController = TextEditingController();
     _interestController = TextEditingController();
+    _principalSpendingMode = widget.reminder.principalSpendingMode;
+    for (final controller in [
+      _amountController,
+      _principalController,
+      _interestController,
+    ]) {
+      controller.addListener(_amountChanged);
+    }
     _accountId = widget.paymentAccounts.isEmpty
         ? null
         : widget.paymentAccounts.first.id;
+  }
+
+  void _amountChanged() {
+    setState(() => _splitError = null);
+  }
+
+  ReminderPaymentRequest? get _preview {
+    try {
+      return _requestFromForm();
+    } on ApiException {
+      return null;
+    }
+  }
+
+  ReminderPaymentRequest _requestFromForm() {
+    return ReminderPaymentRequest.newPayment(
+      amount: double.tryParse(_amountController.text.trim()) ?? double.nan,
+      accountId: _accountId,
+      principalAmount: _parseOptionalAmount(_principalController.text),
+      interestAmount: _parseOptionalAmount(_interestController.text),
+      principalSpendingMode: _principalSpendingMode,
+      interestSpendingMode: _interestSpendingMode,
+    );
   }
 
   @override
@@ -1804,6 +1949,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                         ],
                         onChanged: (value) =>
                             setState(() => _accountId = value),
+                        validator: (value) =>
+                            value == null || value.isEmpty ? '请选择付款账户' : null,
                       ),
                       const SizedBox(height: 12),
                       Row(
@@ -1834,11 +1981,106 @@ class _PaymentDialogState extends State<_PaymentDialog> {
                                 labelText: '利息',
                                 border: OutlineInputBorder(),
                               ),
-                              validator: _validateInterestAmount,
+                              validator: _validateOptionalAmount,
                             ),
                           ),
                         ],
                       ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('payment-principal-mode'),
+                        initialValue: _principalSpendingMode ?? '',
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: '本次本金消费口径',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: '',
+                            child: Text('请选择，不根据账户推断'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'repayment',
+                            child: Text('偿还本金，不计消费'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'on_payment',
+                            child: Text('付款时确认本金消费'),
+                          ),
+                        ],
+                        validator: (value) =>
+                            value == null || value.isEmpty ? '请选择本金消费口径' : null,
+                        onChanged: (value) =>
+                            setState(() => _principalSpendingMode = value),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        key: const ValueKey('payment-interest-mode'),
+                        initialValue: _interestSpendingMode,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: '本次利息消费口径',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'new_expense',
+                            child: Text('新增利息支出（默认）'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'already_recorded',
+                            child: Text('已记支出，不重复计入'),
+                          ),
+                        ],
+                        onChanged: (value) => setState(() {
+                          _interestSpendingMode = value ?? 'new_expense';
+                          _interestConfirmed = false;
+                        }),
+                      ),
+                      if (_interestSpendingMode == 'already_recorded')
+                        FormField<bool>(
+                          validator: (_) =>
+                              _interestConfirmed ? null : '请确认这笔利息已计入支出',
+                          builder: (field) => Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              CheckboxListTile(
+                                key: const ValueKey('payment-interest-confirm'),
+                                contentPadding: EdgeInsets.zero,
+                                value: _interestConfirmed,
+                                title: const Text('我确认这笔利息已计入支出'),
+                                controlAffinity:
+                                    ListTileControlAffinity.leading,
+                                onChanged: (value) => setState(() {
+                                  _interestConfirmed = value ?? false;
+                                  field.didChange(_interestConfirmed);
+                                }),
+                              ),
+                              if (field.errorText != null)
+                                Text(
+                                  field.errorText!,
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      if (_preview?.consumptionAmount != null)
+                        Text(
+                          '实际付款 ${_formatMoney(_preview!.amount)} · 计入消费 ${_formatMoney(_preview!.consumptionAmount!)}',
+                        ),
+                      const SizedBox(height: 8),
+                      const Text('提交前确认服务支持新口径；未确认时不会自动按旧口径付款。'),
+                      if (_splitError != null)
+                        Text(
+                          _splitError!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -1859,7 +2101,7 @@ class _PaymentDialogState extends State<_PaymentDialog> {
 
   String? _validatePositiveAmount(String? value) {
     final amount = double.tryParse(value?.trim() ?? '');
-    if (amount == null || amount <= 0) {
+    if (amount == null || !amount.isFinite || amount <= 0) {
       return '请输入大于 0 的金额';
     }
     return null;
@@ -1871,33 +2113,8 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       return null;
     }
     final amount = double.tryParse(text);
-    if (amount == null || amount < 0) {
+    if (amount == null || !amount.isFinite || amount < 0) {
       return '请输入有效金额';
-    }
-    return null;
-  }
-
-  String? _validateInterestAmount(String? value) {
-    final valueError = _validateOptionalAmount(value);
-    if (valueError != null) {
-      return valueError;
-    }
-    final amount = double.tryParse(_amountController.text.trim());
-    if (amount == null || amount <= 0) {
-      return null;
-    }
-    final principal = _parseOptionalAmount(_principalController.text);
-    final interest = _parseOptionalAmount(value ?? '');
-    if (principal == null && interest == null) {
-      return null;
-    }
-
-    final normalizedPrincipal = principal ?? amount - (interest ?? 0);
-    final normalizedInterest = interest ?? amount - (principal ?? 0);
-    if (normalizedPrincipal < 0 ||
-        normalizedInterest < 0 ||
-        (normalizedPrincipal + normalizedInterest - amount).abs() > 0.01) {
-      return '本金+利息必须等于还款金额';
     }
     return null;
   }
@@ -1907,29 +2124,20 @@ class _PaymentDialogState extends State<_PaymentDialog> {
       return;
     }
 
-    Navigator.of(context).pop(
-      _PaymentFormResult(
-        amount: double.parse(_amountController.text.trim()),
-        accountId: _accountId,
-        principalAmount: _parseOptionalAmount(_principalController.text),
-        interestAmount: _parseOptionalAmount(_interestController.text),
-      ),
-    );
+    try {
+      final request = _requestFromForm();
+      final remaining = widget.reminder.currentBalance;
+      if (remaining != null &&
+          (request.principalAmount! * 100).round() >
+              (remaining * 100).round()) {
+        setState(() => _splitError = '还款本金不能超过待还本金');
+        return;
+      }
+      Navigator.of(context).pop(request);
+    } on ApiException catch (error) {
+      setState(() => _splitError = error.message);
+    }
   }
-}
-
-class _PaymentFormResult {
-  const _PaymentFormResult({
-    required this.amount,
-    this.accountId,
-    this.principalAmount,
-    this.interestAmount,
-  });
-
-  final double amount;
-  final String? accountId;
-  final double? principalAmount;
-  final double? interestAmount;
 }
 
 double? _parseOptionalAmount(String value) {

@@ -84,7 +84,7 @@ func NewBackupService(
 		familyMemberRepo: familyMemberRepo,
 		aiReportRepo:     aiReportRepo,
 		maxRestoreBytes:  limit,
-		dbTransaction:    func(callback func(*gorm.DB) error) error { return db.Transaction(callback) },
+		dbTransaction:    func(callback func(*gorm.DB) error) error { return inventoryRestoreTransaction(db, callback) },
 		attachmentCommit: func(plan *attachmentRestorePlan) error { return plan.commit() },
 		cleanupWarning: func(err error) {
 			log.Printf("Warning: attachment restore finalization: %v", err)
@@ -111,6 +111,9 @@ func (s *BackupService) WithUploadService(uploadService *UploadService) *BackupS
 }
 
 type FullBackupData struct {
+	BudgetRevisions      []model.BudgetRevision      `json:"-"`
+	NetWorthDecisions    []model.NetWorthDecision    `json:"-"`
+	Inventory            *inventoryBackupData        `json:"-"`
 	DebtPlans            []model.DebtPlan            `json:"debt_plans,omitempty"`
 	DebtOperations       []model.DebtOperation       `json:"debt_operations,omitempty"`
 	DebtAllocations      []model.DebtAllocation      `json:"debt_allocations,omitempty"`
@@ -289,6 +292,15 @@ func (s *BackupService) createBackupSnapshot(snapshot *gorm.DB, userID uint) (*F
 	if err := captureDebtBackup(snapshot, userID, backup); err != nil {
 		return nil, err
 	}
+	if err := captureInventoryBackup(snapshot, userID, backup); err != nil {
+		return nil, err
+	}
+	if err := captureBackup211Facts(snapshot, userID, backup); err != nil {
+		return nil, err
+	}
+	if err := finalizeBackupImportDedup(backup); err != nil {
+		return nil, err
+	}
 	if err := s.validateBackupExportAttachmentReferences(userID, backup); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrBackupAttachmentIntegrity, err)
 	}
@@ -308,27 +320,45 @@ func (s *BackupService) createBackupSnapshot(snapshot *gorm.DB, userID uint) (*F
 	return backup, nil
 }
 
-func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) error {
+func (s *BackupService) readRestoreFile(file *multipart.FileHeader) ([]byte, error) {
 	if file == nil {
-		return ErrInvalidBackupFormat
+		return nil, ErrInvalidBackupFormat
 	}
 	limit := s.MaxRestoreBytes()
 	if file.Size > limit {
-		return ErrBackupFileTooLarge
+		return nil, ErrBackupFileTooLarge
 	}
 	f, err := file.Open()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer f.Close()
-
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if int64(len(data)) > limit {
-		return ErrBackupFileTooLarge
+		return nil, ErrBackupFileTooLarge
 	}
+	return data, nil
+}
+
+func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) error {
+	data, err := s.readRestoreFile(file)
+	if err != nil {
+		return restoreOutcome("not_committed", err)
+	}
+	s.restoreMu.Lock()
+	defer s.restoreMu.Unlock()
+	err = s.restoreBackupData(userID, data, nil)
+	var outcome *RestoreOutcomeError
+	if err != nil && !errors.As(err, &outcome) {
+		return restoreOutcome("not_committed", err)
+	}
+	return err
+}
+
+func (s *BackupService) restoreBackupData(userID uint, data []byte, operation *restoreOperation) error {
 	if _, err := preflightBackupJSON(data); err != nil {
 		return err
 	}
@@ -343,6 +373,9 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 	if err := s.rejectCrossUserBackupReferences(userID, &backup); err != nil {
 		return err
 	}
+	if err := validateInventoryBackup(&backup); err != nil {
+		return err
+	}
 	if err := validateDebtBackup(&backup); err != nil {
 		return err
 	}
@@ -350,12 +383,10 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 		return err
 	}
 
-	s.restoreMu.Lock()
-	defer s.restoreMu.Unlock()
 	releaseStorage := acquireAttachmentStorageWrite()
 	defer releaseStorage()
 	if !AttachmentStorageAvailable(userID) {
-		return ErrAttachmentRecoveryPending
+		return restoreOutcome("not_committed", ErrAttachmentRecoveryPending)
 	}
 	if err := s.validateBackupAttachmentMetadataFiles(userID, &backup); err != nil {
 		return err
@@ -368,9 +399,18 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 
 	dbTransaction := s.dbTransaction
 	if dbTransaction == nil {
-		dbTransaction = func(callback func(*gorm.DB) error) error { return s.db.Transaction(callback) }
+		dbTransaction = func(callback func(*gorm.DB) error) error { return inventoryRestoreTransaction(s.db, callback) }
 	}
 	restoreErr := dbTransaction(func(tx *gorm.DB) error {
+		if _, err := repository.NewUserRepository(tx).GetByIDForUpdate(userID); err != nil {
+			return err
+		}
+		if err := rejectBackup211IDCollisions(tx, userID, &backup); err != nil {
+			return err
+		}
+		if err := restoreInventoryBackupTx(tx, userID, &backup); err != nil {
+			return err
+		}
 		if err := s.clearUserDataTx(tx, userID); err != nil {
 			return err
 		}
@@ -498,6 +538,9 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 		if err := restoreDebtBackupTx(tx, userID, &backup); err != nil {
 			return err
 		}
+		if err := restoreBackup211FactsTx(tx, userID, &backup); err != nil {
+			return err
+		}
 
 		for _, notificationLog := range backup.NotificationLogs {
 			notificationLog.UserID = userID
@@ -514,18 +557,30 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 			return err
 		}
 
+		if operation != nil {
+			committed := *operation
+			committed.Committed = true
+			committed.Warnings = BackupImportDedupWarnings(&backup)
+			if attachmentPlan != nil {
+				marker := attachmentPlan.marker()
+				committed.Attachment = &marker
+			}
+			if err := saveRestoreOperation(tx, userID, committed); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 	if restoreErr != nil {
 		if attachmentPlan == nil {
-			return restoreErr
+			return restoreOutcome("unknown", restoreErr)
 		}
 		committed, markerErr := s.attachmentRestoreMarkerCommitted(attachmentPlan)
 		if markerErr != nil {
 			// The commit outcome is uncertain. Preserve the staged generation so
 			// startup recovery can decide from the permanent database marker.
 			markAttachmentRecoveryPending(userID)
-			return fmt.Errorf("%w: %v", ErrAttachmentRecoveryPending, errors.Join(restoreErr, fmt.Errorf("verify attachment restore commit: %w", markerErr), attachmentPlan.close()))
+			return restoreOutcome("unknown", fmt.Errorf("%w: %v", ErrAttachmentRecoveryPending, errors.Join(restoreErr, fmt.Errorf("verify attachment restore commit: %w", markerErr), attachmentPlan.close())))
 		}
 		if !committed {
 			return errors.Join(restoreErr, attachmentPlan.rollback())
@@ -535,7 +590,11 @@ func (s *BackupService) RestoreBackup(userID uint, file *multipart.FileHeader) e
 	if attachmentPlan != nil {
 		if err := s.finalizeCommittedAttachmentRestore(attachmentPlan); err != nil {
 			markAttachmentRecoveryPending(userID)
-			return err
+			return restoreOutcome("committed_pending", err)
+		}
+		if err := s.completeRestoreGeneration(userID, attachmentPlan.generation); err != nil {
+			markAttachmentRecoveryPending(userID)
+			return restoreOutcome("committed_pending", fmt.Errorf("%w: persist restore completion: %v", ErrAttachmentRecoveryPending, err))
 		}
 		clearAttachmentRecoveryPending(userID)
 	}
@@ -593,6 +652,9 @@ func (s *BackupService) clearUserData(userID uint) {
 }
 
 func (s *BackupService) clearUserDataTx(tx *gorm.DB, userID uint) error {
+	if err := clearBackup211FactsTx(tx, userID); err != nil {
+		return err
+	}
 	for _, item := range []any{&model.DebtAllocation{}, &model.DebtOperation{}, &model.DebtPlan{}} {
 		if err := tx.Where("user_id = ?", userID).Delete(item).Error; err != nil {
 			return err

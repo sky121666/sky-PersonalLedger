@@ -1,18 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:go_router/go_router.dart';
 
-import '../../../app/router/app_route_paths.dart';
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/api_exception.dart';
 import '../application/ledger_refresh.dart';
 import '../application/transaction_list_controller.dart';
 import '../data/transaction_models.dart';
 import '../data/transaction_repository.dart';
+import 'quick_transaction_identity.dart';
+import 'quick_transaction_sheet.dart';
+import 'transaction_spending_text.dart';
 
 enum _TransactionListAction { toggle, edit, delete }
 
@@ -29,6 +31,7 @@ class _TransactionDetailsPageState
   final _scrollController = ScrollController();
   final _searchController = TextEditingController();
   final Set<String> _selectedIds = {};
+  bool _deleteBusy = false;
 
   /// 初始化列表滚动监听。
   @override
@@ -74,7 +77,7 @@ class _TransactionDetailsPageState
             ? [
                 IconButton(
                   key: const ValueKey('transaction-add'),
-                  onPressed: () => context.push(AppRoutePaths.quickTransaction),
+                  onPressed: () => showQuickTransactionSheet(context),
                   tooltip: '新增交易',
                   icon: const Icon(Icons.add),
                 ),
@@ -90,7 +93,7 @@ class _TransactionDetailsPageState
                 ),
                 IconButton(
                   key: const ValueKey('transaction-batch-delete'),
-                  onPressed: _confirmBatchDelete,
+                  onPressed: _deleteBusy ? null : _confirmBatchDelete,
                   icon: const Icon(Icons.delete_outline),
                   tooltip: '删除选中交易',
                 ),
@@ -192,8 +195,11 @@ class _TransactionDetailsPageState
             isLast: itemIndex == state.items.length - 1,
             selectionMode: _selectedIds.isNotEmpty,
             selected: _selectedIds.contains(item.id),
-            onTap: () =>
-                context.push(AppRoutePaths.quickTransaction, extra: item),
+            onTap: () => showQuickTransactionSheet(
+              context,
+              transaction: item,
+              heroScope: 'transactions',
+            ),
             onSelectionToggle: () => _toggleSelection(item.id),
             onDelete: () => _confirmDelete(item),
           );
@@ -221,74 +227,145 @@ class _TransactionDetailsPageState
   }
 
   Future<void> _confirmDelete(TransactionItem item) async {
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: '删除交易',
-      message: '删除「${item.displayTitle}」？',
-      confirmText: '删除',
-      isDanger: true,
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
-
+    if (_deleteBusy) return;
+    setState(() => _deleteBusy = true);
     try {
+      final snapshot = await _readDeleteConfirmation(item.id);
+      if (!mounted) return;
+      final confirmed = await _showDeleteConfirmation([snapshot], batch: false);
+      if (!confirmed || !mounted) return;
       await ref
-          .read(transactionListControllerProvider.notifier)
-          .deleteTransaction(item.id);
+          .read(transactionRepositoryProvider)
+          .delete(snapshot.id, expectedRevision: snapshot.editVersion);
+      if (!mounted) return;
       ref.invalidateLedgerMutationViews();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('交易已删除')));
-      }
+      setState(() => _selectedIds.remove(snapshot.id));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('交易已删除')));
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('交易删除失败')));
-      }
+      _showDeleteFailure(error);
+    } finally {
+      if (mounted) setState(() => _deleteBusy = false);
     }
   }
 
   Future<void> _confirmBatchDelete() async {
     final ids = _selectedIds.toList();
-    if (ids.isEmpty) {
-      return;
-    }
-
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: '删除选中交易',
-      message: '删除 ${ids.length} 笔交易？',
-      confirmText: '删除',
-      isDanger: true,
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
-
+    if (ids.isEmpty || _deleteBusy) return;
+    setState(() => _deleteBusy = true);
     try {
+      final snapshots = await Future.wait(ids.map(_readDeleteConfirmation));
+      if (!mounted) return;
+      final confirmed = await _showDeleteConfirmation(snapshots, batch: true);
+      if (!confirmed || !mounted) return;
       await ref
-          .read(transactionListControllerProvider.notifier)
-          .deleteTransactions(ids);
+          .read(transactionRepositoryProvider)
+          .batchDelete(
+            ids,
+            expectedRevisions: {
+              for (final item in snapshots) item.id: item.editVersion,
+            },
+          );
+      if (!mounted) return;
       ref.invalidateLedgerMutationViews();
-      if (mounted) {
-        setState(_selectedIds.clear);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('已删 ${ids.length} 笔')));
-      }
+      setState(() => _selectedIds.removeAll(ids));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('已删 ${ids.length} 笔')));
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('交易删除失败')));
-      }
+      _showDeleteFailure(error);
+    } finally {
+      if (mounted) setState(() => _deleteBusy = false);
     }
   }
 
+  Future<TransactionItem> _readDeleteConfirmation(String id) async {
+    final item = await ref.read(transactionRepositoryProvider).getById(id);
+    if (item.id != id || item.editVersion.trim().isEmpty) {
+      throw const ApiException(
+        message: '缺少删除确认版本，请重新读取交易；旧客户端或服务端请先升级',
+        code: 42801,
+      );
+    }
+    return item;
+  }
+
+  Future<bool> _showDeleteConfirmation(
+    List<TransactionItem> snapshots, {
+    required bool batch,
+  }) async {
+    final message = StringBuffer(
+      batch
+          ? '删除 ${snapshots.length} 笔交易？'
+          : '删除「${snapshots.single.displayTitle}」？',
+    );
+    for (final item in snapshots) {
+      final account = item.type == TransactionType.transfer
+          ? '${item.account?.name ?? '转出账户'} → ${item.toAccount?.name ?? '转入账户'}'
+          : item.account?.name ?? '账户';
+      message.write(
+        '\n${item.displayTitle} · ${item.typeLabel} ${formatMoney(item.amount)}'
+        '\n${_formatDateTime(item.transactionDate)} · $account',
+      );
+      if (item.remark.trim().isNotEmpty) message.write('\n${item.remark}');
+    }
+    message.write('\n\n请核对金额和账户；删除后无法恢复。');
+    if (batch) message.write('任一交易变化时，整批都不会删除。');
+    return await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            scrollable: true,
+            title: Text(batch ? '删除选中交易' : '删除交易'),
+            content: Text(message.toString()),
+            actions: [
+              OutlinedButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('删除'),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  void _showDeleteFailure(Object error) {
+    if (!mounted) return;
+    final apiError = error is ApiException ? error : null;
+    final review =
+        apiError?.code == 40914 ||
+        apiError?.code == 42801 ||
+        apiError?.statusCode == 404;
+    final message = apiError?.message ?? '交易删除失败，请稍后重试。';
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(review ? '$message。请刷新核对后重新确认，当前选择已保留。' : message),
+        action: review
+            ? SnackBarAction(
+                label: '刷新核对',
+                onPressed: () {
+                  if (mounted) {
+                    ref
+                        .read(transactionListControllerProvider.notifier)
+                        .refresh();
+                  }
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
   void _toggleSelection(String id) {
+    if (_deleteBusy) return;
     setState(() {
       if (!_selectedIds.add(id)) {
         _selectedIds.remove(id);
@@ -297,12 +374,14 @@ class _TransactionDetailsPageState
   }
 
   void _selectCurrentPage(List<TransactionItem> items) {
+    if (_deleteBusy) return;
     setState(() {
       _selectedIds.addAll(items.map((item) => item.id));
     });
   }
 
   void _clearSelection() {
+    if (_deleteBusy) return;
     setState(_selectedIds.clear);
   }
 
@@ -899,10 +978,17 @@ class _TransactionListTileState extends ConsumerState<_TransactionListTile> {
       top: widget.isFirst ? groupedRadius : Radius.zero,
       bottom: widget.isLast ? groupedRadius : Radius.zero,
     );
+    final spendingText = transactionSpendingText(item);
+    final transactionIcon = IconBadge(
+      icon: isLending ? Icons.handshake_outlined : _typeIcon(item.type),
+      color: amountColor,
+      size: 32,
+      iconSize: 17,
+    );
 
     return Semantics(
       label:
-          '${isLending ? '借贷往来' : item.typeLabel}，$semanticTitle，金额$prefix${formatMoney(item.amount)}，$subtitle',
+          '${isLending ? '借贷往来' : item.typeLabel}，$semanticTitle，金额$prefix${formatMoney(item.amount)}，$subtitle${spendingText.isEmpty ? '' : '，$spendingText'}',
       selected: selected,
       child: Padding(
         key: ValueKey('transaction-item-${item.id}'),
@@ -949,14 +1035,15 @@ class _TransactionListTileState extends ConsumerState<_TransactionListTile> {
                               ),
                             )
                           else
-                            IconBadge(
-                              icon: isLending
-                                  ? Icons.handshake_outlined
-                                  : _typeIcon(item.type),
-                              color: amountColor,
-                              size: 32,
-                              iconSize: 17,
-                            ),
+                            item.isManagedTransaction
+                                ? transactionIcon
+                                : Hero(
+                                    tag: quickTransactionHeroTag(
+                                      item.id,
+                                      scope: 'transactions',
+                                    ),
+                                    child: transactionIcon,
+                                  ),
                           const SizedBox(width: 9),
                           Expanded(
                             child: ExcludeSemantics(
@@ -1008,6 +1095,21 @@ class _TransactionListTileState extends ConsumerState<_TransactionListTile> {
                                           fontWeight: FontWeight.w600,
                                         ),
                                   ),
+                                  if (spendingText.isNotEmpty) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      spendingText,
+                                      key: ValueKey(
+                                        'transaction-spending-${item.id}',
+                                      ),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: colorScheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
                                   if (_expanded && remark.isNotEmpty) ...[
                                     const SizedBox(height: 6),
                                     Text(

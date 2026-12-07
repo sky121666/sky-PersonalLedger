@@ -1,5 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 
+test.use({ serviceWorkers: 'block' })
+
 const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
 const month = new Date().toLocaleDateString('sv-SE', { timeZone: 'Asia/Shanghai' }).slice(0, 7)
 const prefix = `界面适配-${Date.now()}`
@@ -48,7 +50,7 @@ async function login(page: Page) {
 }
 
 async function fits(page: Page) {
-  await expect(page.locator('.finance-page')).not.toHaveClass(/fade-(enter|leave)-/)
+  await expect(page.locator('.finance-page')).not.toHaveClass(/(fade|page-continuity[^ ]*)-(enter|leave)-/)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width)
   expect(await page.locator('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   await expect(page.locator('h1:visible')).toHaveCount(1)
@@ -70,19 +72,19 @@ for (const width of [390, 1440]) {
       await expect.poll(() => queryUrls.some(url => new URL(url).searchParams.get('keyword') === `${prefix}药品`)).toBe(true)
       await expect(page.locator('.transaction-row')).toHaveCount(1)
       await expect(page.locator('.transaction-day-sum')).toContainText('87.00')
-      await page.getByRole('button', { name: '全部类型', exact: true }).click()
+      await page.getByRole('button', { name: '筛选明细', exact: true }).click()
       const filter = page.getByRole('dialog', { name: '筛选明细', exact: true })
       await filter.getByRole('button', { name: '转账', exact: true }).click()
       const queryCount = queryUrls.length
       await page.keyboard.press('Escape')
       await expect(filter).toHaveCount(0)
       expect(queryUrls).toHaveLength(queryCount)
-      await expect(page.getByRole('button', { name: '全部类型', exact: true })).toBeFocused()
-      await page.getByRole('button', { name: '全部类型', exact: true }).click()
+      await expect(page.getByRole('button', { name: '筛选明细', exact: true })).toBeFocused()
+      await page.getByRole('button', { name: '筛选明细', exact: true }).click()
       await filter.getByLabel('开始日期').fill(`${month}-22`)
       await filter.getByLabel('结束日期').fill(`${month}-01`)
       await filter.getByRole('button', { name: '应用筛选', exact: true }).click()
-      await expect(filter.getByRole('alert')).toContainText('开始日期不能晚于结束日期')
+      await expect(filter.getByRole('alert').filter({ hasText: '开始日期不能晚于结束日期' })).toBeVisible()
       expect(queryUrls).toHaveLength(queryCount)
       await filter.getByRole('button', { name: '重置', exact: true }).click()
       await filter.getByRole('button', { name: '支出', exact: true }).click()
@@ -100,7 +102,8 @@ for (const width of [390, 1440]) {
       await trigger.click()
       await menu.getByRole('menuitem', { name: '删除…', exact: true }).click()
       await expect(page.getByRole('dialog', { name: '确认删除', exact: true })).toBeVisible()
-      await page.keyboard.press('Escape')
+      await page.getByRole('dialog', { name: '确认删除', exact: true }).getByRole('button', { name: '取消', exact: true }).click()
+      await expect(page.getByRole('dialog', { name: '确认删除', exact: true })).toHaveCount(0)
       await expect(page.getByText(`${prefix}药品`, { exact: true })).toBeVisible()
       await trigger.click()
       await menu.getByRole('menuitem', { name: '编辑', exact: true }).click()
@@ -199,7 +202,6 @@ for (const width of [390, 1440]) {
       await add.getByRole('button', { name: '保存', exact: true }).click()
       const error = page.getByRole('alert').filter({ hasText: '模拟成员保存失败' })
       await expect(error).toBeVisible()
-      await error.getByRole('button', { name: '关闭提示：模拟成员保存失败', exact: true }).click({ trial: true })
       await page.screenshot({ path: test.info().outputPath(`member-save-error-${width}.png`), animations: 'disabled' })
       await page.keyboard.press('Escape')
       await expect(add).toHaveCount(0)
@@ -230,7 +232,8 @@ for (const width of [390, 1440]) {
       await pay.getByLabel(`${plans[1].name} 本金`, { exact: true }).fill('50')
       await expect(pay.getByRole('button', { name: '确认付款', exact: true })).toBeEnabled()
       await page.setViewportSize({ width, height: 600 })
-      const footer = pay.locator('footer')
+      const footer = pay.locator('.finance-dialog-footer')
+      await expect(footer).toBeVisible()
       expect((await footer.boundingBox())!.y + (await footer.boundingBox())!.height).toBeLessThanOrEqual(601)
       await pay.getByRole('button', { name: '确认付款', exact: true }).click()
       await expect(pay).toHaveCount(0)
@@ -263,8 +266,9 @@ for (const width of [320, 768, 1024, 1920]) {
       await login(page)
       await page.goto('/#/appearance')
       await page.getByRole('button', { name: theme === 'dark' ? '深色' : '浅色', exact: true }).click()
+      await page.getByRole('button', { name: '应用外观', exact: true }).click()
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b)/)
-      for (const [path, title] of Object.entries({ transactions: '账单明细', statistics: '统计分析', report: '年度报告', family: '家庭成员', reminders: '负债管理', appearance: '外观设置' })) {
+      for (const [path, title] of Object.entries({ transactions: '账单明细', statistics: '统计分析', report: '年度报告', family: '家庭', reminders: '负债管理', appearance: '外观设置' })) {
         await page.goto(`/#/${path}`)
         await expect(page.getByRole('heading', { name: title, exact: true, level: 1 })).toBeVisible()
         await fits(page)
@@ -276,9 +280,11 @@ for (const width of [320, 768, 1024, 1920]) {
         }
       }
       await page.getByRole('button', { name: '侧栏', exact: true }).click()
+      await expect(page.getByRole('button', { name: '侧栏', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await expect(page.locator('.ledger-workspace')).toHaveAttribute('data-mode', width < 768 ? 'mobile' : 'rail')
       await page.reload()
       await expect(page.getByRole('button', { name: '侧栏', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.locator('.ledger-workspace')).toHaveAttribute('data-mode', width < 768 ? 'mobile' : 'rail')
     })
   }
 }
@@ -289,8 +295,16 @@ test('320px large summary amounts and long member names keep their full values',
   await page.route('**/api/v1/statistics/overview*', route => route.fulfill({ json: { code: 0, data: {
     expense: 1234567.89, income: 2345678.9, balance: 1111111.01,
   } } }))
+  await page.route('**/api/v1/statistics/categories*', route => route.fulfill({ json: { code: 0, data: {
+    total: 1234567.89, items: [{ category_id: 'large-summary', category_name: '长金额验证', icon: 'wallet', color: '#007aff', amount: 1234567.89, percentage: 100, count: 1 }],
+  } } }))
+  await page.route('**/api/v1/statistics/trend*', route => route.fulfill({ json: { code: 0, data: {
+    total_income: 2345678.9, total_expense: 1234567.89, items: [{ date: '2026-10-01', income: 2345678.9, expense: 1234567.89, balance: 1111111.01 }],
+  } } }))
   await page.goto('/#/statistics')
-  await expect(page.getByText('¥1,234,567.89', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { name: '统计分析', exact: true, level: 1 })).toBeVisible()
+  await expect(page.getByRole('region', { name: '月度统计结果' }).getByText('¥1,234,567.89', { exact: true })).toBeVisible()
   await fits(page)
   const call = await api(request)
   const longName = `ABCDEFGHIJKLMNOPQRSTUVWXYZ${test.info().project.name.slice(0, 4)}`

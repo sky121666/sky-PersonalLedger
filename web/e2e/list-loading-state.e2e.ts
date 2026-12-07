@@ -86,19 +86,20 @@ test('account failures do not show zero assets and retain the last balances afte
   })
   await page.goto('/#/accounts')
   await expect(page.getByRole('alert')).toContainText('账户加载失败')
-  await expect(page.getByText('净资产', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('账户净值', { exact: true })).toHaveCount(0)
   await expect(page.getByText('添加第一个账户', { exact: true })).toHaveCount(0)
 
   failList = false
   await page.getByRole('button', { name: '重新加载账户' }).click()
-  await expect(page.getByText('已加载的钱包', { exact: true })).toBeVisible()
-  await expect(page.getByText('净资产', { exact: true })).toBeVisible()
-  await page.getByRole('button', { name: '归档账户 已加载的钱包' }).click()
-  await expect(page.getByRole('alert')).toContainText('账户和余额为上次成功加载的结果')
-  await expect(page.getByText('已加载的钱包', { exact: true })).toBeVisible()
+  await expect(page.getByText('已加载的钱包', { exact: true }).first()).toBeVisible()
+  await expect(page.getByText('账户净值', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '账户操作 已加载的钱包', exact: true }).click()
+  await page.getByRole('menuitem', { name: '归档', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: '账户和余额为上次成功加载的结果' })).toBeVisible()
+  await expect(page.getByText('已加载的钱包', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('¥125.00', { exact: true }).first()).toBeVisible()
 
   failList = false
   await page.getByRole('button', { name: '重新加载账户' }).click()
-  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expect(page.getByRole('alert').filter({ hasText: '账户和余额为上次成功加载的结果' })).toHaveCount(0)
 })

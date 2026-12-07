@@ -371,14 +371,14 @@ class _AccountSummaryCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '净资产',
+                      '账户净值',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w900,
                       ),
                     ),
                     const SizedBox(height: 3),
                     Text(
-                      '账户、负债和净值',
+                      '仅汇总账户资产与负债',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                         fontWeight: FontWeight.w700,
@@ -391,7 +391,7 @@ class _AccountSummaryCard extends StatelessWidget {
           ),
           const SizedBox(height: 14),
           Text(
-            '当前净值',
+            '当前账户净值',
             style: Theme.of(context).textTheme.labelMedium?.copyWith(
               color: colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w800,
@@ -909,6 +909,7 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
   late String _type;
   late String _icon;
   late String _color;
+  late final Object _creationScope;
   bool _submitting = false;
   bool _showVisualOptions = false;
   bool _showDebtOptions = false;
@@ -918,32 +919,47 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
   void initState() {
     super.initState();
     final account = widget.account;
-    _nameController = TextEditingController(text: account?.name ?? '');
+    _creationScope = ref
+        .read(accountListControllerProvider.notifier)
+        .creationScope;
+    final pending = account == null
+        ? ref.read(accountListControllerProvider.notifier).pendingCreation
+        : null;
+    _nameController = TextEditingController(
+      text: account?.name ?? pending?.name ?? '',
+    );
     _balanceController = TextEditingController(
-      text: account == null ? '0' : account.initialBalance.toStringAsFixed(2),
+      text:
+          account?.initialBalance.toStringAsFixed(2) ??
+          pending?.initialBalance.toStringAsFixed(2) ??
+          '0',
     );
     _paymentDayController = TextEditingController(
-      text: account?.paymentDay?.toString() ?? '',
+      text: (account?.paymentDay ?? pending?.paymentDay)?.toString() ?? '',
     );
     _billingDayController = TextEditingController(
-      text: account?.billingDay?.toString() ?? '',
+      text: (account?.billingDay ?? pending?.billingDay)?.toString() ?? '',
     );
     _creditLimitController = TextEditingController(
-      text: _formatOptionalNumber(account?.creditLimit),
+      text: _formatOptionalNumber(account?.creditLimit ?? pending?.creditLimit),
     );
     _interestRateController = TextEditingController(
-      text: _formatOptionalNumber(account?.interestRate),
+      text: _formatOptionalNumber(
+        account?.interestRate ?? pending?.interestRate,
+      ),
     );
     _startDateController = TextEditingController(
-      text: account?.startDate ?? '',
+      text: account?.startDate ?? pending?.startDate ?? '',
     );
     _targetDateController = TextEditingController(
-      text: account?.targetDate ?? '',
+      text: account?.targetDate ?? pending?.targetDate ?? '',
     );
-    _remarkController = TextEditingController(text: account?.remark ?? '');
-    _type = account?.type ?? 'cash';
-    _icon = account?.icon ?? '💰';
-    _color = account?.color ?? _accountColors.first;
+    _remarkController = TextEditingController(
+      text: account?.remark ?? pending?.remark ?? '',
+    );
+    _type = account?.type ?? pending?.type ?? 'cash';
+    _icon = account?.icon ?? pending?.icon ?? '💰';
+    _color = account?.color ?? pending?.color ?? _accountColors.first;
   }
 
   /// 释放输入框控制器。
@@ -965,6 +981,9 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
   @override
   Widget build(BuildContext context) {
     final isEditing = widget.account != null;
+    final creation = ref.read(accountListControllerProvider.notifier);
+    final sessionChanged = !identical(_creationScope, creation.creationScope);
+    final pending = !isEditing && creation.pendingCreation != null;
     final colorScheme = Theme.of(context).colorScheme;
     final accentColor = _parseColor(
       _color,
@@ -1017,153 +1036,183 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                     ],
                   ),
                 ),
+                if (!isEditing && sessionChanged)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: Text('账本会话已变更，请关闭后重新打开账户表单。'),
+                  ),
+                if (pending && !sessionChanged)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
+                    child: Text(
+                      creation.creationTerminal
+                          ? '原账户已删除或请求内容冲突，请核对账户后结束本次确认。本次不会重新创建。'
+                          : '上次账户创建结果待确认，请使用原内容重试。关闭表单仍会保留本次请求。',
+                    ),
+                  ),
                 Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _AccountFormSection(
-                          title: '基础信息',
-                          icon: Icons.account_balance_wallet_outlined,
-                          accentColor: accentColor,
-                          child: Column(
-                            children: [
-                              TextFormField(
-                                key: const ValueKey('account-name'),
-                                controller: _nameController,
-                                decoration: const InputDecoration(
-                                  labelText: '账户名称',
-                                  border: OutlineInputBorder(),
-                                ),
-                                validator: (value) =>
-                                    value == null || value.trim().isEmpty
-                                    ? '请输入账户名称'
-                                    : null,
-                              ),
-                              const SizedBox(height: 12),
-                              DropdownButtonFormField<String>(
-                                key: const ValueKey('account-type'),
-                                initialValue: _type,
-                                decoration: const InputDecoration(
-                                  labelText: '账户类型',
-                                  border: OutlineInputBorder(),
-                                ),
-                                items: _accountTypes
-                                    .map(
-                                      (item) => DropdownMenuItem(
-                                        value: item.value,
-                                        child: Text(item.label),
-                                      ),
-                                    )
-                                    .toList(),
-                                onChanged: isEditing
-                                    ? null
-                                    : (value) => setState(
-                                        () => _type = value ?? _type,
-                                      ),
-                              ),
-                              const SizedBox(height: 12),
-                              TextFormField(
-                                key: const ValueKey('account-initial-balance'),
-                                controller: _balanceController,
-                                enabled: !isEditing,
-                                decoration: const InputDecoration(
-                                  labelText: '初始余额',
-                                  prefixText: '¥ ',
-                                  border: OutlineInputBorder(),
-                                ),
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                      signed: true,
+                  child: ExcludeFocus(
+                    excluding: pending || _submitting,
+                    child: AbsorbPointer(
+                      absorbing: pending || _submitting,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _AccountFormSection(
+                              title: '基础信息',
+                              icon: Icons.account_balance_wallet_outlined,
+                              accentColor: accentColor,
+                              child: Column(
+                                children: [
+                                  TextFormField(
+                                    key: const ValueKey('account-name'),
+                                    controller: _nameController,
+                                    decoration: const InputDecoration(
+                                      labelText: '账户名称',
+                                      border: OutlineInputBorder(),
                                     ),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp(r'^-?\d*\.?\d{0,2}'),
+                                    validator: (value) =>
+                                        value == null || value.trim().isEmpty
+                                        ? '请输入账户名称'
+                                        : null,
+                                  ),
+                                  const SizedBox(height: 12),
+                                  DropdownButtonFormField<String>(
+                                    key: const ValueKey('account-type'),
+                                    initialValue: _type,
+                                    decoration: const InputDecoration(
+                                      labelText: '账户类型',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    items: _accountTypes
+                                        .map(
+                                          (item) => DropdownMenuItem(
+                                            value: item.value,
+                                            child: Text(item.label),
+                                          ),
+                                        )
+                                        .toList(),
+                                    onChanged: isEditing
+                                        ? null
+                                        : (value) => setState(
+                                            () => _type = value ?? _type,
+                                          ),
+                                  ),
+                                  const SizedBox(height: 12),
+                                  TextFormField(
+                                    key: const ValueKey(
+                                      'account-initial-balance',
+                                    ),
+                                    controller: _balanceController,
+                                    enabled: !isEditing,
+                                    decoration: const InputDecoration(
+                                      labelText: '初始余额',
+                                      prefixText: '¥ ',
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                          signed: true,
+                                        ),
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.allow(
+                                        RegExp(r'^-?\d*\.?\d{0,2}'),
+                                      ),
+                                    ],
                                   ),
                                 ],
                               ),
+                            ),
+                            const SizedBox(height: 8),
+                            _VisualOptionsToggle(
+                              expanded: _showVisualOptions,
+                              color: accentColor,
+                              onPressed: () => setState(() {
+                                _showVisualOptions = !_showVisualOptions;
+                              }),
+                            ),
+                            if (_showVisualOptions) ...[
+                              const SizedBox(height: 10),
+                              _AccountFormSection(
+                                title: '外观',
+                                icon: Icons.tune_outlined,
+                                accentColor: accentColor,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Wrap(
+                                      spacing: 8,
+                                      runSpacing: 8,
+                                      children: [
+                                        for (final option
+                                            in _accountIconOptions)
+                                          _AccountIconChoice(
+                                            option: option,
+                                            selected: _icon == option.value,
+                                            color: accentColor,
+                                            onSelected: () => setState(
+                                              () => _icon = option.value,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Wrap(
+                                      spacing: 10,
+                                      runSpacing: 10,
+                                      children: [
+                                        for (final color in _accountColors)
+                                          _AccountColorChoice(
+                                            color: _parseColor(
+                                              color,
+                                              AppTheme.financeColors(
+                                                context,
+                                              ).asset,
+                                            ),
+                                            selected: _color == color,
+                                            onSelected: () =>
+                                                setState(() => _color = color),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        _VisualOptionsToggle(
-                          expanded: _showVisualOptions,
-                          color: accentColor,
-                          onPressed: () => setState(() {
-                            _showVisualOptions = !_showVisualOptions;
-                          }),
-                        ),
-                        if (_showVisualOptions) ...[
-                          const SizedBox(height: 10),
-                          _AccountFormSection(
-                            title: '外观',
-                            icon: Icons.tune_outlined,
-                            accentColor: accentColor,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  children: [
-                                    for (final option in _accountIconOptions)
-                                      _AccountIconChoice(
-                                        option: option,
-                                        selected: _icon == option.value,
-                                        color: accentColor,
-                                        onSelected: () => setState(
-                                          () => _icon = option.value,
-                                        ),
-                                      ),
-                                  ],
+                            if (_isDebtAccount(_type)) ...[
+                              const SizedBox(height: 12),
+                              IconButton(
+                                key: const ValueKey(
+                                  'account-debt-options-toggle',
                                 ),
-                                const SizedBox(height: 12),
-                                Wrap(
-                                  spacing: 10,
-                                  runSpacing: 10,
-                                  children: [
-                                    for (final color in _accountColors)
-                                      _AccountColorChoice(
-                                        color: _parseColor(
-                                          color,
-                                          AppTheme.financeColors(context).asset,
-                                        ),
-                                        selected: _color == color,
-                                        onSelected: () =>
-                                            setState(() => _color = color),
-                                      ),
-                                  ],
+                                onPressed: () => setState(() {
+                                  _showDebtOptions = !_showDebtOptions;
+                                }),
+                                tooltip: _showDebtOptions
+                                    ? '收起负债账户信息'
+                                    : '展开负债账户信息',
+                                icon: Icon(
+                                  _showDebtOptions ? Icons.remove : Icons.add,
                                 ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        if (_isDebtAccount(_type)) ...[
-                          const SizedBox(height: 12),
-                          IconButton(
-                            key: const ValueKey('account-debt-options-toggle'),
-                            onPressed: () => setState(() {
-                              _showDebtOptions = !_showDebtOptions;
-                            }),
-                            tooltip: _showDebtOptions ? '收起负债账户信息' : '展开负债账户信息',
-                            icon: Icon(
-                              _showDebtOptions ? Icons.remove : Icons.add,
-                            ),
-                          ),
-                          if (_showDebtOptions)
-                            _AccountDebtFields(
-                              paymentDayController: _paymentDayController,
-                              billingDayController: _billingDayController,
-                              creditLimitController: _creditLimitController,
-                              interestRateController: _interestRateController,
-                              startDateController: _startDateController,
-                              targetDateController: _targetDateController,
-                              remarkController: _remarkController,
-                            ),
-                        ],
-                      ],
+                              ),
+                              if (_showDebtOptions)
+                                _AccountDebtFields(
+                                  paymentDayController: _paymentDayController,
+                                  billingDayController: _billingDayController,
+                                  creditLimitController: _creditLimitController,
+                                  interestRateController:
+                                      _interestRateController,
+                                  startDateController: _startDateController,
+                                  targetDateController: _targetDateController,
+                                  remarkController: _remarkController,
+                                ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1171,14 +1220,31 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
                   child: FilledButton(
                     key: const ValueKey('account-save'),
-                    onPressed: _submitting ? null : _submit,
+                    onPressed: _submitting || (!isEditing && sessionChanged)
+                        ? null
+                        : () {
+                            if (!isEditing && creation.creationTerminal) {
+                              creation.finishCreationConfirmation();
+                              Navigator.of(context).pop();
+                            } else {
+                              _submit();
+                            }
+                          },
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(_submitting ? Icons.hourglass_top : Icons.check),
                         const SizedBox(width: 8),
-                        Text(_submitting ? '保存中' : '保存账户'),
+                        Text(
+                          _submitting
+                              ? '保存中'
+                              : pending
+                              ? creation.creationTerminal
+                                    ? '结束本次确认'
+                                    : '使用原请求确认结果'
+                              : '保存账户',
+                        ),
                       ],
                     ),
                   ),
@@ -1193,12 +1259,18 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
 
   /// 提交账户表单。
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) {
+    if (_submitting) return;
+    final controller = ref.read(accountListControllerProvider.notifier);
+    if (widget.account == null &&
+        !identical(_creationScope, controller.creationScope)) {
+      return;
+    }
+    if ((widget.account != null || controller.pendingCreation == null) &&
+        !_formKey.currentState!.validate()) {
       return;
     }
     setState(() => _submitting = true);
     try {
-      final controller = ref.read(accountListControllerProvider.notifier);
       final account = widget.account;
       if (account == null) {
         await controller.create(
@@ -1242,9 +1314,15 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('账户保存失败')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              controller.pendingCreation != null
+                  ? '账户创建结果待确认，请使用原请求重试'
+                  : '账户保存失败',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) {

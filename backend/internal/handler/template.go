@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"net/http"
 
 	"github.com/sky/personal-ledger/internal/middleware"
 	"github.com/sky/personal-ledger/internal/service"
@@ -90,6 +91,8 @@ func (h *TemplateHandler) Apply(c *gin.Context) {
 
 func handleTemplateRequestError(c *gin.Context, err error) bool {
 	switch {
+	case errors.Is(err, service.ErrCreationRequestUnavailable):
+		response.Error(c, http.StatusConflict, 40913, err.Error())
 	case errors.Is(err, service.ErrTemplateNotFound):
 		response.NotFound(c, "template not found")
 	case errors.Is(err, service.ErrInvalidTemplateType):

@@ -27,10 +27,14 @@ func FromCents(cents int64) Amount {
 }
 
 func FromFloat(value float64) (Amount, error) {
-	if math.IsNaN(value) || math.IsInf(value, 0) || value > float64(maxExactCents)/100 || value < -float64(maxExactCents)/100 {
+	if !Amount(value).IsValid() {
 		return 0, errInvalidMoney
 	}
-	return FromCents(int64(math.Round(value * 100))), nil
+	minor, err := NewMinor(int64(math.Round(value * 100)))
+	if err != nil {
+		return 0, err
+	}
+	return FromCents(minor.Cents()), nil
 }
 
 func MustFromFloat(value float64) Amount {
@@ -41,16 +45,35 @@ func MustFromFloat(value float64) Amount {
 	return amount
 }
 
+// MinorUnits is the checked boundary into integer financial calculations.
+func (a Amount) MinorUnits() (Minor, error) {
+	// Preserve the legacy adapter's two-step normalization. Removing the
+	// intermediate decimal representation changes valid, large internal values
+	// and therefore persisted cents, account logs and idempotency fingerprints.
+	// New integer-domain code constructs Minor directly and avoids this bridge.
+	normalized, err := FromFloat(float64(a))
+	if err != nil {
+		return Minor{}, err
+	}
+	return NewMinor(int64(math.Round(float64(normalized) * 100)))
+}
+
+// Cents is retained for validated legacy display/fingerprint consumers.
+// Deprecated: writes and arithmetic must use MinorUnits and handle its error.
 func (a Amount) Cents() int64 {
-	amount, err := FromFloat(float64(a))
+	minor, err := a.MinorUnits()
 	if err != nil {
 		return 0
 	}
-	return int64(math.Round(float64(amount) * 100))
+	return minor.Cents()
 }
 
 func (a Amount) Float64() float64 {
-	return float64(FromCents(a.Cents()))
+	minor, err := a.MinorUnits()
+	if err != nil {
+		return math.NaN()
+	}
+	return float64(FromCents(minor.Cents()))
 }
 
 func (a Amount) IsValid() bool {
@@ -59,50 +82,63 @@ func (a Amount) IsValid() bool {
 }
 
 func (a Amount) Add(other Amount) Amount {
-	left, right := a.Cents(), other.Cents()
-	if right > 0 && left > maxExactCents-right || right < 0 && left < -maxExactCents-right {
+	left, err := a.MinorUnits()
+	if err != nil {
 		return Amount(math.NaN())
 	}
-	return FromCents(left + right)
+	right, err := other.MinorUnits()
+	if err != nil {
+		return Amount(math.NaN())
+	}
+	result, err := left.Add(right)
+	if err != nil {
+		return Amount(math.NaN())
+	}
+	return FromCents(result.Cents())
 }
 
 func (a Amount) Sub(other Amount) Amount {
-	left, right := a.Cents(), other.Cents()
-	if right < 0 && left > maxExactCents+right || right > 0 && left < -maxExactCents+right {
+	left, err := a.MinorUnits()
+	if err != nil {
 		return Amount(math.NaN())
 	}
-	return FromCents(left - right)
+	right, err := other.MinorUnits()
+	if err != nil {
+		return Amount(math.NaN())
+	}
+	result, err := left.Sub(right)
+	if err != nil {
+		return Amount(math.NaN())
+	}
+	return FromCents(result.Cents())
 }
 
 func (a Amount) Negate() Amount {
-	return FromCents(-a.Cents())
+	minor, err := a.MinorUnits()
+	if err != nil {
+		return Amount(math.NaN())
+	}
+	return FromCents(minor.Negate().Cents())
 }
 
 func (a Amount) Divide(divisor int64) Amount {
-	if divisor <= 0 {
-		return 0
+	minor, err := a.MinorUnits()
+	if err != nil {
+		return Amount(math.NaN())
 	}
-	cents := a.Cents()
-	quotient := cents / divisor
-	remainder := cents % divisor
-	if remainder < 0 {
-		remainder = -remainder
+	result, err := minor.Divide(divisor)
+	if err != nil {
+		return Amount(math.NaN())
 	}
-	if remainder*2 >= divisor {
-		if cents < 0 {
-			quotient--
-		} else {
-			quotient++
-		}
-	}
-	return FromCents(quotient)
+	return FromCents(result.Cents())
 }
 
 func (a Amount) MarshalJSON() ([]byte, error) {
-	if math.IsNaN(float64(a)) || math.IsInf(float64(a), 0) {
-		return nil, errInvalidMoney
+	minor, err := a.MinorUnits()
+	if err != nil {
+		return nil, err
 	}
-	return []byte(formatCents(a.Cents())), nil
+	return []byte(formatCents(minor.Cents())), nil
 }
 
 func (a *Amount) UnmarshalJSON(data []byte) error {
@@ -121,19 +157,24 @@ func (a *Amount) UnmarshalJSON(data []byte) error {
 	if err != nil {
 		return err
 	}
-	amount := FromCents(cents)
-	if !amount.IsValid() {
-		return errInvalidMoney
+	minor, err := NewMinor(cents)
+	if err != nil {
+		return err
+	}
+	amount, err := FromMinor(minor)
+	if err != nil {
+		return err
 	}
 	*a = amount
 	return nil
 }
 
 func (a Amount) Value() (driver.Value, error) {
-	if math.IsNaN(float64(a)) || math.IsInf(float64(a), 0) {
-		return nil, errInvalidMoney
+	minor, err := a.MinorUnits()
+	if err != nil {
+		return nil, err
 	}
-	return a.Cents(), nil
+	return minor.Cents(), nil
 }
 
 func (a *Amount) Scan(value any) error {
@@ -149,10 +190,10 @@ func (a *Amount) Scan(value any) error {
 	case int:
 		cents = int64(typed)
 	case float64:
-		if math.IsNaN(typed) || math.IsInf(typed, 0) {
+		if math.IsNaN(typed) || math.IsInf(typed, 0) || math.Trunc(typed) != typed || typed > float64(maxExactCents) || typed < -float64(maxExactCents) {
 			return errInvalidMoney
 		}
-		cents = int64(math.Round(typed))
+		cents = int64(typed)
 	case []byte:
 		parsed, err := strconv.ParseInt(string(typed), 10, 64)
 		if err != nil {
@@ -168,6 +209,9 @@ func (a *Amount) Scan(value any) error {
 	default:
 		return fmt.Errorf("scan money cents from %T", value)
 	}
+	// Retain legacy FromCents tolerance on SQL Scan so historical inexact rows
+	// remain readable for idempotency replay and side-column ExactAmount checks
+	// (e.g. ErrAccountSummaryOverflow). New JSON ingress uses FromMinor strictly.
 	amount := FromCents(cents)
 	if !amount.IsValid() {
 		return errInvalidMoney

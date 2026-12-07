@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
 import 'package:personal_ledger/app/theme/theme_mode_controller.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
+import 'package:personal_ledger/core/network/api_exception.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_models.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_picker_service.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_repository.dart';
@@ -469,7 +470,7 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    testWidgets('附件重试前修改核心表单会正常保存一次', (tester) async {
+    testWidgets('附件待重试时锁住核心表单且不再 PUT', (tester) async {
       final repository = _FakeTransactionRepository();
       final attachmentRepository = _FakeAttachmentRepository()
         ..uploadFailuresRemaining = 1;
@@ -506,22 +507,28 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.widgetWithText(FilledButton, '重试附件'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const ValueKey('transaction-amount')),
-        '50',
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: find.byKey(const ValueKey('transaction-amount')),
+                matching: find.byType(TextField),
+              ),
+            )
+            .readOnly,
+        isTrue,
       );
       await _tapSaveButton(tester, label: '重试附件');
       await tester.pumpAndSettle();
 
       expect(repository.createCalls, hasLength(1));
-      expect(repository.updateCalls, hasLength(1));
-      expect(repository.updateCalls.single.$1, 'transaction-1');
-      expect(repository.updateCalls.single.$2.amount, 50);
+      expect(repository.updateCalls, isEmpty);
+      expect(repository.createCalls.single.amount, 45);
       expect(repository.attachmentUpdateCalls, hasLength(1));
       expect(attachmentRepository.uploadCalls, hasLength(2));
     });
 
-    testWidgets('附件重试已保存核心修改后不误报为未保存', (tester) async {
+    testWidgets('附件连续失败保留冻结草稿且不重写核心交易', (tester) async {
       final repository = _FakeTransactionRepository()
         ..attachmentUpdateErrors = 1;
       final attachmentRepository = _FakeAttachmentRepository()
@@ -557,15 +564,22 @@ void main() {
 
       await _tapSaveButton(tester);
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byKey(const ValueKey('transaction-amount')),
-        '50',
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: find.byKey(const ValueKey('transaction-amount')),
+                matching: find.byType(TextField),
+              ),
+            )
+            .readOnly,
+        isTrue,
       );
       await _tapSaveButton(tester, label: '重试附件');
       await tester.pumpAndSettle();
 
-      expect(repository.updateCalls, hasLength(1));
-      expect(repository.updateCalls.single.$2.amount, 50);
+      expect(repository.updateCalls, isEmpty);
+      expect(repository.createCalls.single.amount, 45);
       expect(repository.attachmentUpdateCalls, hasLength(1));
       expect(find.textContaining('本次表单修改未保存'), findsNothing);
       expect(find.textContaining('交易已保存，但附件信息同步失败'), findsOneWidget);
@@ -622,7 +636,7 @@ void main() {
       expect(attachmentRepository.uploadCalls, hasLength(1));
     });
 
-    testWidgets('元数据响应丢失后移除附件会在重试时强制回写目标状态', (tester) async {
+    testWidgets('元数据响应丢失后禁止移除附件并保留原目标重试', (tester) async {
       final repository = _FakeTransactionRepository()
         ..attachmentUpdateErrors = 1
         ..attachmentUpdateCommitsBeforeError = true;
@@ -660,19 +674,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.serverAttachmentImages, contains('receipt.jpg'));
-      final removeAttachment = find.byKey(
-        const ValueKey('attachment-remove-receipt.jpg'),
+      expect(
+        find.byKey(const ValueKey('attachment-remove-receipt.jpg')),
+        findsNothing,
       );
-      await tester.ensureVisible(removeAttachment);
-      await tester.tap(removeAttachment);
-      await tester.pumpAndSettle();
 
       await _tapSaveButton(tester, label: '重试附件');
       await tester.pumpAndSettle();
 
       expect(repository.attachmentUpdateCalls, hasLength(2));
-      expect(repository.attachmentUpdateCalls.last.$2, '[]');
-      expect(repository.serverAttachmentImages, '[]');
+      expect(
+        repository.attachmentUpdateCalls.last.$2,
+        repository.attachmentUpdateCalls.first.$2,
+      );
+      expect(repository.serverAttachmentImages, contains('receipt.jpg'));
+      expect(repository.updateCalls, isEmpty);
+      expect(attachmentRepository.deleteCalls, isEmpty);
       expect(attachmentRepository.uploadCalls, hasLength(1));
     });
 
@@ -908,6 +925,7 @@ Future<void> _pumpTransactionPage(
   bool pushAsRoute = false,
   AppThemePalette palette = AppThemePalette.teal,
 }) async {
+  repository.detail = editingTransaction;
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -1033,10 +1051,15 @@ class _FakeTransactionRepository implements TransactionRepository {
   var attachmentUpdateErrors = 0;
   var attachmentUpdateCommitsBeforeError = false;
   String serverAttachmentImages = '[]';
+  TransactionItem? detail;
+  var revision = 0;
   Completer<void>? createGate;
 
   @override
-  Future<void> batchDelete(List<String> ids) async {}
+  Future<void> batchDelete(
+    List<String> ids, {
+    Map<String, String>? expectedRevisions,
+  }) async {}
 
   @override
   Future<List<LedgerAccount>> listAccounts() async {
@@ -1075,33 +1098,41 @@ class _FakeTransactionRepository implements TransactionRepository {
       createErrors -= 1;
       throw StateError('create failed');
     }
+    detail = _fromForm('transaction-${createCalls.length}', formData);
+    return detail!;
+  }
+
+  TransactionItem _fromForm(
+    String id,
+    TransactionFormData formData, {
+    String? images,
+  }) {
     return TransactionItem(
-      id: 'transaction-${createCalls.length}',
+      id: id,
+      editVersion: 'r${++revision}',
       type: formData.type,
       amount: formData.amount,
       accountId: formData.accountId,
       categoryId: formData.categoryId,
       transactionDate: formData.transactionDate,
       remark: formData.remark,
-      images: formData.images,
+      images: images ?? formData.images,
       tags: formData.tags,
       toAccountId: formData.toAccountId,
+      memberId: formData.memberId,
+      paidByMemberId: formData.paidByMemberId,
     );
   }
 
   @override
-  Future<void> delete(String id) async {}
+  Future<void> delete(String id, {String? expectedRevision}) async {}
 
   @override
   Future<TransactionItem> getById(String id) async {
-    return TransactionItem(
-      id: id,
-      type: TransactionType.expense,
-      amount: 1,
-      accountId: 'account-1',
-      categoryId: 'category-expense',
-      transactionDate: DateTime(2026, 5, 14),
-    );
+    if (detail != null && detail!.editVersion.isEmpty) {
+      detail = _fromForm(id, TransactionFormData.fromTransaction(detail!));
+    }
+    return detail!;
   }
 
   @override
@@ -1124,39 +1155,43 @@ class _FakeTransactionRepository implements TransactionRepository {
       updateErrors -= 1;
       throw StateError('update failed');
     }
-    return TransactionItem(
-      id: id,
-      type: formData.type,
-      amount: formData.amount,
-      accountId: formData.accountId,
-      categoryId: formData.categoryId,
-      transactionDate: formData.transactionDate,
-      remark: formData.remark,
-      images: formData.images,
-      tags: formData.tags,
-      toAccountId: formData.toAccountId,
-    );
+    detail = _fromForm(id, formData);
+    return detail!;
   }
 
   @override
-  Future<TransactionItem> updateAttachments(String id, String images) async {
+  Future<TransactionItem> updateAttachments(
+    String id,
+    String images, {
+    required String expectedRevision,
+  }) async {
     attachmentUpdateCalls.add((id, images));
+    if (expectedRevision != detail!.editVersion) {
+      throw const ApiException(
+        message: 'conflict',
+        code: 40914,
+        statusCode: 409,
+      );
+    }
     if (attachmentUpdateErrors > 0) {
       attachmentUpdateErrors -= 1;
       if (attachmentUpdateCommitsBeforeError) {
         serverAttachmentImages = images;
+        detail = _fromForm(
+          id,
+          TransactionFormData.fromTransaction(detail!),
+          images: images,
+        );
       }
       throw StateError('attachment update failed');
     }
     serverAttachmentImages = images;
-    return TransactionItem(
-      id: id,
-      type: TransactionType.expense,
-      amount: 1,
-      accountId: 'account-1',
-      transactionDate: DateTime(2026, 5, 14),
+    detail = _fromForm(
+      id,
+      TransactionFormData.fromTransaction(detail!),
       images: images,
     );
+    return detail!;
   }
 }
 

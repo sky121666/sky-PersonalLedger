@@ -4,7 +4,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/money"
 	"github.com/sky/personal-ledger/internal/repository"
@@ -13,6 +12,7 @@ import (
 var (
 	ErrBudgetNotFound     = errors.New("budget not found")
 	ErrInvalidBudgetMonth = errors.New("invalid budget month")
+	ErrBudgetAggregation  = errors.New("budget aggregation exceeds supported amount range")
 )
 
 type BudgetService struct {
@@ -47,12 +47,19 @@ type BudgetItem struct {
 	Remaining      money.Amount `json:"remaining"`
 	Percentage     int          `json:"percentage"`
 	AlertThreshold int          `json:"alert_threshold"`
+	ScopeBasis     string       `json:"scope_basis"`
+	LatestRevision uint64       `json:"latest_revision"`
+	Revision       uint64       `json:"revision"`
+	EffectiveMonth string       `json:"effective_month"`
+	IsActive       bool         `json:"is_active"`
 }
 
 type BudgetListResponse struct {
-	TotalBudget     *BudgetItem  `json:"total_budget"`
-	CategoryBudgets []BudgetItem `json:"category_budgets"`
-	MemberBudgets   []BudgetItem `json:"member_budgets"`
+	TotalBudget     *BudgetItem                    `json:"total_budget"`
+	CategoryBudgets []BudgetItem                   `json:"category_budgets"`
+	MemberBudgets   []BudgetItem                   `json:"member_budgets"`
+	Metadata        repository.BudgetMonthMetadata `json:"metadata"`
+	totalSpent      money.Amount
 }
 
 func (s *BudgetService) List(userID uint, month string) (*BudgetListResponse, error) {
@@ -61,7 +68,7 @@ func (s *BudgetService) List(userID uint, month string) (*BudgetListResponse, er
 		return nil, err
 	}
 
-	budgets, err := s.budgetRepo.GetByUserID(userID)
+	resolution, err := s.budgetRepo.ResolveByMonth(userID, startDate.Format("2006-01"))
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +83,10 @@ func (s *BudgetService) List(userID uint, month string) (*BudgetListResponse, er
 	var totalSpent money.Amount
 	for _, cs := range categorySums {
 		spentMap[cs.CategoryID] = cs.Total
-		totalSpent = totalSpent.Add(cs.Total)
+		totalSpent, err = totalSpent.AddChecked(cs.Total)
+		if err != nil {
+			return nil, err
+		}
 	}
 	memberCategorySums, err := s.txRepo.SumExpenseByMemberAndCategory(userID, startDate, endDate)
 	if err != nil {
@@ -85,22 +95,35 @@ func (s *BudgetService) List(userID uint, month string) (*BudgetListResponse, er
 	memberSpentMap := make(map[string]money.Amount)
 	memberCategorySpentMap := make(map[string]money.Amount)
 	for _, ms := range memberCategorySums {
-		memberSpentMap[ms.MemberID] = memberSpentMap[ms.MemberID].Add(ms.Total)
+		memberSpentMap[ms.MemberID], err = memberSpentMap[ms.MemberID].AddChecked(ms.Total)
+		if err != nil {
+			return nil, err
+		}
 		memberCategorySpentMap[budgetScopeKey(ms.MemberID, ms.CategoryID)] = ms.Total
 	}
 
 	response := &BudgetListResponse{
 		CategoryBudgets: []BudgetItem{},
 		MemberBudgets:   []BudgetItem{},
+		Metadata:        resolution.Metadata,
+		totalSpent:      totalSpent,
 	}
 
-	for _, b := range budgets {
+	for _, resolved := range resolution.Budgets {
+		b := resolved.Budget
 		item := BudgetItem{
 			ID:             b.ID,
 			CategoryID:     b.CategoryID,
 			MemberID:       b.MemberID,
 			Amount:         b.Amount,
 			AlertThreshold: b.AlertThreshold,
+			ScopeBasis:     resolved.ScopeBasis,
+			LatestRevision: resolved.LatestRevision,
+			IsActive:       b.IsActive,
+		}
+		if resolved.AppliedRevision != nil {
+			item.Revision = resolved.AppliedRevision.Revision
+			item.EffectiveMonth = resolved.AppliedRevision.EffectiveMonth
 		}
 		if b.Member != nil {
 			item.MemberName = b.Member.Name
@@ -115,26 +138,44 @@ func (s *BudgetService) List(userID uint, month string) (*BudgetListResponse, er
 					item.CategoryName = b.Category.Name
 				}
 			}
-			item.Remaining = b.Amount.Sub(item.Spent)
+			item.Remaining, err = b.Amount.SubChecked(item.Spent)
+			if err != nil {
+				return nil, err
+			}
 			if b.Amount > 0 {
-				item.Percentage = moneyPercentage(item.Spent, b.Amount)
+				item.Percentage, err = moneyPercentage(item.Spent, b.Amount)
+				if err != nil {
+					return nil, err
+				}
 			}
 			response.MemberBudgets = append(response.MemberBudgets, item)
 		} else if b.CategoryID == nil {
 			// Total budget
 			item.Spent = totalSpent
-			item.Remaining = b.Amount.Sub(totalSpent)
+			item.Remaining, err = b.Amount.SubChecked(totalSpent)
+			if err != nil {
+				return nil, err
+			}
 			if b.Amount > 0 {
-				item.Percentage = moneyPercentage(totalSpent, b.Amount)
+				item.Percentage, err = moneyPercentage(totalSpent, b.Amount)
+				if err != nil {
+					return nil, err
+				}
 			}
 			response.TotalBudget = &item
 		} else {
 			// Category budget
 			spent := spentMap[*b.CategoryID]
 			item.Spent = spent
-			item.Remaining = b.Amount.Sub(spent)
+			item.Remaining, err = b.Amount.SubChecked(spent)
+			if err != nil {
+				return nil, err
+			}
 			if b.Amount > 0 {
-				item.Percentage = moneyPercentage(spent, b.Amount)
+				item.Percentage, err = moneyPercentage(spent, b.Amount)
+				if err != nil {
+					return nil, err
+				}
 			}
 			if b.Category != nil {
 				item.CategoryName = b.Category.Name
@@ -164,12 +205,14 @@ func budgetMonthRange(month string) (time.Time, time.Time, error) {
 }
 
 type BudgetSummary struct {
-	TotalAmount          money.Amount `json:"total_amount"`
-	TotalSpent           money.Amount `json:"total_spent"`
-	Percentage           int          `json:"percentage"`
-	DailyAvailable       money.Amount `json:"daily_available"`
-	DaysRemaining        int          `json:"days_remaining"`
-	OverBudgetCategories []OverLimit  `json:"over_budget_categories"`
+	TotalAmount          money.Amount                   `json:"total_amount"`
+	TotalSpent           money.Amount                   `json:"total_spent"`
+	Percentage           int                            `json:"percentage"`
+	DailyAvailable       money.Amount                   `json:"daily_available"`
+	DaysRemaining        int                            `json:"days_remaining"`
+	OverBudgetCategories []OverLimit                    `json:"over_budget_categories"`
+	ScopeBasis           string                         `json:"scope_basis"`
+	Metadata             repository.BudgetMonthMetadata `json:"metadata"`
 }
 
 type OverLimit struct {
@@ -187,6 +230,9 @@ func (s *BudgetService) GetSummary(userID uint) (*BudgetSummary, error) {
 
 	summary := &BudgetSummary{
 		OverBudgetCategories: []OverLimit{},
+		Metadata:             list.Metadata,
+		ScopeBasis:           repository.BudgetBasisUnknown,
+		TotalSpent:           list.totalSpent,
 	}
 
 	// Calculate days remaining in month
@@ -198,22 +244,37 @@ func (s *BudgetService) GetSummary(userID uint) (*BudgetSummary, error) {
 	summary.DaysRemaining = daysRemaining
 
 	if list.TotalBudget != nil {
+		summary.ScopeBasis = list.TotalBudget.ScopeBasis
+	}
+	if list.TotalBudget != nil && list.TotalBudget.allowanceKnown() {
 		summary.TotalAmount = list.TotalBudget.Amount
-		summary.TotalSpent = list.TotalBudget.Spent
 		summary.Percentage = list.TotalBudget.Percentage
 		// Calculate daily available budget
-		remaining := list.TotalBudget.Amount.Sub(list.TotalBudget.Spent)
+		remaining := list.TotalBudget.Remaining
 		if remaining > 0 {
-			summary.DailyAvailable = remaining.Divide(int64(daysRemaining))
+			summary.DailyAvailable, err = remaining.DivideChecked(int64(daysRemaining))
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	// Find over budget categories
 	for _, cat := range list.CategoryBudgets {
+		if !cat.allowanceKnown() {
+			continue
+		}
 		if cat.Spent > cat.Amount {
 			overPercent := 0
 			if cat.Amount > 0 {
-				overPercent = moneyPercentage(cat.Spent.Sub(cat.Amount), cat.Amount)
+				over, err := cat.Spent.SubChecked(cat.Amount)
+				if err != nil {
+					return nil, err
+				}
+				overPercent, err = moneyPercentage(over, cat.Amount)
+				if err != nil {
+					return nil, err
+				}
 			}
 			summary.OverBudgetCategories = append(summary.OverBudgetCategories, OverLimit{
 				Name:       cat.CategoryName,
@@ -242,11 +303,20 @@ type SetBudgetRequest struct {
 	AlertThreshold int          `json:"alert_threshold"`
 }
 
-func moneyPercentage(value, total money.Amount) int {
-	if total.Cents() <= 0 {
-		return 0
+func moneyPercentage(value, total money.Amount) (int, error) {
+	numerator, numeratorErr := value.MinorUnits()
+	denominator, denominatorErr := total.MinorUnits()
+	if numeratorErr != nil || denominatorErr != nil {
+		return 0, ErrBudgetAggregation
 	}
-	return int(value.Cents() * 100 / total.Cents())
+	if denominator.Cents() <= 0 {
+		return 0, nil
+	}
+	result := numerator.Cents() * 100 / denominator.Cents()
+	if int64(int(result)) != result {
+		return 0, ErrBudgetAggregation
+	}
+	return int(result), nil
 }
 
 func (s *BudgetService) SetTotalBudget(userID uint, req SetBudgetRequest) (*model.Budget, error) {
@@ -254,28 +324,7 @@ func (s *BudgetService) SetTotalBudget(userID uint, req SetBudgetRequest) (*mode
 		return nil, err
 	}
 
-	existing, err := s.budgetRepo.GetByScope(userID, nil, req.MemberID)
-	if err == nil {
-		existing.Amount = req.Amount
-		if req.AlertThreshold > 0 {
-			existing.AlertThreshold = req.AlertThreshold
-		}
-		return existing, s.budgetRepo.Update(existing)
-	}
-
-	budget := &model.Budget{
-		ID:             uuid.New().String(),
-		UserID:         userID,
-		CategoryID:     nil,
-		MemberID:       req.MemberID,
-		Amount:         req.Amount,
-		AlertThreshold: req.AlertThreshold,
-	}
-	if budget.AlertThreshold == 0 {
-		budget.AlertThreshold = 80
-	}
-
-	return budget, s.budgetRepo.Create(budget)
+	return s.budgetRepo.SetLegacyScope(userID, nil, req.MemberID, req.Amount, req.AlertThreshold)
 }
 
 func (s *BudgetService) SetCategoryBudget(userID uint, req SetBudgetRequest) (*model.Budget, error) {
@@ -289,28 +338,7 @@ func (s *BudgetService) SetCategoryBudget(userID uint, req SetBudgetRequest) (*m
 		return nil, err
 	}
 
-	existing, err := s.budgetRepo.GetByScope(userID, req.CategoryID, req.MemberID)
-	if err == nil {
-		existing.Amount = req.Amount
-		if req.AlertThreshold > 0 {
-			existing.AlertThreshold = req.AlertThreshold
-		}
-		return existing, s.budgetRepo.Update(existing)
-	}
-
-	budget := &model.Budget{
-		ID:             uuid.New().String(),
-		UserID:         userID,
-		CategoryID:     req.CategoryID,
-		MemberID:       req.MemberID,
-		Amount:         req.Amount,
-		AlertThreshold: req.AlertThreshold,
-	}
-	if budget.AlertThreshold == 0 {
-		budget.AlertThreshold = 80
-	}
-
-	return budget, s.budgetRepo.Create(budget)
+	return s.budgetRepo.SetLegacyScope(userID, req.CategoryID, req.MemberID, req.Amount, req.AlertThreshold)
 }
 
 func (s *BudgetService) Delete(id string, userID uint) error {

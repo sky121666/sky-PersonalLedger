@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/repository"
+	"gorm.io/gorm"
 )
 
 var (
@@ -86,6 +87,9 @@ func (s *CategoryService) Update(id string, userID uint, req UpdateCategoryReque
 	}
 
 	if err := s.repo.Update(category); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrCategoryNotFound
+		}
 		return nil, err
 	}
 
@@ -93,12 +97,40 @@ func (s *CategoryService) Update(id string, userID uint, req UpdateCategoryReque
 }
 
 func (s *CategoryService) Delete(id string, userID uint) error {
-	category, err := s.GetByID(id, userID)
+	_, err := s.DeleteWithResult(id, userID)
+	return err
+}
+
+type DeleteCategoryResult struct {
+	Action string `json:"action"` // disabled = referenced history retained; deleted = unused custom category
+}
+
+func (s *CategoryService) DeleteWithResult(id string, userID uint) (*DeleteCategoryResult, error) {
+	result := &DeleteCategoryResult{Action: "deleted"}
+	err := repository.FinanceWriteTransaction(s.repo.DB(), func(db *gorm.DB) error {
+		var category model.Category
+		if err := repository.FinanceQueryForUpdate(db).First(&category, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+			return err
+		}
+		if category.IsSystem {
+			return ErrSystemCategoryProtected
+		}
+		referenced, err := s.repo.HasReferencesWithDB(db, id, userID)
+		if err != nil {
+			return err
+		}
+		if referenced {
+			result.Action = "disabled"
+		}
+		// Both outcomes retain the row. DeletedAt hides it from new choices;
+		// historical readers resolve its name without migrating any references.
+		return s.repo.DeleteForUserWithDB(db, id, userID)
+	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrCategoryNotFound
+	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if category.IsSystem {
-		return ErrSystemCategoryProtected
-	}
-	return s.repo.Delete(id)
+	return result, nil
 }

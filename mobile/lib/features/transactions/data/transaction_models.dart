@@ -112,6 +112,8 @@ class TransactionItem {
     this.categoryId,
     this.remark = '',
     this.images = '',
+    this.editVersion = '',
+    this.coreSnapshot = const {},
     this.tags = const [],
     this.toAccountId,
     this.memberId,
@@ -122,6 +124,10 @@ class TransactionItem {
     this.account,
     this.toAccount,
     this.category,
+    this.spendingPolicyVersion = 0,
+    this.spendingAmount,
+    this.principalSpendingMode,
+    this.interestSpendingMode,
   });
 
   final String id;
@@ -132,6 +138,10 @@ class TransactionItem {
   final DateTime transactionDate;
   final String remark;
   final String images;
+  final String editVersion;
+
+  /// 保存原始核心字段，供附件响应丢失后核对；不据此生成或刷新版本。
+  final Map<String, dynamic> coreSnapshot;
   final List<String> tags;
   final String? toAccountId;
   final String? memberId;
@@ -142,8 +152,17 @@ class TransactionItem {
   final LedgerAccount? account;
   final LedgerAccount? toAccount;
   final LedgerCategory? category;
+  final int spendingPolicyVersion;
+  final double? spendingAmount;
+  final String? principalSpendingMode;
+  final String? interestSpendingMode;
 
   String get typeLabel => type.label;
+
+  bool get hasSpendingPolicy =>
+      type == TransactionType.expense && spendingPolicyVersion == 1;
+
+  double? get consumptionAmount => hasSpendingPolicy ? spendingAmount : amount;
 
   bool get isSystemSeed {
     return source.trim().toLowerCase() == 'system' ||
@@ -180,6 +199,16 @@ class TransactionItem {
       transactionDate: _parseDateTime(json['transaction_date']),
       remark: json['remark'] as String? ?? '',
       images: json['images'] as String? ?? '',
+      editVersion: json['edit_version'] as String? ?? '',
+      coreSnapshot: Map.unmodifiable(
+        Map<String, dynamic>.from(json)
+          ..remove('images')
+          ..remove('edit_version')
+          ..remove('updated_at')
+          ..remove('account')
+          ..remove('to_account')
+          ..remove('category'),
+      ),
       tags: _parseTags(json['tags']),
       toAccountId: json['to_account_id'] as String?,
       memberId: json['member_id'] as String?,
@@ -196,8 +225,18 @@ class TransactionItem {
       category: json['category'] is Map<String, dynamic>
           ? LedgerCategory.fromJson(json['category'] as Map<String, dynamic>)
           : null,
+      spendingPolicyVersion:
+          (json['spending_policy_version'] as num?)?.toInt() ?? 0,
+      spendingAmount: _parseSpendingAmount(json['spending_amount']),
+      principalSpendingMode: json['principal_spending_mode'] as String?,
+      interestSpendingMode: json['interest_spending_mode'] as String?,
     );
   }
+}
+
+double? _parseSpendingAmount(Object? value) {
+  final amount = value is num ? value.toDouble() : null;
+  return amount != null && amount.isFinite && amount >= 0 ? amount : null;
 }
 
 /// Removes an explicit showcase seed prefix without truncating legitimate
@@ -309,6 +348,7 @@ class TransactionFormData {
     this.tags = const [],
     this.memberId,
     this.paidByMemberId,
+    this.expectedRevision,
   });
 
   final TransactionType type;
@@ -322,6 +362,7 @@ class TransactionFormData {
   final List<String> tags;
   final String? memberId;
   final String? paidByMemberId;
+  final String? expectedRevision;
 
   /// 转换为新增或编辑交易接口请求体。
   Map<String, dynamic> toJson() {
@@ -332,6 +373,7 @@ class TransactionFormData {
       'transaction_date': transactionDate.toUtc().toIso8601String(),
       'remark': remark.trim(),
       'images': images,
+      if (expectedRevision != null) 'expected_revision': expectedRevision,
       'tags': jsonEncode(tags),
       if (memberId != null && memberId!.isNotEmpty) 'member_id': memberId,
       if (paidByMemberId != null && paidByMemberId!.isNotEmpty)
@@ -355,6 +397,7 @@ class TransactionFormData {
       tags: item.tags,
       memberId: item.memberId,
       paidByMemberId: item.paidByMemberId,
+      expectedRevision: item.editVersion,
     );
   }
 }
