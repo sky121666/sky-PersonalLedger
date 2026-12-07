@@ -67,6 +67,15 @@ html.ledger-shared-transition .page-continuity-back-enter-active,
 html.ledger-shared-transition .page-continuity-back-leave-active {
   transition: none !important;
 }
+html.ledger-shared-transition .page-continuity-enter-from,
+html.ledger-shared-transition .page-continuity-leave-to,
+html.ledger-shared-transition .page-continuity-forward-enter-from,
+html.ledger-shared-transition .page-continuity-forward-leave-to,
+html.ledger-shared-transition .page-continuity-back-enter-from,
+html.ledger-shared-transition .page-continuity-back-leave-to {
+  opacity: 1 !important;
+  transform: none !important;
+}
 
 .page-continuity-enter-active,
 .page-continuity-leave-active,
@@ -104,4 +113,10 @@ html.ledger-shared-transition .page-continuity-back-leave-active {
   .page-continuity-forward-leave-active,
   .page-continuity-back-enter-active,
   .page-continuity-back-leave-active { transition: none !important; }
+  .page-continuity-enter-from,
+  .page-continuity-leave-to,
+  .page-continuity-forward-enter-from,
+  .page-continuity-forward-leave-to,
+  .page-continuity-back-enter-from,
+  .page-continuity-back-leave-to { opacity: 1 !important; transform: none !important; }
 }

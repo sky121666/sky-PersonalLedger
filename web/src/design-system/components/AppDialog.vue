@@ -1,5 +1,11 @@
+<script lang="ts">
+// Restore the original #app inert state only after the last dialog closes, regardless of unmount order.
+let openDialogCount = 0
+let savedAppInert: { app: HTMLElement; inert: boolean } | null = null
+</script>
+
 <script setup lang="ts">
-import { computed, nextTick, onMounted, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, useId, watch } from 'vue'
 import UModal from '@nuxt/ui/components/Modal.vue'
 import UButton from '@nuxt/ui/components/Button.vue'
 import { uiFinanceIconButton } from '@/design-system/uiClasses'
@@ -69,13 +75,40 @@ const content = computed(() => ({
   onInteractOutside: (event: Event) => { if (props.busy) event.preventDefault() },
 }))
 
+let acquiredInert = false
+let unmounted = false
+function acquireInert() {
+  if (acquiredInert || unmounted) return
+  const app = document.getElementById('app')
+  if (!app) return
+  const panels = document.querySelectorAll<HTMLElement>('.finance-dialog-panel')
+  const panel = panels[panels.length - 1]
+  if (panel && app.contains(panel)) return
+  if (openDialogCount === 0) {
+    savedAppInert = { app, inert: app.inert }
+    app.inert = true
+  }
+  openDialogCount += 1
+  acquiredInert = true
+}
+function releaseInert() {
+  if (!acquiredInert) return
+  acquiredInert = false
+  openDialogCount = Math.max(0, openDialogCount - 1)
+  if (openDialogCount === 0 && savedAppInert) {
+    savedAppInert.app.inert = savedAppInert.inert
+    savedAppInert = null
+  }
+}
+
 function applyContinuityName() {
   if (!continuityClass.value) return
   const panels = document.querySelectorAll<HTMLElement>(`.${continuityClass.value}`)
   const panel = panels[panels.length - 1]
   if (panel) setContinuityName(panel, props.continuityName)
 }
-onMounted(() => { applyContinuityName(); void nextTick(applyContinuityName) })
+onMounted(() => { acquireInert(); applyContinuityName(); void nextTick(() => { acquireInert(); applyContinuityName() }) })
+onBeforeUnmount(() => { unmounted = true; releaseInert() })
 watch(() => props.continuityName, () => {
   void nextTick(applyContinuityName)
 }, { flush: 'post' })
