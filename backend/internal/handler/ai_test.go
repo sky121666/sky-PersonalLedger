@@ -3,6 +3,7 @@ package handler
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -15,6 +16,48 @@ import (
 	"github.com/sky/personal-ledger/internal/repository"
 	"github.com/sky/personal-ledger/internal/service"
 )
+
+func TestAIReportErrorsKeepPublicContractWithoutPersistenceDetails(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, test := range []struct {
+		name   string
+		cause  error
+		status int
+		code   int
+	}{
+		{"limited", service.ErrAIReportGenerationLimited, http.StatusTooManyRequests, 42900},
+		{"invalid-content", service.ErrAIReportContentInvalid, http.StatusBadGateway, 50200},
+		{"running", service.ErrAIReportRunning, http.StatusConflict, 40900},
+	} {
+		for _, wrapped := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/wrapped=%t", test.name, wrapped), func(t *testing.T) {
+				err := test.cause
+				if wrapped {
+					err = fmt.Errorf("%w; persist failed AI report state: internal-diagnostic-marker", err)
+				}
+				recorder := httptest.NewRecorder()
+				context, _ := gin.CreateTestContext(recorder)
+				writeAIReportError(context, err)
+				if recorder.Code != test.status {
+					t.Fatalf("status = %d, want %d", recorder.Code, test.status)
+				}
+				var body struct {
+					Code    int    `json:"code"`
+					Message string `json:"message"`
+				}
+				if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Code != test.code || body.Message != test.cause.Error() {
+					t.Fatalf("response = %+v, want code %d and public sentinel message", body, test.code)
+				}
+				if strings.Contains(recorder.Body.String(), "internal-diagnostic-marker") {
+					t.Fatal("response exposed persistence details")
+				}
+			})
+		}
+	}
+}
 
 func TestAIProviderHandlerDoesNotReturnRawAPIKey(t *testing.T) {
 	handler, _, userID := newAIProviderTestHandler(t)

@@ -7,6 +7,8 @@ import (
 )
 
 type Services struct {
+	NetWorth             *NetWorthService
+	Inventory            *InventoryService
 	Auth                 *AuthService
 	Account              *AccountService
 	Category             *CategoryService
@@ -67,6 +69,8 @@ func NewServices(repos *repository.Repositories, cfg *config.Config) *Services {
 		WithAccountRepository(repos.Account)
 
 	return &Services{
+		NetWorth:          NewNetWorthService(repos.Account.DB()),
+		Inventory:         NewInventoryService(repos.Account.DB()),
 		Debt:              NewDebtService(repos.Account.DB()),
 		Auth:              NewAuthService(repos.User, repos.RefreshToken, repos.Category, repos.Account, jwtManager).WithUploadService(uploadService),
 		Account:           NewAccountService(repos.Account),

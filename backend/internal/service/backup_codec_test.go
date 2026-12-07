@@ -139,13 +139,13 @@ func TestBackupRoundTripPreservesEveryLedgerTombstoneAndReferences(t *testing.T)
 		t.Fatal(err)
 	}
 	backup.Transactions[0].Account = &model.Account{Name: "association-excluded"}
-	fingerprint := "fingerprint-excluded"
+	fingerprint := strings.Repeat("a", 64)
 	backup.Transactions[0].ImportFingerprint = &fingerprint
 	data, err := json.Marshal(backup)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, excluded := range []string{"internal-excluded", "provider_revision", "association-excluded", "fingerprint-excluded", "import_fingerprint"} {
+	for _, excluded := range []string{"internal-excluded", "provider_revision", "association-excluded"} {
 		if strings.Contains(string(data), excluded) {
 			t.Fatalf("backup leaked internal or association data: %s", excluded)
 		}
@@ -168,6 +168,9 @@ func TestBackupRoundTripPreservesEveryLedgerTombstoneAndReferences(t *testing.T)
 	var tx model.Transaction
 	if err := f.db.Unscoped().First(&tx, "id = ?", txID).Error; err != nil {
 		t.Fatal(err)
+	}
+	if tx.ImportFingerprint == nil || *tx.ImportFingerprint != fingerprint {
+		t.Fatal("deleted transaction import fingerprint lost")
 	}
 	if tx.AccountID != accountID || tx.CategoryID == nil || *tx.CategoryID != categoryID || tx.MemberID == nil || *tx.MemberID != memberID || tx.LendingID == nil || *tx.LendingID != lendingID {
 		t.Fatalf("historical references lost: %#v", tx)

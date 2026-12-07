@@ -150,6 +150,41 @@ var schemaMigrations = []versionedMigration{
 		Name:    "managed_debt_plans_and_payment_evidence",
 		Apply:   migrateManagedDebt,
 	},
+	{Version: 14, Name: "inventory_facts_and_requests", Apply: func(tx *gorm.DB) error {
+		return tx.AutoMigrate(&model.InventoryCategory{}, &model.InventoryItem{}, &model.InventoryBatch{}, &model.InventoryRequest{}, &model.InventoryState{})
+	}},
+	{
+		Version: 15,
+		Name:    "reminder_payment_spending_policy",
+		Apply: func(tx *gorm.DB) error {
+			for _, column := range []struct {
+				model any
+				name  string
+			}{
+				{&model.Transaction{}, "SpendingPolicyVersion"},
+				{&model.Transaction{}, "SpendingAmount"},
+				{&model.Transaction{}, "PrincipalSpendingMode"},
+				{&model.Transaction{}, "InterestSpendingMode"},
+				{&model.Reminder{}, "PrincipalSpendingMode"},
+			} {
+				if tx.Migrator().HasTable(column.model) && !tx.Migrator().HasColumn(column.model, column.name) {
+					if err := tx.Migrator().AddColumn(column.model, column.name); err != nil {
+						return err
+					}
+				}
+			}
+			return nil
+		},
+	},
+	{
+		Version: 16,
+		Name:    "budget_revisions_and_net_worth_decisions",
+		Apply: func(tx *gorm.DB) error {
+			// New facts begin only with explicit user commands. Existing allowances,
+			// balances and historical periods are deliberately left untouched.
+			return tx.AutoMigrate(&model.BudgetRevision{}, &model.NetWorthDecision{})
+		},
+	},
 }
 
 type moneyColumnMigration struct {

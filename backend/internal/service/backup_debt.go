@@ -70,7 +70,7 @@ func validateDebtBackup(b *FullBackupData) error {
 		return nil
 	}
 	fail := func() error { return invalidBackupOwnership(errors.New("incomplete or inconsistent debt evidence")) }
-	if b.Version != managedDebtBackupVersion || b.SourceUserID == 0 {
+	if (b.Version != managedDebtBackupVersion && !isInventoryBackupVersion(b.Version) && !hasBackupImportEvidence(b.Version)) || b.SourceUserID == 0 {
 		return fail()
 	}
 	g := debtBackupGraph{accounts: map[string]model.Account{}, plans: map[string]model.DebtPlan{},

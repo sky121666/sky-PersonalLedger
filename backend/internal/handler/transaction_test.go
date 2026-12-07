@@ -374,7 +374,12 @@ func performTransactionDeleteRequest(handler *TransactionHandler, userID uint, i
 		c.Set("userID", userID)
 		handler.Delete(c)
 	})
-	request := httptest.NewRequest(http.MethodDelete, "/transactions/"+id, nil)
+	body := `{}`
+	if transaction, err := handler.service.GetByID(id, userID); err == nil {
+		body = `{"expected_revision":"` + service.TransactionEditVersion(transaction) + `"}`
+	}
+	request := httptest.NewRequest(http.MethodDelete, "/transactions/"+id, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	return response
@@ -386,10 +391,14 @@ func performTransactionBatchDeleteRequest(handler *TransactionHandler, userID ui
 		c.Set("userID", userID)
 		handler.BatchDelete(c)
 	})
+	revision := ""
+	if transaction, err := handler.service.GetByID(id, userID); err == nil {
+		revision = service.TransactionEditVersion(transaction)
+	}
 	request := httptest.NewRequest(
 		http.MethodPost,
 		"/transactions/batch-delete",
-		bytes.NewBufferString(`{"ids":["`+id+`"]}`),
+		bytes.NewBufferString(`{"ids":["`+id+`"],"expected_revisions":{"`+id+`":"`+revision+`"}}`),
 	)
 	request.Header.Set("Content-Type", "application/json")
 	response := httptest.NewRecorder()

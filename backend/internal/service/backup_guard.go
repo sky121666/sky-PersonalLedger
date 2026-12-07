@@ -81,11 +81,19 @@ func (s *BackupService) rejectCrossUserBackupReferences(targetUserID uint, backu
 	}
 
 	seenRequests := make(map[string]bool)
+	seenCreationKeys := make(map[string]bool)
 	for _, request := range backup.RepaymentRequests {
 		key, keyErr := hex.DecodeString(request.KeyHash)
 		payload, payloadErr := hex.DecodeString(request.PayloadHash)
 		if keyErr != nil || payloadErr != nil || len(key) != 32 || len(payload) != 32 || hex.EncodeToString(key) != request.KeyHash || hex.EncodeToString(payload) != request.PayloadHash || request.TargetID == "" || len(request.TargetID) > 36 {
 			return invalidBackupOwnership(errors.New("invalid repayment request"))
+		}
+		if request.Operation == "template_apply" || request.Operation == "lending_create" || request.Operation == "account_create" {
+			identity := request.Operation + ":" + request.KeyHash
+			if (backup.Version != creationIntentBackupVersion && !hasBackupSpendingEvidence(backup.Version)) || seenCreationKeys[identity] {
+				return invalidBackupOwnership(errors.New("ambiguous or unsupported creation request"))
+			}
+			seenCreationKeys[identity] = true
 		}
 		identity := request.Operation + ":" + request.TargetID + ":" + request.KeyHash
 		if seenRequests[identity] {
@@ -93,17 +101,24 @@ func (s *BackupService) rejectCrossUserBackupReferences(targetUserID uint, backu
 		}
 		seenRequests[identity] = true
 		switch request.Operation {
+		case "account_create":
+			accountIDs.reference(request.TargetID)
 		case "reminder":
 			reminderIDs.reference(request.TargetID)
-		case "lending":
+		case "lending", "lending_create":
 			lendingIDs.reference(request.TargetID)
-		case "transaction":
+		case "transaction", "template_apply":
 			transactionIDs.reference(request.TargetID)
 		default:
 			return invalidBackupOwnership(errors.New("invalid repayment operation"))
 		}
 	}
 
+	// This version is emitted only when at least one creation intent exists.
+	// An empty replacement must not silently remove all replay protection.
+	if backup.Version == creationIntentBackupVersion && len(seenCreationKeys) == 0 {
+		return invalidBackupOwnership(errors.New("creation request evidence is missing"))
+	}
 	checks := []struct {
 		table string
 		set   *backupReferenceSet

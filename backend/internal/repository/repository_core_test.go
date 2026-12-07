@@ -117,7 +117,10 @@ func TestAccountRepositoryProtectsBalancesAndUserOwnership(t *testing.T) {
 	if err != nil || len(history) != 2 {
 		t.Fatalf("owner account history = %#v, err=%v", history, err)
 	}
-	if err := repos.Account.UpdateSortOrder([]string{otherAccount.ID}); err != nil {
+	if err := repos.Account.UpdateSortOrder(owner.ID, []string{otherAccount.ID}); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("cross-user update sort order error = %v, want ErrRecordNotFound", err)
+	}
+	if err := repos.Account.UpdateSortOrder(other.ID, []string{otherAccount.ID}); err != nil {
 		t.Fatalf("update sort order: %v", err)
 	}
 	loaded, err := repos.Account.GetByID(otherAccount.ID)

@@ -11,6 +11,8 @@ import (
 )
 
 type Handlers struct {
+	NetWorth     *NetWorthHandler
+	Inventory    *InventoryHandler
 	Auth         *AuthHandler
 	Account      *AccountHandler
 	Category     *CategoryHandler
@@ -40,6 +42,8 @@ type Handlers struct {
 func NewHandlers(services *service.Services, backupScheduler *service.BackupScheduler, rateLimiter *middleware.RateLimiter, cfg *config.Config) *Handlers {
 	secureBrowserCookies := cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Server.Mode), "release")
 	return &Handlers{
+		NetWorth:     NewNetWorthHandler(services.NetWorth),
+		Inventory:    NewInventoryHandler(services.Inventory),
 		Debt:         NewDebtHandler(services.Debt),
 		Auth:         NewAuthHandler(services.Auth, services.APIToken, services.Notification, rateLimiter, secureBrowserCookies),
 		Account:      NewAccountHandler(services.Account),
@@ -108,8 +112,16 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 	protected := api.Group("")
 	protected.Use(middleware.AuthWithAPIToken(authService.GetJWTManager(), apiTokenService))
 	protected.Use(middleware.EnforceAPITokenScopes())
+	if h.Inventory != nil {
+		h.Inventory.RegisterRoutes(protected.Group("/inventory"))
+	}
 	if h.Debt != nil {
 		h.Debt.RegisterRoutes(protected.Group("/debt"))
+	}
+	if h.NetWorth != nil {
+		netWorth := protected.Group("/net-worth")
+		netWorth.GET("", h.NetWorth.Current)
+		netWorth.POST("/decisions", h.NetWorth.Decide)
 	}
 	{
 		// Auth
@@ -168,6 +180,7 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 		{
 			budgets.GET("", h.Budget.List)
 			budgets.GET("/summary", h.Budget.GetSummary)
+			budgets.POST("/revisions", h.Budget.SetRevision)
 			budgets.POST("/total", h.Budget.SetTotal)
 			budgets.POST("/category", h.Budget.SetCategory)
 			budgets.DELETE("/:id", h.Budget.Delete)
@@ -199,6 +212,7 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 		// Backup & Restore
 		protected.GET("/backup", h.Backup.Create)
 		protected.POST("/restore", h.Backup.Restore)
+		protected.GET("/restore/:operationID", h.Backup.RestoreStatus)
 		protected.GET("/backup/auto/settings", h.Backup.GetAutoBackupSettings)
 		protected.PUT("/backup/auto/settings", h.Backup.UpdateAutoBackupSettings)
 		protected.POST("/backup/auto/trigger", h.Backup.TriggerAutoBackup)

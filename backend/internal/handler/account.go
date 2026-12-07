@@ -53,6 +53,17 @@ func (h *AccountHandler) Create(c *gin.Context) {
 
 	account, err := h.service.Create(userID, req)
 	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidIdempotencyKey):
+			response.BadRequest(c, err.Error())
+			return
+		case errors.Is(err, service.ErrTransactionIdempotencyConflict):
+			response.Error(c, 409, 40903, err.Error())
+			return
+		case errors.Is(err, service.ErrCreationRequestUnavailable):
+			response.Error(c, 409, 40913, err.Error())
+			return
+		}
 		if errors.Is(err, service.ErrInvalidDebtRequest) {
 			debtResponseError(c, err)
 			return

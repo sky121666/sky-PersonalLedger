@@ -12,10 +12,11 @@ import (
 )
 
 var (
-	ErrAccountNotFound     = errors.New("account not found")
-	ErrAccountHasBalance   = errors.New("cannot delete account with non-zero balance")
-	ErrAccountHasHistory   = errors.New("账户存在历史流水或业务引用，请归档账户")
-	ErrInvalidAccountPatch = errors.New("invalid account patch")
+	ErrAccountNotFound        = errors.New("account not found")
+	ErrAccountHasBalance      = errors.New("cannot delete account with non-zero balance")
+	ErrAccountHasHistory      = errors.New("账户存在历史流水或业务引用，请归档账户")
+	ErrInvalidAccountPatch    = errors.New("invalid account patch")
+	ErrAccountSummaryOverflow = errors.New("account summary exceeds supported amount range")
 )
 
 type AccountService struct {
@@ -27,6 +28,7 @@ func NewAccountService(repo *repository.AccountRepository) *AccountService {
 }
 
 type CreateAccountRequest struct {
+	IdempotencyKey   string        `json:"idempotency_key,omitempty"`
 	DebtTrackingMode string        `json:"debt_tracking_mode" binding:"omitempty,oneof=legacy managed"`
 	Name             string        `json:"name" binding:"required"`
 	Type             string        `json:"type" binding:"required,oneof=cash bank_card alipay wechat credit loan mortgage car_loan consumer_loan receivable payable savings investment fund stock crypto prepaid qq_pay jd_pay apple_pay huabei baitiao other"`
@@ -88,7 +90,22 @@ func (s *AccountService) Create(userID uint, req CreateAccountRequest) (*model.A
 		account.TargetDate = &parsed
 	}
 
-	if err := s.repo.DB().Transaction(func(txdb *gorm.DB) error {
+	if err := repository.FinanceWriteTransaction(s.repo.DB(), func(txdb *gorm.DB) error {
+		if req.IdempotencyKey != "" {
+			id, replay, err := claimCreationRequest(txdb, userID, "account_create", req.IdempotencyKey, req)
+			if err != nil {
+				return err
+			}
+			if replay {
+				account = &model.Account{}
+				err := repository.FinanceQueryForUpdate(txdb).First(account, "id = ? AND user_id = ?", id, userID).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrCreationRequestUnavailable
+				}
+				return err
+			}
+			account.ID = id
+		}
 		if err := txdb.Create(account).Error; err != nil {
 			return err
 		}
@@ -408,13 +425,13 @@ func (s *AccountService) Archive(id string, userID uint, isArchived bool) error 
 }
 
 func (s *AccountService) UpdateSortOrder(userID uint, ids []string) error {
-	// Verify all accounts belong to user
-	for _, id := range ids {
-		if _, err := s.GetByID(id, userID); err != nil {
-			return err
+	if err := s.repo.UpdateSortOrder(userID, ids); err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrAccountNotFound
 		}
+		return err
 	}
-	return s.repo.UpdateSortOrder(ids)
+	return nil
 }
 
 type AccountSummary struct {
@@ -443,7 +460,7 @@ func classifyAccountBalance(accountType string, balance money.Amount) (assets mo
 }
 
 func (s *AccountService) GetSummary(userID uint) (*AccountSummary, error) {
-	accounts, err := s.repo.GetByUserID(userID, true)
+	accounts, err := loadExactAccountBalances(s.repo.DB(), userID)
 	if err != nil {
 		return nil, err
 	}
@@ -451,13 +468,23 @@ func (s *AccountService) GetSummary(userID uint) (*AccountSummary, error) {
 	var assets, liabilities money.Amount
 	for _, acc := range accounts {
 		accountAssets, accountLiabilities := classifyAccountBalance(acc.Type, acc.CurrentBalance)
-		assets = assets.Add(accountAssets)
-		liabilities = liabilities.Add(accountLiabilities)
+		assets, err = assets.AddChecked(accountAssets)
+		if err != nil {
+			return nil, ErrAccountSummaryOverflow
+		}
+		liabilities, err = liabilities.AddChecked(accountLiabilities)
+		if err != nil {
+			return nil, ErrAccountSummaryOverflow
+		}
+	}
+	netAssets, err := assets.SubChecked(liabilities)
+	if err != nil {
+		return nil, ErrAccountSummaryOverflow
 	}
 
 	return &AccountSummary{
 		TotalAssets:      assets,
 		TotalLiabilities: liabilities,
-		NetAssets:        assets.Sub(liabilities),
+		NetAssets:        netAssets,
 	}, nil
 }

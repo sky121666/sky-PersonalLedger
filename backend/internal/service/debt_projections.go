@@ -6,17 +6,22 @@ import (
 )
 
 func sumDebtMoney(values ...money.Amount) (money.Amount, error) {
-	var total money.Amount
+	var total money.Minor
 	for _, value := range values {
-		if !value.IsValid() {
+		minor, err := value.MinorUnits()
+		if err != nil {
 			return 0, ErrInvalidDebtRequest
 		}
-		total = total.Add(value)
-		if !total.IsValid() {
+		total, err = total.Add(minor)
+		if err != nil {
 			return 0, ErrInvalidDebtRequest
 		}
 	}
-	return total, nil
+	amount, err := money.FromMinor(total)
+	if err != nil {
+		return 0, ErrInvalidDebtRequest
+	}
+	return amount, nil
 }
 
 func addDebtAccountEffects(a, b debtAccountEffect) (debtAccountEffect, error) {
@@ -84,7 +89,10 @@ func validateDebtProjections(op model.DebtOperation, parts []model.DebtAllocatio
 			}
 		}
 		if op.AccountID != nil {
-			reduction := op.Amount.Sub(cash)
+			reduction, err := op.Amount.SubChecked(cash)
+			if err != nil || !validDebtMoney(reduction) {
+				return ErrDebtDependency
+			}
 			if reduction > 0 {
 				expected = append(expected, debtProjection{account: *op.SourceAccountID, target: *op.AccountID,
 					kind: "transfer", source: "debt_payment", amount: reduction})
@@ -94,7 +102,11 @@ func validateDebtProjections(op model.DebtOperation, parts []model.DebtAllocatio
 				expected = append(expected, debtProjection{account: *op.SourceAccountID, kind: "expense",
 					source: "debt_principal", amount: principal})
 			}
-			cash = op.Amount.Sub(principal)
+			var err error
+			cash, err = op.Amount.SubChecked(principal)
+			if err != nil || !validDebtMoney(cash) {
+				return ErrDebtDependency
+			}
 		}
 		if cash > 0 {
 			expected = append(expected, debtProjection{account: *op.SourceAccountID, kind: "expense",

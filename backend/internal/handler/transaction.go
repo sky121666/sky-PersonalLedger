@@ -1,13 +1,14 @@
 package handler
 
 import (
-	"encoding/csv"
 	"errors"
-	"fmt"
+	"io"
 	"net/http"
 	"time"
 
 	"github.com/sky/personal-ledger/internal/middleware"
+	"github.com/sky/personal-ledger/internal/model"
+	"github.com/sky/personal-ledger/internal/repository"
 	"github.com/sky/personal-ledger/internal/service"
 	"github.com/sky/personal-ledger/pkg/response"
 
@@ -18,6 +19,15 @@ type TransactionHandler struct {
 	service *service.TransactionService
 }
 
+type transactionDetailResponse struct {
+	*model.Transaction
+	EditVersion string `json:"edit_version"`
+}
+
+func transactionDetail(tx *model.Transaction) transactionDetailResponse {
+	return transactionDetailResponse{Transaction: tx, EditVersion: service.TransactionEditVersion(tx)}
+}
+
 func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
 	return &TransactionHandler{service: s}
 }
@@ -25,13 +35,23 @@ func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
 func (h *TransactionHandler) List(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 
+	// A repeated scalar filter is ambiguous; never silently select the first.
+	for key, values := range c.Request.URL.Query() {
+		switch key {
+		case "scope", "type", "account_id", "category_id", "member_id", "unassigned_member", "uncategorized", "tag_name", "with_summary", "include_system", "start_date", "end_date", "keyword", "min_amount", "max_amount", "page", "page_size":
+			if len(values) != 1 {
+				response.BadRequest(c, "重复的筛选条件")
+				return
+			}
+		}
+	}
 	var req service.ListTransactionRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
 		response.BadRequest(c, err.Error())
 		return
 	}
 
-	result, err := h.service.List(userID, req)
+	result, err := h.service.ListWithContext(c.Request.Context(), userID, req)
 	if err != nil {
 		if handleTransactionRequestError(c, err) {
 			return
@@ -61,7 +81,7 @@ func (h *TransactionHandler) Create(c *gin.Context) {
 		return
 	}
 
-	response.Created(c, tx)
+	response.Created(c, transactionDetail(tx))
 }
 
 func (h *TransactionHandler) GetByID(c *gin.Context) {
@@ -78,7 +98,7 @@ func (h *TransactionHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, tx)
+	response.Success(c, transactionDetail(tx))
 }
 
 func (h *TransactionHandler) Update(c *gin.Context) {
@@ -91,7 +111,9 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		return
 	}
 
-	tx, err := h.service.Update(id, userID, req)
+	// Legacy clients without expected_revision fail safely with 428. Only
+	// in-process service callers retain the optional-revision compatibility path.
+	tx, err := h.service.UpdateWithRevision(id, userID, req)
 	if err != nil {
 		if handleTransactionRequestError(c, err) {
 			return
@@ -104,7 +126,7 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, tx)
+	response.Success(c, transactionDetail(tx))
 }
 
 func (h *TransactionHandler) UpdateAttachments(c *gin.Context) {
@@ -130,14 +152,25 @@ func (h *TransactionHandler) UpdateAttachments(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, tx)
+	response.Success(c, transactionDetail(tx))
 }
 
 func (h *TransactionHandler) Delete(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	id := c.Param("id")
 
-	if err := h.service.Delete(id, userID); err != nil {
+	var req struct {
+		ExpectedRevision string `json:"expected_revision"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		response.BadRequest(c, "invalid request")
+		return
+	}
+
+	if err := h.service.DeleteWithRevision(id, userID, req.ExpectedRevision); err != nil {
+		if handleTransactionDeleteConfirmationError(c, err) {
+			return
+		}
 		if errors.Is(err, service.ErrReminderRollbackUnverified) {
 			response.Error(c, http.StatusConflict, 40909, "无法核实原还款账户或实际本金变动，请先核对历史记录；本次未撤销")
 			return
@@ -162,7 +195,8 @@ func (h *TransactionHandler) Delete(c *gin.Context) {
 }
 
 type BatchDeleteRequest struct {
-	IDs []string `json:"ids" binding:"required"`
+	IDs               []string          `json:"ids" binding:"required"`
+	ExpectedRevisions map[string]string `json:"expected_revisions"`
 }
 
 func (h *TransactionHandler) BatchDelete(c *gin.Context) {
@@ -174,7 +208,10 @@ func (h *TransactionHandler) BatchDelete(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.DeleteBatch(req.IDs, userID); err != nil {
+	if err := h.service.DeleteBatchWithRevisions(req.IDs, userID, req.ExpectedRevisions); err != nil {
+		if handleTransactionDeleteConfirmationError(c, err) {
+			return
+		}
 		if errors.Is(err, service.ErrReminderRollbackUnverified) {
 			response.Error(c, http.StatusConflict, 40909, "无法核实原还款账户或实际本金变动，请先核对历史记录；本批次未撤销")
 			return
@@ -198,6 +235,22 @@ func (h *TransactionHandler) BatchDelete(c *gin.Context) {
 	response.Success(c, nil)
 }
 
+func handleTransactionDeleteConfirmationError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, service.ErrTransactionRevisionRequired):
+		response.Error(c, http.StatusPreconditionRequired, 42801, "缺少删除确认版本，本次未删除；请重新读取交易并核对后确认，旧客户端请先升级。")
+	case errors.Is(err, service.ErrTransactionEditConflict):
+		response.Error(c, http.StatusConflict, 40914, "交易已变化，本次未删除任何记录；请刷新核对最新金额和附件后重新确认。")
+	case errors.Is(err, service.ErrInvalidTransactionDeleteRequest):
+		response.BadRequest(c, "删除确认与所选交易不匹配，请重新选择并核对。")
+	case errors.Is(err, service.ErrManagedTransactionImmutable):
+		response.BadRequest(c, "managed transaction cannot be deleted directly")
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *TransactionHandler) Export(c *gin.Context) {
 	userID := middleware.GetUserID(c)
 	format := c.DefaultQuery("format", "csv")
@@ -219,61 +272,31 @@ func (h *TransactionHandler) Export(c *gin.Context) {
 		end = &endOfDay
 	}
 
-	transactions, err := h.service.Export(userID, start, end)
-	if err != nil {
-		internalServerError(c, err, "failed to export transactions")
-		return
-	}
-
 	if format == "json" {
+		transactions, err := h.service.ExportWithContext(c.Request.Context(), userID, start, end)
+		if err != nil {
+			internalServerError(c, err, "failed to export transactions")
+			return
+		}
 		response.Success(c, transactions)
 		return
 	}
 
-	// CSV export
-	filename := fmt.Sprintf("transactions_%s.csv", time.Now().Format("20060102"))
-	c.Header("Content-Type", "text/csv; charset=utf-8")
-	setAttachmentHeader(c, filename)
-	c.Writer.Write([]byte{0xEF, 0xBB, 0xBF}) // UTF-8 BOM for Excel
-
-	writer := csv.NewWriter(c.Writer)
-	defer writer.Flush()
-
-	// Header
-	writer.Write([]string{"日期", "类型", "分类", "账户", "金额", "备注"})
-
-	// Data
-	for _, tx := range transactions {
-		txType := "支出"
-		if tx.Type == "income" {
-			txType = "收入"
-		} else if tx.Type == "transfer" {
-			txType = "转账"
-		}
-
-		categoryName := ""
-		if tx.Category != nil {
-			categoryName = tx.Category.Name
-		}
-
-		accountName := ""
-		if tx.Account != nil {
-			accountName = tx.Account.Name
-		}
-
-		writer.Write([]string{
-			tx.TransactionDate.Format("2006-01-02"),
-			txType,
-			categoryName,
-			accountName,
-			fmt.Sprintf("%.2f", tx.Amount),
-			tx.Remark,
-		})
-	}
+	sendCSVExport(c, func(output io.Writer) error {
+		return h.service.WriteExportCSV(c.Request.Context(), userID, start, end, output)
+	})
 }
 
 func handleTransactionRequestError(c *gin.Context, err error) bool {
 	switch {
+	case errors.Is(err, service.ErrTransactionRevisionRequired):
+		response.Error(c, http.StatusPreconditionRequired, 42801, "缺少编辑版本，请重新读取交易详情后提交 expected_revision；旧客户端需升级后才能编辑")
+	case errors.Is(err, service.ErrTransactionEditConflict):
+		response.Error(c, http.StatusConflict, 40914, "交易已变化，本次未保存；请保留草稿并重新读取最新交易")
+	case errors.Is(err, service.ErrInvalidTransactionFilter):
+		response.BadRequest(c, err.Error())
+	case errors.Is(err, repository.ErrTransactionTagFilterUnavailable):
+		response.Error(c, http.StatusUnprocessableEntity, 42206, err.Error())
 	case errors.Is(err, service.ErrTransactionIdempotencyConflict):
 		response.Error(c, http.StatusConflict, 40903, err.Error())
 	case errors.Is(err, service.ErrTransactionRequestUnavailable):

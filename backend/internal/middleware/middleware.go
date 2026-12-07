@@ -91,7 +91,7 @@ func parseAllowedOrigins(value string) []string {
 
 func setCORSCommonHeaders(c *gin.Context) {
 	c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-	c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-CSRF-Token, X-Refresh-Token-Mode, X-Session-Bootstrap, X-Setup-Token")
+	c.Header("Access-Control-Allow-Headers", "Origin, Content-Type, Accept, Authorization, X-CSRF-Token, X-Refresh-Token-Mode, X-Session-Bootstrap, X-Setup-Token, X-Restore-Operation-ID")
 	c.Header("Access-Control-Allow-Credentials", "true")
 	c.Header("Access-Control-Expose-Headers", "Content-Disposition")
 	c.Header("Access-Control-Max-Age", "86400")
@@ -298,7 +298,7 @@ func requiredAPITokenScope(method string, path string) (string, bool) {
 	}
 	for _, prefix := range []string{
 		"/accounts", "/categories", "/transactions", "/budgets", "/reminders",
-		"/debt", "/templates", "/lendings", "/account-logs", "/tags", "/family",
+		"/debt", "/templates", "/lendings", "/account-logs", "/tags", "/family", "/net-worth",
 	} {
 		if apiPath == prefix || strings.HasPrefix(apiPath, prefix+"/") {
 			if method == http.MethodGet || method == http.MethodHead {

@@ -792,7 +792,7 @@ func TestUpdateAttachmentsChangesOnlyAttachmentMetadata(t *testing.T) {
 
 	owner := strconv.FormatUint(uint64(userID), 10)
 	images := `["/uploads/` + owner + `/transactions/` + transaction.ID + `/receipt.png"]`
-	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{Images: &images})
+	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &images})
 	if err != nil {
 		t.Fatalf("update transaction attachments: %v", err)
 	}
@@ -837,7 +837,7 @@ func TestUpdateAttachmentsRejectsCrossUserAndManagedTransactions(t *testing.T) {
 		t.Fatalf("create other user: %v", err)
 	}
 	otherImages := `["` + strconv.FormatUint(uint64(otherUser.ID), 10) + `/transactions/` + transaction.ID + `/receipt.png"]`
-	if _, err := svc.UpdateAttachments(transaction.ID, otherUser.ID, UpdateTransactionAttachmentsRequest{Images: &otherImages}); !errors.Is(err, ErrTransactionNotFound) {
+	if _, err := svc.UpdateAttachments(transaction.ID, otherUser.ID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &otherImages}); !errors.Is(err, ErrTransactionNotFound) {
 		t.Fatalf("cross-user attachment update error = %v, want ErrTransactionNotFound", err)
 	}
 	stored, err := svc.GetByID(transaction.ID, userID)
@@ -861,7 +861,7 @@ func TestUpdateAttachmentsRejectsCrossUserAndManagedTransactions(t *testing.T) {
 		t.Fatalf("create managed transaction: %v", err)
 	}
 	managedImages := `["` + strconv.FormatUint(uint64(userID), 10) + `/transactions/` + managed.ID + `/receipt.png"]`
-	if _, err := svc.UpdateAttachments(managed.ID, userID, UpdateTransactionAttachmentsRequest{Images: &managedImages}); !errors.Is(err, ErrManagedTransactionImmutable) {
+	if _, err := svc.UpdateAttachments(managed.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &managedImages}); !errors.Is(err, ErrManagedTransactionImmutable) {
 		t.Fatalf("managed attachment update error = %v, want ErrManagedTransactionImmutable", err)
 	}
 }
@@ -893,14 +893,14 @@ func TestUpdateAttachmentsNormalizesAndValidatesStoredPaths(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{Images: &tt.images}); !errors.Is(err, tt.wantErr) {
+			if _, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &tt.images}); !errors.Is(err, tt.wantErr) {
 				t.Fatalf("update error = %v, want %v", err, tt.wantErr)
 			}
 		})
 	}
 
 	legacy := owner + "/transactions/" + transaction.ID + "/one.png, " + owner + "/transactions/" + transaction.ID + "/two.pdf"
-	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{Images: &legacy})
+	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &legacy})
 	if err != nil {
 		t.Fatalf("normalize legacy attachment list: %v", err)
 	}

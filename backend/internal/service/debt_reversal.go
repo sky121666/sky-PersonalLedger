@@ -112,7 +112,11 @@ func reverseDebtOperationTx(tx *gorm.DB, original *model.DebtOperation, reversal
 		return nil, ErrDebtDependency
 	}
 	for _, log := range logs {
-		if err := mutateDebtAccountEffectTx(tx, reversal, log.AccountID, debtLogEffect(log).negate(),
+		effect, err := debtLogEffectChecked(log)
+		if err != nil {
+			return nil, err
+		}
+		if err := mutateDebtAccountEffectTx(tx, reversal, log.AccountID, effect.negate(),
 			"reversal", log.TransactionID); err != nil {
 			return nil, err
 		}

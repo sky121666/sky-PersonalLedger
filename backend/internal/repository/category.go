@@ -49,11 +49,49 @@ func (r *CategoryRepository) GetHistoricalByUserID(userID uint, categoryType str
 }
 
 func (r *CategoryRepository) Update(category *model.Category) error {
-	return r.db.Save(category).Error
+	// Save can upsert a stale pre-retirement snapshot and clear DeletedAt.
+	// Update editable metadata only, while the owned row is still active.
+	result := r.db.Model(category).Where("user_id = ?", category.UserID).
+		Updates(map[string]any{"name": category.Name, "icon": category.Icon, "color": category.Color})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *CategoryRepository) Delete(id string) error {
 	return r.db.Delete(&model.Category{}, "id = ?", id).Error
+}
+
+// HasReferencesWithDB includes deleted history and inactive configurations.
+// Financial categories are flat; inventory subcategories use a separate model.
+func (r *CategoryRepository) HasReferencesWithDB(db *gorm.DB, id string, userID uint) (bool, error) {
+	for _, reference := range []any{&model.Transaction{}, &model.QuickTemplate{}, &model.Budget{}, &model.RecurringTransaction{}} {
+		var count int64
+		if err := db.Unscoped().Model(reference).
+			Where("category_id = ? AND user_id = ?", id, userID).
+			Count(&count).Error; err != nil {
+			return false, err
+		}
+		if count > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (r *CategoryRepository) DeleteForUserWithDB(db *gorm.DB, id string, userID uint) error {
+	result := db.Where("id = ? AND user_id = ?", id, userID).Delete(&model.Category{})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 func (r *CategoryRepository) DeleteAllByUserID(userID uint) error {

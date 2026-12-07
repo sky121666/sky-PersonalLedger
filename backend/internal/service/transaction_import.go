@@ -860,7 +860,7 @@ func buildTransactionImportPreview(session *transactionImportSession) *Transacti
 
 func (s *TransactionImportService) storeSession(session *transactionImportSession) error {
 	now := time.Now()
-	return s.transactions.txRepo.DB().Transaction(func(txdb *gorm.DB) error {
+	return financeWriteTransaction(s.transactions.txRepo.DB(), func(txdb *gorm.DB) error {
 		if err := txdb.Where("user_id = ? AND expires_at <= ?", session.UserID, now).
 			Delete(&model.TransactionImportBatch{}).Error; err != nil {
 			return err

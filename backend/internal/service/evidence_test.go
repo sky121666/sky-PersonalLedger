@@ -160,11 +160,11 @@ func TestTransactionAttachmentPersistenceRejectsMissingFile(t *testing.T) {
 	}
 	storedPath := strconv.FormatUint(uint64(userID), 10) + "/transactions/" + transaction.ID + "/receipt.png"
 	images := `[` + fmt.Sprintf("%q", storedPath) + `]`
-	if _, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{Images: &images}); !errors.Is(err, ErrAttachmentFileUnavailable) {
+	if _, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &images}); !errors.Is(err, ErrAttachmentFileUnavailable) {
 		t.Fatalf("missing transaction attachment error = %v, want ErrAttachmentFileUnavailable", err)
 	}
 	writeEvidenceFixture(t, uploadRoot, storedPath)
-	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{Images: &images})
+	updated, err := svc.UpdateAttachments(transaction.ID, userID, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(transaction), Images: &images})
 	if err != nil {
 		t.Fatalf("persist existing transaction attachment: %v", err)
 	}

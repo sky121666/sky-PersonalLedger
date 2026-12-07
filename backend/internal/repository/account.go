@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/sky/personal-ledger/internal/model"
 	"gorm.io/gorm"
@@ -137,11 +138,48 @@ func (r *AccountRepository) DeleteAllByUserID(userID uint) error {
 	return r.db.Where("user_id = ?", userID).Delete(&model.Account{}).Error
 }
 
-func (r *AccountRepository) UpdateSortOrder(ids []string) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		for i, id := range ids {
-			if err := tx.Model(&model.Account{}).Where("id = ?", id).
-				Update("sort_order", i).Error; err != nil {
+func (r *AccountRepository) UpdateSortOrder(userID uint, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	orderByID := make(map[string]int, len(ids))
+	uniqueIDs := make([]string, 0, len(ids))
+	for i, id := range ids {
+		if _, seen := orderByID[id]; !seen {
+			uniqueIDs = append(uniqueIDs, id)
+		}
+		orderByID[id] = i
+	}
+	return FinanceWriteTransaction(r.db, func(tx *gorm.DB) error {
+		const chunkSize = 200
+		var ownedCount int64
+		for start := 0; start < len(uniqueIDs); start += chunkSize {
+			end := min(start+chunkSize, len(uniqueIDs))
+			var count int64
+			if err := tx.Model(&model.Account{}).
+				Where("user_id = ? AND id IN ?", userID, uniqueIDs[start:end]).
+				Count(&count).Error; err != nil {
+				return err
+			}
+			ownedCount += count
+		}
+		if ownedCount != int64(len(uniqueIDs)) {
+			return gorm.ErrRecordNotFound
+		}
+		for start := 0; start < len(uniqueIDs); start += chunkSize {
+			end := min(start+chunkSize, len(uniqueIDs))
+			chunk := uniqueIDs[start:end]
+			var expr strings.Builder
+			expr.WriteString("CASE id")
+			args := make([]any, 0, len(chunk)*2)
+			for _, id := range chunk {
+				expr.WriteString(" WHEN ? THEN ?")
+				args = append(args, id, orderByID[id])
+			}
+			expr.WriteString(" ELSE sort_order END")
+			if err := tx.Model(&model.Account{}).
+				Where("user_id = ? AND id IN ?", userID, chunk).
+				Update("sort_order", gorm.Expr(expr.String(), args...)).Error; err != nil {
 				return err
 			}
 		}

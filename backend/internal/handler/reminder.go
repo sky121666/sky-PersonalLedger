@@ -52,6 +52,10 @@ func (h *ReminderHandler) Create(c *gin.Context) {
 
 	reminder, err := h.service.Create(userID, req)
 	if err != nil {
+		if errors.Is(err, service.ErrInvalidReminderSpendingMode) {
+			response.BadRequest(c, err.Error())
+			return
+		}
 		if errors.Is(err, service.ErrManagedDebt) {
 			debtResponseError(c, err)
 			return
@@ -120,7 +124,7 @@ func (h *ReminderHandler) Update(c *gin.Context) {
 			response.Error(c, 409, 40902, "linked reminder balance is managed by its debt account")
 			return
 		}
-		if errors.Is(err, service.ErrInvalidReminderPatch) || errors.Is(err, service.ErrInvalidLocalDate) || errors.Is(err, service.ErrInvalidAttachmentEvidence) || errors.Is(err, service.ErrAttachmentFileUnavailable) {
+		if errors.Is(err, service.ErrInvalidReminderPatch) || errors.Is(err, service.ErrInvalidReminderSpendingMode) || errors.Is(err, service.ErrInvalidLocalDate) || errors.Is(err, service.ErrInvalidAttachmentEvidence) || errors.Is(err, service.ErrAttachmentFileUnavailable) {
 			response.Error(c, 422, 42203, "invalid reminder update")
 			return
 		}

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"time"
@@ -18,15 +19,19 @@ func NewTransactionRepository(db *gorm.DB) *TransactionRepository {
 	return &TransactionRepository{db: db}
 }
 
+func (r *TransactionRepository) WithContext(ctx context.Context) *TransactionRepository {
+	return NewTransactionRepository(r.db.WithContext(ctx))
+}
+
 func (r *TransactionRepository) Create(tx *model.Transaction) error {
 	return r.db.Create(tx).Error
 }
 
 func (r *TransactionRepository) GetByID(id string) (*model.Transaction, error) {
 	var tx model.Transaction
-	err := r.db.Preload("Account").Preload("Category", func(db *gorm.DB) *gorm.DB {
+	err := r.db.Preload("Account", "user_id = (SELECT user_id FROM transactions WHERE id = ?)", id).Preload("Category", func(db *gorm.DB) *gorm.DB {
 		return db.Unscoped().Where("user_id = (SELECT user_id FROM transactions WHERE id = ?)", id)
-	}).Preload("ToAccount").
+	}).Preload("ToAccount", "user_id = (SELECT user_id FROM transactions WHERE id = ?)", id).
 		First(&tx, "id = ?", id).Error
 	if err != nil {
 		return nil, err
@@ -40,9 +45,9 @@ func (r *TransactionRepository) GetByIDForUser(id string, userID uint) (*model.T
 
 func (r *TransactionRepository) GetByIDForUserWithDB(db *gorm.DB, id string, userID uint) (*model.Transaction, error) {
 	var tx model.Transaction
-	err := db.Preload("Account").Preload("Category", func(db *gorm.DB) *gorm.DB {
+	err := db.Preload("Account", "user_id = ?", userID).Preload("Category", func(db *gorm.DB) *gorm.DB {
 		return db.Unscoped().Where("user_id = ?", userID)
-	}).Preload("ToAccount").
+	}).Preload("ToAccount", "user_id = ?", userID).
 		First(&tx, "id = ? AND user_id = ?", id, userID).Error
 	if err != nil {
 		return nil, err
@@ -51,55 +56,32 @@ func (r *TransactionRepository) GetByIDForUserWithDB(db *gorm.DB, id string, use
 }
 
 type TransactionFilter struct {
-	UserID          uint
-	StartDate       *time.Time
-	EndDate         *time.Time
-	Type            string
-	AccountID       string
-	CategoryID      string
-	MinAmount       *money.Amount
-	MaxAmount       *money.Amount
-	Keyword         string
-	IncludeSystem   bool
-	StatisticsScope bool
-	Page            int
-	PageSize        int
+	UserID           uint
+	StartDate        *time.Time
+	EndDate          *time.Time
+	Type             string
+	AccountID        string
+	CategoryID       string
+	MinAmount        *money.Amount
+	MaxAmount        *money.Amount
+	Keyword          string
+	IncludeSystem    bool
+	StatisticsScope  bool
+	MemberID         string
+	UnassignedMember bool
+	Uncategorized    bool
+	TagName          string
+	Page             int
+	PageSize         int
 }
 
 func (r *TransactionRepository) List(filter TransactionFilter) ([]model.Transaction, int64, error) {
 	var transactions []model.Transaction
 	var total int64
 
-	query := r.db.Model(&model.Transaction{}).Where("user_id = ?", filter.UserID)
-
-	if filter.StartDate != nil {
-		query = query.Where("transaction_date >= ?", filter.StartDate)
-	}
-	if filter.EndDate != nil {
-		query = query.Where("transaction_date <= ?", filter.EndDate)
-	}
-	if filter.Type != "" {
-		query = query.Where("type = ?", filter.Type)
-	}
-	if filter.AccountID != "" {
-		query = query.Where("account_id = ? OR to_account_id = ?", filter.AccountID, filter.AccountID)
-	}
-	if filter.CategoryID != "" {
-		query = query.Where("category_id = ?", filter.CategoryID)
-	}
-	if filter.MinAmount != nil {
-		query = query.Where("amount_cents >= ?", filter.MinAmount.Cents())
-	}
-	if filter.MaxAmount != nil {
-		query = query.Where("amount_cents <= ?", filter.MaxAmount.Cents())
-	}
-	if filter.Keyword != "" {
-		query = query.Where("remark LIKE ?", "%"+filter.Keyword+"%")
-	}
-	if filter.StatisticsScope {
-		query = applySpendingStatisticsScope(query)
-	} else if !filter.IncludeSystem {
-		query = query.Where("COALESCE(source, '') <> ?", "system")
+	query, err := transactionQuery(r.db, filter)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	if err := query.Count(&total).Error; err != nil {
@@ -107,27 +89,30 @@ func (r *TransactionRepository) List(filter TransactionFilter) ([]model.Transact
 	}
 
 	offset := (filter.Page - 1) * filter.PageSize
-	err := query.Preload("Account").Preload("Category", func(db *gorm.DB) *gorm.DB {
+	err = query.Preload("Account", "user_id = ?", filter.UserID).Preload("Category", func(db *gorm.DB) *gorm.DB {
 		return db.Unscoped().Where("user_id = ?", filter.UserID)
-	}).Preload("ToAccount").
-		Order("transaction_date DESC, created_at DESC").
+	}).Preload("ToAccount", "user_id = ?", filter.UserID).
+		Order("transaction_date DESC, created_at DESC, id DESC").
 		Offset(offset).Limit(filter.PageSize).
 		Find(&transactions).Error
 
-	return transactions, total, err
+	if err != nil {
+		return nil, 0, err
+	}
+	return transactions, total, nil
 }
 
 func (r *TransactionRepository) Update(tx *model.Transaction) error {
 	return r.db.Save(tx).Error
 }
 
-// UpdateImagesForUserWithDB updates only attachment metadata. It intentionally
+// UpdateImagesForUserWithDB updates only attachment metadata and its revision time. It intentionally
 // bypasses Save and model hooks so balance-bearing transaction fields and
 // ledger audit rows cannot be changed by an attachment reconciliation request.
-func (r *TransactionRepository) UpdateImagesForUserWithDB(db *gorm.DB, id string, userID uint, images string) error {
+func (r *TransactionRepository) UpdateImagesForUserWithDB(db *gorm.DB, id string, userID uint, images string, updatedAt time.Time) error {
 	return db.Model(&model.Transaction{}).
 		Where("id = ? AND user_id = ?", id, userID).
-		UpdateColumn("images", images).Error
+		UpdateColumns(map[string]any{"images": images, "updated_at": updatedAt}).Error
 }
 
 func (r *TransactionRepository) Delete(id string) error {
@@ -138,16 +123,47 @@ func (r *TransactionRepository) DeleteBatch(ids []string) error {
 	return r.db.Delete(&model.Transaction{}, "id IN ?", ids).Error
 }
 
+// DeleteForUserWithDB consumes the snapshot already checked under the financial
+// write lock. A lost row/timestamp comparison rolls back all reversal effects.
+func (r *TransactionRepository) DeleteForUserWithDB(db *gorm.DB, id string, userID uint, updatedAt time.Time) (int64, error) {
+	result := db.Where("id = ? AND user_id = ? AND updated_at = ?", id, userID, updatedAt).
+		Delete(&model.Transaction{})
+	return result.RowsAffected, result.Error
+}
+
 func (r *TransactionRepository) SumByCategory(userID uint, startDate, endDate time.Time, txType string) ([]CategorySum, error) {
-	var results []CategorySum
+	var rows []transactionExpenseAggregate
 	query := r.db.Model(&model.Transaction{}).
-		Select("category_id, SUM(amount_cents) as total, COUNT(*) as count").
+		Select("category_id, SUM("+statisticsAmountSQL+") as total, COUNT(*) as count").
 		Where("user_id = ? AND type = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, txType, startDate, endDate)
 	err := applySpendingStatisticsScope(query).
 		Group("category_id").
-		Find(&results).Error
-	return results, err
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	results := make([]CategorySum, len(rows))
+	for index, row := range rows {
+		results[index] = CategorySum{CategoryID: row.CategoryID, Total: row.Total.Amount(), Count: row.Count}
+	}
+	return results, nil
+}
+
+type transactionExpenseAggregate struct {
+	CategoryID   string
+	CategoryName string
+	CategoryIcon string
+	MemberID     string
+	Total        money.ExactAmount
+	Count        int
+}
+
+type transactionPeriodAggregate struct {
+	Date    string `gorm:"column:tx_date"`
+	Income  money.ExactAmount
+	Expense money.ExactAmount
+	Count   int
 }
 
 type CategorySum struct {
@@ -171,13 +187,13 @@ type MaxExpenseSummary struct {
 }
 
 func (r *TransactionRepository) SumByCategoryForReport(userID uint, startDate, endDate time.Time, txType string) ([]ReportCategorySum, error) {
-	var results []ReportCategorySum
+	var rows []transactionExpenseAggregate
 	query := r.db.Model(&model.Transaction{}).
 		Select(`
 			transactions.category_id AS category_id,
 			COALESCE(categories.name, '') AS category_name,
 			COALESCE(categories.icon, '') AS category_icon,
-			SUM(transactions.amount_cents) AS total,
+			SUM(`+statisticsAmountSQL+`) AS total,
 			COUNT(*) AS count
 		`).
 		Joins("LEFT JOIN categories ON categories.id = transactions.category_id AND categories.user_id = transactions.user_id").
@@ -186,8 +202,18 @@ func (r *TransactionRepository) SumByCategoryForReport(userID uint, startDate, e
 	err := applySpendingStatisticsScope(query).
 		Group("transactions.category_id, categories.name, categories.icon").
 		Order("total DESC, transactions.category_id ASC").
-		Scan(&results).Error
-	return results, err
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	results := make([]ReportCategorySum, len(rows))
+	for index, row := range rows {
+		results[index] = ReportCategorySum{
+			CategoryID: row.CategoryID, CategoryName: row.CategoryName, CategoryIcon: row.CategoryIcon,
+			Total: row.Total.Amount(), Count: row.Count,
+		}
+	}
+	return results, nil
 }
 
 func (r *TransactionRepository) CountDistinctDays(userID uint, startDate, endDate time.Time) (int, error) {
@@ -199,20 +225,30 @@ func (r *TransactionRepository) CountDistinctDays(userID uint, startDate, endDat
 		Select(fmt.Sprintf("COUNT(DISTINCT %s) AS count", dayExpression)).
 		Where("user_id = ? AND transaction_date >= ? AND transaction_date <= ?", userID, startDate, endDate)
 	err := applySpendingStatisticsScope(query).Scan(&result).Error
-	return result.Count, err
+	if err != nil {
+		return 0, err
+	}
+	return result.Count, nil
 }
 
 func (r *TransactionRepository) MaxExpenseForReport(userID uint, startDate, endDate time.Time) (MaxExpenseSummary, error) {
-	var result MaxExpenseSummary
+	var result struct {
+		Amount       money.ExactAmount
+		Remark       string
+		CategoryName string
+	}
 	query := r.db.Model(&model.Transaction{}).
-		Select("transactions.amount_cents AS amount, transactions.remark, COALESCE(categories.name, '') AS category_name").
+		Select(statisticsAmountSQL+" AS amount, transactions.remark, COALESCE(categories.name, '') AS category_name").
 		Joins("LEFT JOIN categories ON categories.id = transactions.category_id AND categories.user_id = transactions.user_id").
 		Where("transactions.user_id = ? AND transactions.type = ? AND transactions.transaction_date >= ? AND transactions.transaction_date <= ?", userID, "expense", startDate, endDate)
 	err := applySpendingStatisticsScope(query).
-		Order("transactions.amount_cents DESC, transactions.transaction_date DESC, transactions.id ASC").
+		Order(statisticsAmountSQL + " DESC, transactions.transaction_date DESC, transactions.id ASC").
 		Limit(1).
 		Scan(&result).Error
-	return result, err
+	if err != nil {
+		return MaxExpenseSummary{}, err
+	}
+	return MaxExpenseSummary{Amount: result.Amount.Amount(), Remark: result.Remark, CategoryName: result.CategoryName}, nil
 }
 
 func (r *TransactionRepository) DistinctStatisticsYears(userID uint) ([]int, error) {
@@ -255,20 +291,30 @@ type AccountBalanceDeltaSum struct {
 }
 
 func (r *TransactionRepository) SumExpenseByMember(userID uint, startDate, endDate time.Time) ([]MemberExpenseSum, error) {
-	var results []MemberExpenseSum
+	var rows []transactionExpenseAggregate
 	query := r.db.Model(&model.Transaction{}).
-		Select("COALESCE(member_id, '') as member_id, SUM(amount_cents) as total, COUNT(*) as count").
+		Select("COALESCE(member_id, '') as member_id, SUM("+statisticsAmountSQL+") as total, COUNT(*) as count").
 		Where("user_id = ? AND type = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, "expense", startDate, endDate)
 	err := applyMemberExpenseStatisticsScope(query).
 		Group("COALESCE(member_id, '')").
 		Order("total DESC").
-		Find(&results).Error
-	return results, err
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	results := make([]MemberExpenseSum, len(rows))
+	for index, row := range rows {
+		results[index] = MemberExpenseSum{MemberID: row.MemberID, Total: row.Total.Amount(), Count: row.Count}
+	}
+	return results, nil
 }
 
 func (r *TransactionRepository) SumBalanceDeltaByAccount(userID uint, startDate, endDate time.Time) ([]AccountBalanceDeltaSum, error) {
-	var results []AccountBalanceDeltaSum
+	var rows []struct {
+		AccountID    string
+		BalanceDelta money.ExactAmount
+	}
 	// External debt payments have no transaction projection. Include only their
 	// active debt-side balance effects; even deleted projections block fallback.
 	err := r.db.Raw(`
@@ -337,46 +383,70 @@ func (r *TransactionRepository) SumBalanceDeltaByAccount(userID uint, startDate,
 		ORDER BY ABS(account_totals.balance_delta) DESC, account_totals.account_id ASC
 		LIMIT 10
 	`, model.DebtAccountTypeValues(), userID, startDate, endDate, userID, startDate, endDate, userID, startDate, endDate, startDate, endDate,
-		userID, startDate, endDate, userID, model.DebtAccountTypeValues()).Scan(&results).Error
-	return results, err
+		userID, startDate, endDate, userID, model.DebtAccountTypeValues()).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	results := make([]AccountBalanceDeltaSum, len(rows))
+	for index, row := range rows {
+		results[index] = AccountBalanceDeltaSum{AccountID: row.AccountID, BalanceDelta: row.BalanceDelta.Amount()}
+	}
+	return results, nil
 }
 
 func (r *TransactionRepository) SumExpenseByMemberAndCategory(userID uint, startDate, endDate time.Time) ([]MemberCategoryExpenseSum, error) {
-	var results []MemberCategoryExpenseSum
+	var rows []transactionExpenseAggregate
 	query := r.db.Model(&model.Transaction{}).
-		Select("COALESCE(member_id, '') as member_id, COALESCE(category_id, '') as category_id, SUM(amount_cents) as total, COUNT(*) as count").
+		Select("COALESCE(member_id, '') as member_id, COALESCE(category_id, '') as category_id, SUM("+statisticsAmountSQL+") as total, COUNT(*) as count").
 		Where("user_id = ? AND type = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, "expense", startDate, endDate)
 	err := applyMemberExpenseStatisticsScope(query).
 		Group("COALESCE(member_id, ''), COALESCE(category_id, '')").
-		Find(&results).Error
-	return results, err
+		Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	results := make([]MemberCategoryExpenseSum, len(rows))
+	for index, row := range rows {
+		results[index] = MemberCategoryExpenseSum{
+			MemberID: row.MemberID, CategoryID: row.CategoryID, Total: row.Total.Amount(), Count: row.Count,
+		}
+	}
+	return results, nil
 }
 
 func applyMemberExpenseStatisticsScope(query *gorm.DB) *gorm.DB {
 	return applySpendingStatisticsScope(query)
 }
 
+// A payment's cash amount remains immutable. Only an explicit new policy
+// changes its consumption contribution; legacy transactions retain their amount.
+const statisticsAmountSQL = "CASE WHEN transactions.type = 'expense' AND transactions.spending_policy_version = 1 THEN transactions.spending_amount_cents ELSE transactions.amount_cents END"
+
 func applySpendingStatisticsScope(query *gorm.DB) *gorm.DB {
 	return query.
 		Where("COALESCE(source, '') <> ?", "system").
 		Where("COALESCE(source, '') <> ?", "debt_principal").
-		Where("(lending_id IS NULL OR lending_id = '')")
+		Where("(lending_id IS NULL OR lending_id = '')").
+		Where("(transactions.type <> 'expense' OR transactions.spending_policy_version <> 1 OR transactions.spending_amount_cents > 0)")
 }
 
 func (r *TransactionRepository) SumByDateRange(userID uint, startDate, endDate time.Time) (*DateRangeSum, error) {
-	var result DateRangeSum
+	var result transactionPeriodAggregate
 	query := r.db.Model(&model.Transaction{}).
 		Select(`
 			SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END) as income,
-			SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) as expense,
+			SUM(CASE WHEN type = 'expense' THEN `+statisticsAmountSQL+` ELSE 0 END) as expense,
 			COUNT(*) as count
 		`).
 		Where("user_id = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, startDate, endDate)
 	err := applySpendingStatisticsScope(query).
 		Scan(&result).Error
-	return &result, err
+	if err != nil {
+		return nil, err
+	}
+	return &DateRangeSum{Income: result.Income.Amount(), Expense: result.Expense.Amount(), Count: result.Count}, nil
 }
 
 type DateRangeSum struct {
@@ -392,57 +462,74 @@ type DailySum struct {
 }
 
 func (r *TransactionRepository) SumByDay(userID uint, startDate, endDate time.Time) ([]DailySum, error) {
-	var results []DailySum
+	var rows []transactionPeriodAggregate
 	dayExpression := r.transactionDayExpression()
 	query := r.db.Model(&model.Transaction{}).
 		Select(fmt.Sprintf(`
 			%s as tx_date,
 			SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END) as income,
-			SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) as expense
-		`, dayExpression)).
+			SUM(CASE WHEN type = 'expense' THEN %s ELSE 0 END) as expense
+		`, dayExpression, statisticsAmountSQL)).
 		Where("user_id = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, startDate, endDate)
 	err := applySpendingStatisticsScope(query).
 		Group(dayExpression).
 		Order(dayExpression + " ASC").
-		Scan(&results).Error
-	return results, err
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return transactionDailySums(rows), nil
 }
 
 func (r *TransactionRepository) SumByMonth(userID uint, startDate, endDate time.Time) ([]DailySum, error) {
-	var results []DailySum
+	var rows []transactionPeriodAggregate
 	monthExpression := r.transactionMonthExpression()
 	query := r.db.Model(&model.Transaction{}).
 		Select(fmt.Sprintf(`
 			%s as tx_date,
 			SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END) as income,
-			SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) as expense
-		`, monthExpression)).
+			SUM(CASE WHEN type = 'expense' THEN %s ELSE 0 END) as expense
+		`, monthExpression, statisticsAmountSQL)).
 		Where("user_id = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, startDate, endDate)
 	err := applySpendingStatisticsScope(query).
 		Group(monthExpression).
 		Order(monthExpression + " ASC").
-		Scan(&results).Error
-	return results, err
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return transactionDailySums(rows), nil
 }
 
 func (r *TransactionRepository) SumByYear(userID uint, startDate, endDate time.Time) ([]DailySum, error) {
-	var results []DailySum
+	var rows []transactionPeriodAggregate
 	yearExpression := r.transactionYearExpression()
 	query := r.db.Model(&model.Transaction{}).
 		Select(fmt.Sprintf(`
 			%s as tx_date,
 			SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END) as income,
-			SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) as expense
-		`, yearExpression)).
+			SUM(CASE WHEN type = 'expense' THEN %s ELSE 0 END) as expense
+		`, yearExpression, statisticsAmountSQL)).
 		Where("user_id = ? AND transaction_date >= ? AND transaction_date <= ?",
 			userID, startDate, endDate)
 	err := applySpendingStatisticsScope(query).
 		Group(yearExpression).
 		Order(yearExpression + " ASC").
-		Scan(&results).Error
-	return results, err
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return transactionDailySums(rows), nil
+}
+
+func transactionDailySums(rows []transactionPeriodAggregate) []DailySum {
+	results := make([]DailySum, len(rows))
+	for index, row := range rows {
+		results[index] = DailySum{Date: row.Date, Income: row.Income.Amount(), Expense: row.Expense.Amount()}
+	}
+	return results
 }
 
 func (r *TransactionRepository) transactionDayExpression() string {
@@ -489,7 +576,9 @@ func (r *TransactionRepository) GetAllForExport(userID uint, startDate, endDate 
 		query = query.Where("transaction_date <= ?", endDate)
 	}
 
-	err := query.Preload("Account").Preload("Category").Preload("ToAccount").
+	err := query.Preload("Account", "user_id = ?", userID).Preload("Category", func(db *gorm.DB) *gorm.DB {
+		return db.Unscoped().Where("user_id = ?", userID)
+	}).Preload("ToAccount", "user_id = ?", userID).
 		Order("transaction_date DESC").
 		Find(&transactions).Error
 	return transactions, err

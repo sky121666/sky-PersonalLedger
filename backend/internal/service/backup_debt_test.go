@@ -36,7 +36,7 @@ func TestDebtBackupCrossUserRestorePreservesAllocationAndReversal(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if backup.Version != "2.5" {
+	if backup.Version != "2.8" {
 		t.Fatalf("new financial evidence exported as legacy version %s", backup.Version)
 	}
 	raw, err := json.Marshal(backup)
@@ -56,6 +56,12 @@ func TestDebtBackupCrossUserRestorePreservesAllocationAndReversal(t *testing.T) 
 		t.Fatal(err)
 	}
 	target.user = user.ID
+	// The new exporter must not make the earlier managed-debt contract unreadable.
+	legacy := *backup
+	legacy.Version = "2.5"
+	if err := debtBackupService(target).RestoreBackup(target.user, writeBackupFile(t, &legacy)); err != nil {
+		t.Fatalf("restore legacy 2.5: %v", err)
+	}
 	for i := 0; i < 2; i++ {
 		if err := debtBackupService(target).RestoreBackup(target.user, writeBackupFile(t, backup)); err != nil {
 			t.Fatalf("restore %d: %v", i+1, err)
@@ -234,7 +240,7 @@ func TestDebtReversedReceiptSurvivesGCBackupAndCrossUserRestore(t *testing.T) {
 	}
 	images, _ := json.Marshal([]string{file.Path})
 	imageValue := string(images)
-	if _, err := source.tx.UpdateAttachments(txID, source.user, UpdateTransactionAttachmentsRequest{Images: &imageValue}); err != nil {
+	if _, err := source.tx.UpdateAttachments(txID, source.user, UpdateTransactionAttachmentsRequest{ExpectedRevision: TransactionEditVersion(&details.Transactions[0]), Images: &imageValue}); err != nil {
 		t.Fatal(err)
 	}
 	reversal, err := source.svc.Reverse(source.user, payment.ID, DebtReverseRequest{IdempotencyKey: "receipt-undo"})

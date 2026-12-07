@@ -191,10 +191,12 @@ func writeAIProviderError(c *gin.Context, err error) {
 
 func writeAIReportError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrAIReportRunning):
+		response.Error(c, http.StatusConflict, 40900, service.ErrAIReportRunning.Error())
 	case errors.Is(err, service.ErrAIReportGenerationLimited):
-		response.Error(c, http.StatusTooManyRequests, 42900, err.Error())
+		response.Error(c, http.StatusTooManyRequests, 42900, service.ErrAIReportGenerationLimited.Error())
 	case errors.Is(err, service.ErrAIReportContentInvalid):
-		response.Error(c, http.StatusBadGateway, 50200, err.Error())
+		response.Error(c, http.StatusBadGateway, 50200, service.ErrAIReportContentInvalid.Error())
 	case errors.Is(err, service.ErrAIReportNotFound),
 		errors.Is(err, service.ErrAIReportProviderNotFound):
 		response.NotFound(c, err.Error())

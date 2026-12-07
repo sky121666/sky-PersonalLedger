@@ -20,6 +20,7 @@ var (
 	ErrConcurrentBalanceUpdate = errors.New("concurrent balance update")
 	ErrLendingOverpayment      = errors.New("repayment exceeds remaining balance")
 	ErrInvalidLendingPatch     = errors.New("invalid lending patch")
+	ErrLendingHasBalance       = errors.New("lending still has an outstanding balance")
 )
 
 func parseDateTime(s string) (time.Time, error) {
@@ -66,6 +67,7 @@ func NewLendingService(
 }
 
 type CreateLendingRequest struct {
+	IdempotencyKey    string       `json:"idempotency_key" binding:"required,max=128"`
 	Type              string       `json:"type" binding:"required,oneof=lend_out borrow_in"`
 	ContactName       string       `json:"contact_name" binding:"required"`
 	ContactPhone      string       `json:"contact_phone"`
@@ -81,7 +83,8 @@ type CreateLendingRequest struct {
 }
 
 func (s *LendingService) Create(userID uint, req CreateLendingRequest) (*model.Lending, error) {
-	if !req.Principal.IsValid() || req.Principal.Cents() <= 0 {
+	principalMinor, err := req.Principal.MinorUnits()
+	if err != nil || principalMinor.Cents() <= 0 {
 		return nil, ErrInvalidAmount
 	}
 	req.Principal = roundMoney(req.Principal)
@@ -122,6 +125,23 @@ func (s *LendingService) Create(userID uint, req CreateLendingRequest) (*model.L
 	}
 
 	if err := financeWriteTransaction(s.txRepo.DB(), func(txdb *gorm.DB) error {
+		if req.IdempotencyKey != "" {
+			id, replay, err := claimCreationRequest(txdb, userID, "lending_create", req.IdempotencyKey, req)
+			if err != nil {
+				return err
+			}
+			if replay {
+				*lending = model.Lending{}
+				if err := repository.FinanceQueryForUpdate(txdb).First(lending, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						return ErrCreationRequestUnavailable
+					}
+					return err
+				}
+				return nil
+			}
+			lending.ID = id
+		}
 		var account *model.Account
 		if accountID != nil {
 			foundAccount, err := getAccountForUserTx(txdb, *accountID, userID)
@@ -352,13 +372,18 @@ func (s *LendingService) Update(id string, userID uint, req UpdateLendingRequest
 }
 
 func (s *LendingService) Delete(id string, userID uint) error {
-	lending, err := s.GetByID(id, userID)
-	if err != nil {
-		return err
-	}
-
-	return s.txRepo.DB().Transaction(func(txdb *gorm.DB) error {
-		result := txdb.Where("id = ? AND user_id = ?", lending.ID, userID).Delete(&model.Lending{})
+	return financeWriteTransaction(s.txRepo.DB(), func(txdb *gorm.DB) error {
+		var lending model.Lending
+		if err := financeQueryForUpdate(txdb).First(&lending, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrLendingNotFound
+			}
+			return err
+		}
+		if lending.CurrentBalance.Cents() != 0 {
+			return ErrLendingHasBalance
+		}
+		result := txdb.Where("id = ? AND user_id = ? AND current_balance_cents = 0", lending.ID, userID).Delete(&model.Lending{})
 		if result.Error != nil {
 			return result.Error
 		}
@@ -387,7 +412,8 @@ func (s *LendingService) RecordRepayment(lendingID string, userID uint, req Reco
 			return nil, ErrAttachmentRecoveryPending
 		}
 	}
-	if !req.Amount.IsValid() || req.Amount.Cents() <= 0 {
+	amountMinor, err := req.Amount.MinorUnits()
+	if err != nil || amountMinor.Cents() <= 0 {
 		return nil, ErrInvalidAmount
 	}
 
@@ -423,15 +449,33 @@ func (s *LendingService) RecordRepayment(lendingID string, userID uint, req Reco
 		}
 
 		repaymentAmount := roundMoney(req.Amount)
-		if repaymentAmount > roundMoney(lending.CurrentBalance) {
+		repaymentMinor, err := repaymentAmount.MinorUnits()
+		if err != nil {
+			return ErrInvalidAmount
+		}
+		balanceMinor, err := lending.CurrentBalance.MinorUnits()
+		if err != nil {
+			return ErrInvalidAmount
+		}
+		repaidMinor, err := lending.TotalRepaid.MinorUnits()
+		if err != nil {
+			return ErrInvalidAmount
+		}
+		if repaymentMinor.Cents() > balanceMinor.Cents() {
 			return ErrLendingOverpayment
 		}
 
-		nextBalance := lending.CurrentBalance.Sub(repaymentAmount)
-		nextTotalRepaid := lending.TotalRepaid.Add(repaymentAmount)
+		nextBalance, err := lending.CurrentBalance.SubChecked(repaymentAmount)
+		if err != nil {
+			return ErrInvalidAmount
+		}
+		nextTotalRepaid, err := lending.TotalRepaid.AddChecked(repaymentAmount)
+		if err != nil {
+			return ErrInvalidAmount
+		}
 		isSettled := lending.IsSettled
 		settledAt := lending.SettledAt
-		if nextBalance.Cents() == 0 {
+		if nextBalance == 0 {
 			nextBalance = 0
 			isSettled = true
 			now := time.Now()
@@ -443,8 +487,8 @@ func (s *LendingService) RecordRepayment(lendingID string, userID uint, req Reco
 				"id = ? AND user_id = ? AND current_balance_cents = ? AND total_repaid_cents = ? AND is_settled = ?",
 				lending.ID,
 				userID,
-				lending.CurrentBalance.Cents(),
-				lending.TotalRepaid.Cents(),
+				balanceMinor.Cents(),
+				repaidMinor.Cents(),
 				lending.IsSettled,
 			).
 			Updates(map[string]any{
@@ -532,14 +576,6 @@ func (s *LendingService) RecordRepayment(lendingID string, userID uint, req Reco
 	return s.repo.GetByID(lendingID)
 }
 
-func financeWriteTransaction(db *gorm.DB, fn func(*gorm.DB) error) error {
-	return repository.FinanceWriteTransaction(db, fn)
-}
-
-func financeQueryForUpdate(db *gorm.DB) *gorm.DB {
-	return repository.FinanceQueryForUpdate(db)
-}
-
 func normalizeOptionalString(value *string) *string {
 	if value == nil || *value == "" {
 		return nil
@@ -605,19 +641,6 @@ func (s *LendingService) findOrCreateLendingCategoryTx(txdb *gorm.DB, userID uin
 	return &category.ID, nil
 }
 
-func updateAccountBalanceForUserTx(txdb *gorm.DB, accountID string, userID uint, delta money.Amount) error {
-	result := txdb.Model(&model.Account{}).
-		Where("id = ? AND user_id = ?", accountID, userID).
-		Update("current_balance_cents", roundedCurrentBalanceDelta(txdb, delta))
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrAccountNotFound
-	}
-	return nil
-}
-
 func (s *LendingService) GetRecords(lendingID string, userID uint) ([]*model.LendingRecord, error) {
 	lending, err := s.GetByID(lendingID, userID)
 	if err != nil {
@@ -639,34 +662,76 @@ type LendingSummary struct {
 }
 
 func (s *LendingService) GetSummary(userID uint) (*LendingSummary, error) {
-	lendings, err := s.repo.GetByUserID(userID, true)
-	if err != nil {
+	var lendings []struct {
+		Type           string
+		Principal      int64 `gorm:"column:principal_cents"`
+		CurrentBalance int64 `gorm:"column:current_balance_cents"`
+		IsSettled      bool
+	}
+	if err := s.txRepo.DB().Model(&model.Lending{}).
+		Select("type, principal_cents, current_balance_cents, is_settled").
+		Where("user_id = ?", userID).Order("lend_date DESC").Find(&lendings).Error; err != nil {
 		return nil, err
 	}
 
 	summary := &LendingSummary{}
 
 	for _, lending := range lendings {
+		principal, err := lendingAmountFromCents(lending.Principal)
+		if err != nil {
+			return nil, err
+		}
+		var balance money.Amount
+		if !lending.IsSettled {
+			balance, err = lendingAmountFromCents(lending.CurrentBalance)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if lending.Type == "lend_out" {
-			summary.TotalLendOut = summary.TotalLendOut.Add(lending.Principal)
+			summary.TotalLendOut, err = summary.TotalLendOut.AddChecked(principal)
+			if err != nil {
+				return nil, err
+			}
 			if lending.IsSettled {
 				summary.SettledLendOut++
 			} else {
 				summary.ActiveLendOut++
-				summary.TotalReceivable = summary.TotalReceivable.Add(lending.CurrentBalance)
+				summary.TotalReceivable, err = summary.TotalReceivable.AddChecked(balance)
+				if err != nil {
+					return nil, err
+				}
 			}
 		} else {
-			summary.TotalBorrowIn = summary.TotalBorrowIn.Add(lending.Principal)
+			summary.TotalBorrowIn, err = summary.TotalBorrowIn.AddChecked(principal)
+			if err != nil {
+				return nil, err
+			}
 			if lending.IsSettled {
 				summary.SettledBorrowIn++
 			} else {
 				summary.ActiveBorrowIn++
-				summary.TotalPayable = summary.TotalPayable.Add(lending.CurrentBalance)
+				summary.TotalPayable, err = summary.TotalPayable.AddChecked(balance)
+				if err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
 
-	summary.NetLending = summary.TotalReceivable.Sub(summary.TotalPayable)
+	net, err := summary.TotalReceivable.SubChecked(summary.TotalPayable)
+	if err != nil {
+		return nil, err
+	}
+	summary.NetLending = net
 
 	return summary, nil
+}
+
+func lendingAmountFromCents(cents int64) (money.Amount, error) {
+	minor, err := money.NewMinor(cents)
+	if err != nil {
+		return 0, err
+	}
+	return money.FromMinor(minor)
 }

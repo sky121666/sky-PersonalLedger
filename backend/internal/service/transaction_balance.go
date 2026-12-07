@@ -189,6 +189,11 @@ func applyAccountBalanceMutationTx(
 	return updateAccountBalanceForUserTx(txdb, accountID, userID, balanceDelta)
 }
 
+type accountLogBalanceSnapshot struct {
+	ID    string
+	Cents int64 `gorm:"column:current_balance_cents"`
+}
+
 func logAccountBalanceChangeTx(
 	txdb *gorm.DB,
 	accountLogSvc *AccountLogService,
@@ -207,22 +212,44 @@ func logAccountBalanceChangeTx(
 		return nil
 	}
 
-	var account model.Account
-	if err := txdb.First(&account, "id = ? AND user_id = ?", accountID, userID).Error; err != nil {
+	// Read the persisted integer directly: the legacy model scan can lose a
+	// cent before arithmetic even begins. Both log endpoints must be lossless.
+	var account accountLogBalanceSnapshot
+	if err := txdb.Model(&model.Account{}).Select("id, current_balance_cents").
+		Where("id = ? AND user_id = ?", accountID, userID).Take(&account).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrAccountNotFound
 		}
 		return err
 	}
 
-	balanceBefore := account.CurrentBalance
+	beforeMinor, err := money.NewMinor(account.Cents)
+	if err != nil {
+		return err
+	}
+	balanceBefore, err := money.FromMinor(beforeMinor)
+	if err != nil {
+		return err
+	}
+	delta, err := balanceDelta.MinorUnits()
+	if err != nil {
+		return err
+	}
+	afterMinor, err := beforeMinor.Add(delta)
+	if err != nil {
+		return err
+	}
+	balanceAfter, err := money.FromMinor(afterMinor)
+	if err != nil {
+		return err
+	}
 	return accountLogSvc.logRepo.CreateWithDB(txdb, &repository.CreateAccountLogRequest{
 		UserID:        userID,
 		AccountID:     accountID,
 		Type:          logType,
 		Amount:        amount,
 		BalanceBefore: balanceBefore,
-		BalanceAfter:  balanceBefore.Add(balanceDelta),
+		BalanceAfter:  balanceAfter,
 		TransactionID: transactionID,
 		ReminderID:    reminderID,
 		LendingID:     lendingID,

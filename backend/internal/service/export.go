@@ -2,16 +2,13 @@ package service
 
 import (
 	"bytes"
-	"encoding/csv"
-	"fmt"
+	"context"
+	"io"
 	"time"
 
-	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/money"
 	"github.com/sky/personal-ledger/internal/repository"
 )
-
-const transactionExportPageSize = 10000
 
 type ExportService struct {
 	txRepo       *repository.TransactionRepository
@@ -38,102 +35,29 @@ type ExportFilter struct {
 	AccountID string
 }
 
+func ValidateExportFilter(filter ExportFilter) error {
+	_, _, err := exportDateRange(filter.StartDate, filter.EndDate)
+	return err
+}
+
 // ExportTransactionsCSV exports transactions to CSV format
 func (s *ExportService) ExportTransactionsCSV(userID uint, filter ExportFilter) ([]byte, error) {
-	startDate, endDate, err := exportDateRange(filter.StartDate, filter.EndDate)
-	if err != nil {
-		return nil, err
-	}
-
-	transactions, err := s.listTransactionsForExport(
-		userID,
-		filter,
-		startDate,
-		endDate,
-		transactionExportPageSize,
-	)
-	if err != nil {
-		return nil, err
-	}
-
-	// Create CSV
 	var buf bytes.Buffer
-	// Add BOM for Excel UTF-8 compatibility
-	buf.Write([]byte{0xEF, 0xBB, 0xBF})
-
-	writer := csv.NewWriter(&buf)
-
-	// Write header
-	header := []string{"日期", "类型", "分类", "金额", "账户", "备注"}
-	if err := writer.Write(header); err != nil {
+	if err := s.WriteTransactionsCSV(s.repositoryContext(), userID, filter, &buf); err != nil {
 		return nil, err
 	}
-
-	// Write data
-	for _, tx := range transactions {
-		typeStr := "支出"
-		if tx.Type == "income" {
-			typeStr = "收入"
-		} else if tx.Type == "transfer" {
-			typeStr = "转账"
-		}
-
-		categoryName := ""
-		if tx.Category != nil {
-			categoryName = tx.Category.Name
-		}
-
-		accountName := ""
-		if tx.Account != nil {
-			accountName = tx.Account.Name
-		}
-
-		row := []string{
-			tx.TransactionDate.Format("2006-01-02 15:04"),
-			typeStr,
-			categoryName,
-			fmt.Sprintf("%.2f", tx.Amount.Float64()),
-			accountName,
-			tx.Remark,
-		}
-		if err := writer.Write(row); err != nil {
-			return nil, err
-		}
-	}
-
-	writer.Flush()
 	return buf.Bytes(), nil
 }
 
-func (s *ExportService) listTransactionsForExport(
-	userID uint,
-	filter ExportFilter,
-	startDate, endDate *time.Time,
-	pageSize int,
-) ([]model.Transaction, error) {
-	if pageSize <= 0 {
-		pageSize = transactionExportPageSize
+func (s *ExportService) WriteTransactionsCSV(ctx context.Context, userID uint, filter ExportFilter, output io.Writer) error {
+	startDate, endDate, err := exportDateRange(filter.StartDate, filter.EndDate)
+	if err != nil {
+		return err
 	}
-
-	transactions := make([]model.Transaction, 0)
-	for page := 1; ; page++ {
-		batch, total, err := s.txRepo.List(repository.TransactionFilter{
-			UserID:    userID,
-			StartDate: startDate,
-			EndDate:   endDate,
-			Type:      filter.Type,
-			AccountID: filter.AccountID,
-			Page:      page,
-			PageSize:  pageSize,
-		})
-		if err != nil {
-			return nil, err
-		}
-		transactions = append(transactions, batch...)
-		if len(batch) == 0 || int64(len(transactions)) >= total {
-			return transactions, nil
-		}
-	}
+	return writeTransactionCSV(ctx, s.txRepo, repository.TransactionFilter{
+		UserID: userID, StartDate: startDate, EndDate: endDate,
+		Type: filter.Type, AccountID: filter.AccountID,
+	}, output, false)
 }
 
 func exportDateRange(startValue, endValue string) (*time.Time, *time.Time, error) {
@@ -196,30 +120,35 @@ type CategoryStat struct {
 
 // GetYearlyReport generates an annual report from bounded SQL aggregates.
 func (s *ExportService) GetYearlyReport(userID uint, year int) (*YearlyReport, error) {
+	return s.GetYearlyReportWithContext(s.repositoryContext(), userID, year)
+}
+
+func (s *ExportService) GetYearlyReportWithContext(ctx context.Context, userID uint, year int) (*YearlyReport, error) {
 	startDate := time.Date(year, 1, 1, 0, 0, 0, 0, time.Local)
 	endDate := startDate.AddDate(1, 0, 0).Add(-time.Nanosecond)
+	repo := s.txRepo.WithContext(ctx)
 
-	totals, err := s.txRepo.SumByDateRange(userID, startDate, endDate)
+	totals, err := repo.SumByDateRange(userID, startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
-	monthlySums, err := s.txRepo.SumByMonth(userID, startDate, endDate)
+	monthlySums, err := repo.SumByMonth(userID, startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
-	expenseCategories, err := s.txRepo.SumByCategoryForReport(userID, startDate, endDate, "expense")
+	expenseCategories, err := repo.SumByCategoryForReport(userID, startDate, endDate, "expense")
 	if err != nil {
 		return nil, err
 	}
-	incomeCategories, err := s.txRepo.SumByCategoryForReport(userID, startDate, endDate, "income")
+	incomeCategories, err := repo.SumByCategoryForReport(userID, startDate, endDate, "income")
 	if err != nil {
 		return nil, err
 	}
-	activeDays, err := s.txRepo.CountDistinctDays(userID, startDate, endDate)
+	activeDays, err := repo.CountDistinctDays(userID, startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
-	maxSingleExpense, err := s.txRepo.MaxExpenseForReport(userID, startDate, endDate)
+	maxSingleExpense, err := repo.MaxExpenseForReport(userID, startDate, endDate)
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +185,10 @@ func (s *ExportService) GetYearlyReport(userID uint, year int) (*YearlyReport, e
 	bestSavingsMonth := 0
 	for index := range report.MonthlyData {
 		monthly := &report.MonthlyData[index]
-		monthly.Balance = monthly.Income.Sub(monthly.Expense)
+		monthly.Balance, err = monthly.Income.SubChecked(monthly.Expense)
+		if err != nil {
+			return nil, err
+		}
 		if monthly.Expense > maxExpense {
 			maxExpense = monthly.Expense
 			maxMonth = index
@@ -272,12 +204,21 @@ func (s *ExportService) GetYearlyReport(userID uint, year int) (*YearlyReport, e
 		}
 	}
 
-	report.NetSavings = report.TotalIncome.Sub(report.TotalExpense)
+	report.NetSavings, err = report.TotalIncome.SubChecked(report.TotalExpense)
+	if err != nil {
+		return nil, err
+	}
 	if report.TotalIncome > 0 {
 		report.SavingsRate = float64(report.NetSavings.Cents()) / float64(report.TotalIncome.Cents()) * 100
 	}
-	report.AverageExpense = report.TotalExpense.Divide(12)
-	report.AverageIncome = report.TotalIncome.Divide(12)
+	report.AverageExpense, err = report.TotalExpense.DivideChecked(12)
+	if err != nil {
+		return nil, err
+	}
+	report.AverageIncome, err = report.TotalIncome.DivideChecked(12)
+	if err != nil {
+		return nil, err
+	}
 	report.MaxExpenseMonth = monthNames[maxMonth]
 	report.MinExpenseMonth = monthNames[minMonth]
 	report.BestSavingsMonth = monthNames[bestSavingsMonth]
@@ -289,10 +230,16 @@ func (s *ExportService) GetYearlyReport(userID uint, year int) (*YearlyReport, e
 		}
 	}
 	if report.ActiveDays > 0 {
-		report.DailyAvgExpense = report.TotalExpense.Divide(int64(report.ActiveDays))
+		report.DailyAvgExpense, err = report.TotalExpense.DivideChecked(int64(report.ActiveDays))
+		if err != nil {
+			return nil, err
+		}
 	}
 	report.TopExpenses = reportCategorySumsToStats(expenseCategories, report.TotalExpense, 10)
 	report.TopIncomes = reportCategorySumsToStats(incomeCategories, report.TotalIncome, 10)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return report, nil
 }
 
@@ -316,5 +263,24 @@ func reportCategorySumsToStats(sums []repository.ReportCategorySum, total money.
 
 // GetAvailableYears returns years that have transactions
 func (s *ExportService) GetAvailableYears(userID uint) ([]int, error) {
-	return s.txRepo.DistinctStatisticsYears(userID)
+	return s.GetAvailableYearsWithContext(s.repositoryContext(), userID)
+}
+
+func (s *ExportService) repositoryContext() context.Context {
+	if statement := s.txRepo.DB().Statement; statement != nil && statement.Context != nil {
+		return statement.Context
+	}
+	return context.Background()
+}
+
+func (s *ExportService) GetAvailableYearsWithContext(ctx context.Context, userID uint) ([]int, error) {
+	repo := s.txRepo.WithContext(ctx)
+	years, err := repo.DistinctStatisticsYears(userID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return years, nil
 }

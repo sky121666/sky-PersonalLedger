@@ -113,7 +113,7 @@ func TestRestoreEnforcesBackupVersionAttachmentSemanticsWithoutMutation(t *testi
 	}
 }
 
-func TestCreateBackupWithoutUploadServiceUsesVersion24NullAttachmentSemantics(t *testing.T) {
+func TestCreateBackupWithoutUploadServicePreservesNullAttachmentSemantics(t *testing.T) {
 	fixture := newBackupIntegrityFixture(t)
 	withoutUploads := NewBackupService(
 		fixture.db,
@@ -135,15 +135,15 @@ func TestCreateBackupWithoutUploadServiceUsesVersion24NullAttachmentSemantics(t 
 	if err != nil {
 		t.Fatalf("create backup without upload service: %v", err)
 	}
-	if backup.Version != "2.4" || backup.Attachments != nil {
-		t.Fatalf("backup version/attachments = %q/%#v, want 2.4 with null attachment semantics", backup.Version, backup.Attachments)
+	if backup.Version != "2.8" || backup.Attachments != nil {
+		t.Fatalf("backup version/attachments = %q/%#v, want 2.8 with null attachment semantics", backup.Version, backup.Attachments)
 	}
 	data, err := json.Marshal(backup)
 	if err != nil {
 		t.Fatalf("marshal backup: %v", err)
 	}
 	if _, err := preflightBackupJSON(data); err != nil {
-		t.Fatalf("created 2.4 backup does not pass restore preflight: %v", err)
+		t.Fatalf("created 2.8 backup does not pass restore preflight: %v", err)
 	}
 }
 

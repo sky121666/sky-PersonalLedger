@@ -53,7 +53,10 @@ func (s *AccountLogService) LogBalanceChange(req *LogBalanceChangeRequest) error
 	if IsDebtAccount(account.Type) {
 		balanceDelta = cashFlowDelta.Negate()
 	}
-	balanceAfter := balanceBefore.Add(balanceDelta)
+	balanceAfter, err := balanceBefore.AddChecked(balanceDelta)
+	if err != nil {
+		return err
+	}
 
 	return s.logRepo.Create(&repository.CreateAccountLogRequest{
 		UserID:        req.UserID,
