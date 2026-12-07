@@ -1,6 +1,10 @@
 packages:
   - '.'
 
+allowBuilds:
+  esbuild: true
+  vue-demi: true
+
 minimumReleaseAgeExclude:
   - '@playwright/test@1.64.1'
   - pinia@4.1.0
@@ -24,3 +28,11 @@ minimumReleaseAgeExclude:
   - '@rolldown/binding-openharmony-arm64@1.2.14'
   - '@rolldown/binding-win32-arm64-msvc@1.2.14'
   - '@rolldown/binding-win32-x64-msvc@1.2.14'
+  - motion-v@2.11.0
+  - '@iconify-json/lucide@1.2.151'
+overrides:
+  cross-spawn: 7.1.1
+  follow-redirects: 1.16.2
+  glob: 14.0.6
+  minimatch: 11.0.9
+  ws: 8.23.0
