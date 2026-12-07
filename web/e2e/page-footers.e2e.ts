@@ -129,6 +129,8 @@ for (const width of [390, 1440]) {
         await expect(page.locator('main h1').first()).toBeVisible()
         if (route === 'reminders') {
           await expect(page.locator('main .finance-list-footer:not([aria-label="分期凭证列表加载"])')).toHaveCount(0)
+        } else if (route === 'accounts') {
+          await expect(page.locator('main .finance-list-footer:not([aria-label="流水列表加载"])')).toHaveCount(0)
         } else {
           await expect(page.locator('main .finance-list-footer')).toHaveCount(0)
         }

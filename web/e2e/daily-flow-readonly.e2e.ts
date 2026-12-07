@@ -55,9 +55,9 @@ for (const [width, theme] of [[390, 'dark'], [1440, 'light']] as const) {
         await expect(page.getByRole('heading', { name: '欢迎回来', exact: true })).toBeVisible()
         await expect(page.getByText('登录已过期，请重新登录', { exact: true }).first()).toBeVisible()
       } else {
-        await expect(page.locator('.transaction-row')).toHaveCount(1)
-        await expect(page.getByRole('heading', { level: 1 })).toHaveText('账单明细')
         await expect(page).toHaveURL(/#\/transactions$/)
+        await expect(page.getByRole('heading', { level: 1 })).toHaveText('账单明细')
+        await expect(page.locator('.transactions-page .transaction-row')).toHaveCount(1)
       }
       expect(refreshes).toBe(2)
       expect(deniedRequests).toBe(1)

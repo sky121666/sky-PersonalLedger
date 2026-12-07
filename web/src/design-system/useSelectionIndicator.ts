@@ -8,8 +8,17 @@ export function useSelectionIndicator(
 ) {
   let animation: Animation | undefined
   let observer: ResizeObserver | undefined
+  let resizeFrame: number | null = null
   let media: MediaQueryList | undefined
   let mounted = false
+  function schedulePosition() {
+    if (typeof requestAnimationFrame === 'undefined') { position(); return }
+    if (resizeFrame !== null) return
+    resizeFrame = requestAnimationFrame(() => {
+      resizeFrame = null
+      position()
+    })
+  }
   function position(animate = false) {
     if (!mounted || !root.value || !marker.value) return
     const container = root.value, indicator = marker.value
@@ -51,11 +60,13 @@ export function useSelectionIndicator(
     mounted = true
     media = matchMedia('(prefers-reduced-motion: reduce)')
     media.addEventListener('change', motionChanged)
-    observer = new ResizeObserver(() => position())
+    observer = new ResizeObserver(() => schedulePosition())
     observe()
   })
   onBeforeUnmount(() => {
     mounted = false
+    if (resizeFrame !== null) cancelAnimationFrame(resizeFrame)
+    resizeFrame = null
     observer?.disconnect()
     animation?.cancel()
     media?.removeEventListener('change', motionChanged)

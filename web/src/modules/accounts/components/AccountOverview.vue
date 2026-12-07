@@ -38,7 +38,7 @@ const wideComparison = computed(() => [props.totalAssets, props.totalLiabilities
 .asset-overview-value { display:flex; align-items:baseline; gap:8px; margin-top:7px; font-variant-numeric:tabular-nums; line-height:1.15; letter-spacing:-.025em; }
 .overview-currency { flex:none; font-size:19px; font-weight:400; color:var(--ledger-text-secondary); }
 .asset-overview-value strong { min-width:0; font-size:clamp(26px,9cqi,40px); font-weight:600; overflow-wrap:anywhere; }
-.asset-overview-value.is-long strong { font-size:clamp(22px,7cqi,30px); }
+.asset-overview-value.is-long strong { font-size:clamp(16px,6.2cqi,30px); }
 .overview-scope { display:block; margin-top:8px; color:var(--ledger-text-secondary); font-size:11px; }
 .asset-overview-comparison { display:grid; gap:19px; min-width:0; }
 .overview-metric { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:baseline; column-gap:16px; row-gap:8px; min-width:0; }

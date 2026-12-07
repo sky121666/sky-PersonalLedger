@@ -280,9 +280,11 @@ for (const width of [320, 768, 1024, 1920]) {
         }
       }
       await page.getByRole('button', { name: '侧栏', exact: true }).click()
+      await expect(page.getByRole('button', { name: '侧栏', exact: true })).toHaveAttribute('aria-pressed', 'true')
       await expect(page.locator('.ledger-workspace')).toHaveAttribute('data-mode', width < 768 ? 'mobile' : 'rail')
       await page.reload()
-      await expect(page.getByRole('button', { name: '侧栏', exact: true })).toHaveAttribute('aria-pressed', width < 768 ? 'false' : 'true')
+      await expect(page.getByRole('button', { name: '侧栏', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(page.locator('.ledger-workspace')).toHaveAttribute('data-mode', width < 768 ? 'mobile' : 'rail')
     })
   }
 }

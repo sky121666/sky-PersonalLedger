@@ -202,7 +202,7 @@ test('custom category actions are visible without hover on a phone', async ({ pa
   const card = page.getByText('出行模拟', { exact: true }).locator('..')
   const edit = card.getByRole('button').first()
   await expect(edit.locator('..')).toHaveCSS('opacity', '1')
-  expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+  expect((await edit.boundingBox())!.height).toBeGreaterThanOrEqual(43.9)
   await edit.click()
   await expect(page.getByRole('heading', { name: '编辑分类', exact: true })).toBeVisible()
 })

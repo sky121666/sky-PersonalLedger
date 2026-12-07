@@ -20,6 +20,22 @@ describe('browser-compatible storage lock lifecycle', () => {
     expect(await withStorageWriteLock(`${key}:other`, () => 'independent')).toBe('independent')
   })
 
+  it('resolves the Web Locks callback even when the guarded operation throws', async () => {
+    const callbackResults: unknown[] = []
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: async (_name: string, _options: unknown, callback: () => Promise<unknown>) => {
+          const result = await callback()
+          callbackResults.push(result)
+          return result
+        },
+      },
+    })
+    const failure = new Error('navigation failed')
+    await expect(withStorageWriteLock('nav-key', () => { throw failure })).rejects.toBe(failure)
+    expect(callbackResults).toEqual([{ ok: false, error: failure }])
+  })
+
   it('fails closed in a browser without either cross-tab lock mechanism', async () => {
     vi.stubGlobal('window', {})
     vi.stubGlobal('navigator', {})

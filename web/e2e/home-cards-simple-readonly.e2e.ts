@@ -469,6 +469,8 @@ for (const width of [390, 1440]) for (const scheme of ['light', 'dark'] as const
       // Settle the target outside the edge-scroll band before releasing.
       for (let step = 0; step < 15 && !await insideScrollport(targetHandle, 48); step++) await page.clock.runFor(160)
       expect(await insideScrollport(targetHandle, 48)).toBe(true)
+      // Exit the bottom edge-scroll band first so auto-scroll cannot shift target during measurement/move.
+      await input.move(source.x, viewport.y + viewport.height / 2)
       expect(await scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(150)
       const destination = await center(target)
       await input.move(source.x, destination.y)

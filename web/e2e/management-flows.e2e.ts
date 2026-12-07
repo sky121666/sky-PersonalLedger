@@ -65,7 +65,7 @@ for (const width of [390, 1440]) {
         await switcher.getByRole('button', { name: new RegExp(name) }).first().click()
         await expect(switcher).toHaveCount(0)
       } else {
-        await page.locator('.wallet-rail, .wallet-side').getByRole('button', { name: new RegExp(name) }).first().click()
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(name) }).first().click()
       }
       await expect(page.getByText(name, { exact: true }).filter({ visible: true }).first()).toBeVisible()
       await page.getByRole('button', { name: `账户操作 ${name}`, exact: true }).click()
@@ -89,7 +89,7 @@ for (const width of [390, 1440]) {
         await switcher.getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
         await expect(switcher).toHaveCount(0)
       } else {
-        await page.locator('.wallet-rail, .wallet-side').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
       }
       await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
       await page.getByRole('menuitem', { name: '恢复', exact: true }).click()
@@ -100,7 +100,7 @@ for (const width of [390, 1440]) {
         await switcher.getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
         await expect(switcher).toHaveCount(0)
       } else {
-        await page.locator('.wallet-rail, .wallet-side').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
+        await page.locator('.wallet-desktop-choices').getByRole('button', { name: new RegExp(`${name}改`) }).first().click()
       }
       await page.getByRole('button', { name: `账户操作 ${name}改`, exact: true }).click()
       await page.getByRole('menuitem', { name: '删除', exact: true }).click()

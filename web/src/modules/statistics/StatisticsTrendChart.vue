@@ -19,6 +19,7 @@ const focusedDate = ref<string | null>(null)
 const trendTooltipLeft = ref(0)
 let trendAnchor: HTMLElement | null = null
 let trendObserver: ResizeObserver | undefined
+let trendResizeFrame: number | null = null
 let trendPointer: number | null = null
 const maxTrendAmount = computed(() => {
   if (props.items.length === 0) return 0
@@ -30,8 +31,16 @@ const dailyTrend = computed(() => props.ready && props.items.length > 0
 const trendAxis = computed(() => chartAxisLimit(maxTrendAmount.value))
 const trendTicks = computed(() => [1, .75, .5, .25, 0].map(ratio => ratio * trendAxis.value))
 
+function schedulePositionTrendDetails() {
+  if (typeof requestAnimationFrame === 'undefined') { positionTrendDetails(); return }
+  if (trendResizeFrame !== null) return
+  trendResizeFrame = requestAnimationFrame(() => {
+    trendResizeFrame = null
+    positionTrendDetails()
+  })
+}
 onMounted(() => {
-  trendObserver = new ResizeObserver(() => positionTrendDetails())
+  trendObserver = new ResizeObserver(() => schedulePositionTrendDetails())
   if (trendChart.value) trendObserver.observe(trendChart.value)
 })
 function formatMoney(value: number) {
@@ -100,7 +109,11 @@ function hideTrendOnLeave(event: PointerEvent) { if (event.pointerType === 'mous
 function showDayLabel(index: number) { return index === 0 || index === dailyTrend.value.length - 1 || (index + 1) % Math.max(5, Math.ceil(dailyTrend.value.length / 5)) === 0 }
 watch(trendChart, element => { trendObserver?.disconnect(); if (element) trendObserver?.observe(element) })
 watch(() => props.month, () => { focusedDate.value = null; clearInspection() })
-onBeforeUnmount(() => { trendObserver?.disconnect() })
+onBeforeUnmount(() => {
+  if (trendResizeFrame !== null) cancelAnimationFrame(trendResizeFrame)
+  trendResizeFrame = null
+  trendObserver?.disconnect()
+})
 function clearInspection() { activeTrend.value = null }
 defineExpose({ clearInspection })
 </script>

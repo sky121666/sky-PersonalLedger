@@ -568,6 +568,5 @@ function openPicker(event: Event) {
 }
 @media(max-width:767px) {
  .accounts-page :deep(.finance-page-head) { gap:10px; margin-bottom:16px; }
- .accounts-page :deep(.finance-title-line h1) { font-size:22px; }
 }
 </style>
