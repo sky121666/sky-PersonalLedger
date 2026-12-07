@@ -106,6 +106,7 @@ export function useFamilyEditor(members: Ref<FamilyMember[]>) {
     } catch (error: any) {
       if (current.isCurrent()) {
         saveError.value = error.message || '保存失败，请重试'
+        toast.error(saveError.value)
       }
     } finally {
       current.finish()

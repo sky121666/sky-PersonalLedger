@@ -116,3 +116,11 @@ const colorMap = {
   .ledger-toast-close { transition: none; }
 }
 </style>
+
+<style>
+@media (max-width: 767px) {
+  body:has(.finance-layer:not(.is-sheet)) > .toast-stack {
+    bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+</style>
