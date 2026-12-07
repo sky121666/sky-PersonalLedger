@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { componentScript, deferred, flushWork } from '@/test/componentScript'
+import { componentScript, deferred, flushWork } from '@/test/transactionComponent'
+import { transactionDialogEnvironment } from '@/test/transactionDialog'
+import { memoryDraftDatabase } from '@/test/draftDatabase'
 
 const dialogs: ReturnType<typeof componentScript>[] = []
 afterEach(() => dialogs.splice(0).forEach(d => d.unmount()))
@@ -9,20 +11,26 @@ function storage() {
   return { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v) }, removeItem: (k: string) => { data.delete(k) } }
 }
 
+const databases = new WeakMap<object, ReturnType<typeof memoryDraftDatabase>['database']>()
 async function open(create: any, session = storage(), userId = 1) {
-  const dialog = componentScript('components/TransactionDialog.vue', ['form', 'submit', 'finishCreateConfirmation'], {
-    '@/api/transaction': { transactionApi: { create } },
-    '@/api/auth': { authApi: { getProfile: async () => ({ id: userId }) } },
-    '@/api/category': { categoryApi: { getList: async () => [{ id: 'food', type: 'expense' }] } },
-    '@/api/account': { accountApi: { getList: async () => ({ list: [{ id: 'cash' }] }) } },
-    '@/api/family': { familyApi: { listMembers: async () => [] } },
-    '@/api/tag': { tagApi: { list: async () => [] } },
+  if (!databases.has(session)) databases.set(session, memoryDraftDatabase().database)
+  const database = databases.get(session)!
+  const environment = transactionDialogEnvironment(undefined, database)
+  const dialog = componentScript('modules/transactions/TransactionDialog.vue', ['form', 'submit', 'finishCreateConfirmation'], {
+    ...environment.mocks,
+    '@/modules/transactions/api': { transactionApi: { create } },
+    '@/modules/identity': { authApi: { getProfile: async () => ({ id: userId }) } },
+    '@/modules/classification': {
+      categoryApi: { getList: async () => [{ id: 'food', type: 'expense' }] },
+      tagApi: { list: async () => [] },
+    },
+    '@/modules/accounts': { accountApi: { getList: async () => ({ list: [{ id: 'cash' }] }) } },
+    '@/modules/family': { familyApi: { listMembers: async () => [] } },
     '@/composables/useToast': { toast: { success: vi.fn(), error: vi.fn() } },
-    '@/composables/useLedgerMutation': { notifyLedgerMutation: vi.fn() },
-    '@/utils/attachmentCleanup': { deleteRemovedAttachments: async () => [] },
-  }, { visible: true, editId: null }, { sessionStorage: session })
+    './attachmentCleanup': { deleteRemovedAttachments: async () => [] },
+  }, { visible: true, editId: null }, { ...environment.globals, sessionStorage: session })
   dialogs.push(dialog)
-  await flushWork()
+  await flushWork(64)
   return dialog
 }
 
@@ -59,7 +67,9 @@ describe('ordinary transaction creation retry', () => {
 
   it('does not send a financial write when the confirmation record cannot be stored', async () => {
     const create = vi.fn()
-    const d = await open(create, { ...storage(), setItem() { throw Error('quota') } })
+    const session = storage()
+    databases.set(session, { ...memoryDraftDatabase().database, async change() { throw Error('quota') } })
+    const d = await open(create, session)
     fill(d)
     await d.entry.submit()
     expect(create).not.toHaveBeenCalled()
@@ -103,8 +113,10 @@ describe('ordinary transaction creation retry', () => {
     const first = await open(create, session)
     fill(first)
     const saving = first.entry.submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     const second = await open(create, session)
     const confirming = second.entry.submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2))
     firstResult.resolve({ id: 'saved' })
     await saving
     const reopened = await open(create, session)
@@ -113,19 +125,21 @@ describe('ordinary transaction creation retry', () => {
     await confirming
   })
 
-  it('keeps the original key when an earlier success clears storage before confirmation starts', async () => {
+  it('does not resurrect a request already confirmed by an earlier editor', async () => {
     const session = storage(), result = deferred()
     const create = vi.fn().mockImplementationOnce(() => result.promise).mockResolvedValue({ id: 'saved' })
     const first = await open(create, session)
     fill(first)
     const saving = first.entry.submit()
+    await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1))
     first.props.visible = false
     const reopened = await open(create, session)
     result.resolve({ id: 'saved' })
     await saving
     await reopened.entry.submit()
-    expect(create).toHaveBeenCalledTimes(2)
-    expect(create.mock.calls[1]![0].idempotency_key).toBe(create.mock.calls[0]![0].idempotency_key)
+    expect(create).toHaveBeenCalledTimes(1)
+    expect(reopened.entry.form.value.amount).toBe('10')
+    expect(reopened.emitted).not.toContainEqual(['update:visible', false])
   })
 
   it.each([40903, 40913])('requires explicit completion after conflict %s and clears the old form', async code => {
@@ -137,7 +151,7 @@ describe('ordinary transaction creation retry', () => {
     await d.entry.submit()
     expect(d.entry.form.value.amount).toBe('10')
     expect(create).toHaveBeenCalledTimes(2)
-    d.entry.finishCreateConfirmation()
+    await d.entry.finishCreateConfirmation()
     expect(d.entry.form.value.amount).toBe('')
     fill(d, '20')
     await d.entry.submit()

@@ -16,7 +16,7 @@ function requireNoMatch(source, pattern, message) {
   }
 }
 
-const fileUpload = read('src/components/FileUpload.vue')
+const fileUpload = read('src/modules/transactions/FileUpload.vue')
 const removeFileMatch = fileUpload.match(
   /async function removeFile\(path: string\) \{[\s\S]*?\n\}/,
 )
@@ -30,9 +30,9 @@ requireNoMatch(
 )
 
 for (const path of [
-  'src/components/TransactionDialog.vue',
-  'src/views/LendingView.vue',
-  'src/views/ReminderView.vue',
+  'src/modules/transactions/TransactionDialog.vue',
+  'src/modules/liabilities/pages/LendingPage.vue',
+  'src/modules/liabilities/pages/ReminderPage.vue',
 ]) {
   const source = read(path)
   requireMatch(

@@ -1,5 +1,7 @@
-import type { DebtAllocationPayload, DebtPaymentPart, DebtPaymentPayload } from '@/api/debt'
+import type { DebtPaymentPart as DebtPaymentPartRequest } from '@/contracts/generated/model'
 import { toLedgerInstant } from '@/utils/ledgerDate'
+
+type DebtPaymentPart = Required<DebtPaymentPartRequest>
 
 export interface DebtPartInput {
   plan_id: string
@@ -59,7 +61,7 @@ export interface DebtPaymentInput {
 }
 
 export function buildDebtPayment(form: DebtPaymentInput, rows: DebtPartInput[],
-  target: { account_id?: string; standalone_plan_id?: string }, externalCashInterest: boolean): DebtPaymentPayload {
+  target: { account_id?: string; standalone_plan_id?: string }, externalCashInterest: boolean) {
   const parts = buildDebtParts(rows)
   const amount = debtCents(form.amount)
   const unplanned = debtCents(form.unplanned_amount, '未归计划欠款')
@@ -80,7 +82,7 @@ export function buildDebtPayment(form: DebtPaymentInput, rows: DebtPartInput[],
     ...(occurred ? { occurred_at: occurred } : {}) }
 }
 
-export function buildDebtAllocation(rows: DebtPartInput[], unplannedInput: string, availableCents: number, replacement = ''): DebtAllocationPayload {
+export function buildDebtAllocation(rows: DebtPartInput[], unplannedInput: string, availableCents: number, replacement = '') {
   const parts = buildDebtParts(rows)
   if (parts.cashCents) throw Error('后续分配不能改变当次利息，请纠正原付款')
   const unplanned = debtCents(unplannedInput, '未归计划欠款')

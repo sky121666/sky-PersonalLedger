@@ -1,23 +1,27 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { componentScript, deferred, flushWork } from '@/test/componentScript'
+import { componentScript, deferred, flushWork } from '@/test/transactionComponent'
+import { transactionDialogEnvironment } from '@/test/transactionDialog'
 
-const tx = (id: string, amount = 30) => ({ id, type: 'expense', amount, account_id: 'account', category_id: 'food', member_id: 'child-A', paid_by_member_id: 'parent-B', transaction_date: '2026-10-06T10:00:00+08:00', remark: id, images: '["old.png"]' })
+const tx = (id: string, amount = 30) => ({ id, edit_version: `version-${id}`, type: 'expense', amount, account_id: 'account', category_id: 'food', member_id: 'child-A', paid_by_member_id: 'parent-B', transaction_date: '2026-10-06T10:00:00+08:00', remark: id, images: '["old.png"]' })
 const dialogs: ReturnType<typeof componentScript>[] = []
 afterEach(() => dialogs.splice(0).forEach(dialog => dialog.unmount()))
 
 function setup(getById: any, update = vi.fn().mockResolvedValue({}), cleanup = vi.fn().mockResolvedValue([])) {
+  const environment = transactionDialogEnvironment()
   const toast = { error: vi.fn(), success: vi.fn() }
-  const dialog = componentScript('components/TransactionDialog.vue', ['form', 'submit', 'close', 'loadingInitialData', 'loading', 'transactionLoadFailed'], {
-    '@/api/auth': { authApi: { getProfile: async () => ({ id: 1 }) } },
-    '@/api/transaction': { transactionApi: { getById, update, create: vi.fn() } },
-    '@/api/category': { categoryApi: { getList: async () => [{ id: 'food', type: 'expense' }] } },
-    '@/api/account': { accountApi: { getList: async () => ({ list: [{ id: 'account' }] }) } },
-    '@/api/family': { familyApi: { listMembers: async () => [] } },
-    '@/api/tag': { tagApi: { list: async () => [] } },
+  const dialog = componentScript('modules/transactions/TransactionDialog.vue', ['form', 'submit', 'close', 'loadingInitialData', 'loading', 'transactionLoadFailed'], {
+    ...environment.mocks,
+    '@/modules/identity': { authApi: { getProfile: async () => ({ id: 1 }) } },
+    '@/modules/transactions/api': { transactionApi: { getById, update, create: vi.fn() } },
+    '@/modules/classification': {
+      categoryApi: { getList: async () => [{ id: 'food', type: 'expense' }] },
+      tagApi: { list: async () => [] },
+    },
+    '@/modules/accounts': { accountApi: { getList: async () => ({ list: [{ id: 'account' }] }) } },
+    '@/modules/family': { familyApi: { listMembers: async () => [] } },
     '@/composables/useToast': { toast },
-    '@/utils/attachmentCleanup': { deleteRemovedAttachments: cleanup },
-    '@/composables/useLedgerMutation': { notifyLedgerMutation: vi.fn() },
-  }, { visible: false, editId: 'A' })
+    './attachmentCleanup': { deleteRemovedAttachments: cleanup },
+  }, { visible: false, editId: 'A' }, environment.globals)
   dialogs.push(dialog)
   return { ...dialog, update, cleanup, toast }
 }
@@ -25,7 +29,7 @@ function setup(getById: any, update = vi.fn().mockResolvedValue({}), cleanup = v
 async function open(dialog: ReturnType<typeof setup>, id: string) {
   dialog.props.editId = id
   dialog.props.visible = true
-  await flushWork()
+  await flushWork(64)
 }
 
 describe('transaction editor operation identity', () => {
@@ -35,12 +39,12 @@ describe('transaction editor operation identity', () => {
     await open(dialog, 'A')
     dialog.entry.close()
     dialog.props.visible = false
-    await flushWork()
+    await flushWork(64)
     await open(dialog, 'B')
     a.resolve(tx('A'))
-    await flushWork()
+    await flushWork(64)
     await dialog.entry.submit()
-    expect(dialog.update).toHaveBeenCalledWith('B', expect.objectContaining({ amount: 200, remark: 'B' }))
+    expect(dialog.update).toHaveBeenCalledWith('B', expect.objectContaining({ amount: 200, remark: 'B' }), expect.objectContaining({ _sessionGeneration: 0 }))
   })
 
   it('keeps owner and payer independent when only a remark changes', async () => {
@@ -48,7 +52,7 @@ describe('transaction editor operation identity', () => {
     await open(dialog, 'A')
     dialog.entry.form.value.remark = 'only remark edited'
     await dialog.entry.submit()
-    expect(dialog.update).toHaveBeenCalledWith('A', expect.objectContaining({ member_id: 'child-A', paid_by_member_id: 'parent-B' }))
+    expect(dialog.update).toHaveBeenCalledWith('A', expect.objectContaining({ member_id: 'child-A', paid_by_member_id: 'parent-B' }), expect.objectContaining({ _sessionGeneration: 0 }))
   })
 
   it('ignores a closed editor failure and finally while B details are loading', async () => {
@@ -57,14 +61,14 @@ describe('transaction editor operation identity', () => {
     await open(dialog, 'A')
     dialog.entry.close()
     dialog.props.visible = false
-    await flushWork()
+    await flushWork(64)
     await open(dialog, 'B')
     a.reject(new Error('old A failure'))
-    await flushWork()
+    await flushWork(64)
     expect(dialog.toast.error).not.toHaveBeenCalled()
     expect(dialog.entry.loadingInitialData.value).toBe(true)
     b.resolve(tx('B', 200))
-    await flushWork()
+    await flushWork(64)
     expect(dialog.entry.transactionLoadFailed.value).toBe(false)
   })
 
@@ -74,12 +78,13 @@ describe('transaction editor operation identity', () => {
     await open(dialog, 'A')
     dialog.entry.form.value.images = '["retained.png"]'
     const saving = dialog.entry.submit()
+    await vi.waitFor(() => expect(dialog.update).toHaveBeenCalledTimes(1))
     dialog.props.visible = false
-    await flushWork()
+    await flushWork(64)
     await open(dialog, 'B')
     save.resolve({})
     await saving
-    expect(dialog.cleanup).toHaveBeenCalledWith('["old.png"]', '["retained.png"]')
+    expect(dialog.cleanup).toHaveBeenCalledWith('["old.png"]', '["retained.png"]', expect.any(Function), expect.objectContaining({ _sessionGeneration: 0 }))
     expect(dialog.emitted.filter(event => event[0] === 'update:visible')).toEqual([])
     expect(dialog.entry.form.value.remark).toBe('B')
   })
@@ -91,7 +96,7 @@ describe('editor edge cases', () => {
     await open(dialog, 'A')
     expect(dialog.entry.form.value.category_id).toBe('retired-category')
     dialog.entry.form.value.type = type
-    await flushWork()
+    await flushWork(64)
     expect(dialog.entry.form.value.category_id).toBe('')
   })
   it('clears an incompatible category when editing changes expense to income', async () => {
@@ -99,7 +104,7 @@ describe('editor edge cases', () => {
     await open(dialog, 'A')
     expect(dialog.entry.form.value.category_id).toBe('food')
     dialog.entry.form.value.type = 'income'
-    await flushWork()
+    await flushWork(64)
     expect(dialog.entry.form.value.category_id).toBe('')
     await dialog.entry.submit()
     expect(dialog.update).not.toHaveBeenCalled()
@@ -109,18 +114,18 @@ describe('editor edge cases', () => {
     const dialog = setup((id: string) => id === 'A' ? a.promise : Promise.resolve(tx('B', 200)))
     await open(dialog, 'A')
     dialog.props.editId = 'B'
-    await flushWork()
+    await flushWork(64)
     a.resolve(tx('A'))
-    await flushWork()
+    await flushWork(64)
     await dialog.entry.submit()
-    expect(dialog.update).toHaveBeenCalledWith('B', expect.objectContaining({ amount: 200 }))
+    expect(dialog.update).toHaveBeenCalledWith('B', expect.objectContaining({ amount: 200 }), expect.objectContaining({ _sessionGeneration: 0 }))
   })
 
   it('does not turn a payer-only historical transaction into an owned transaction', async () => {
     const dialog = setup(async () => ({ ...tx('A'), member_id: null }))
     await open(dialog, 'A')
     await dialog.entry.submit()
-    expect(dialog.update).toHaveBeenCalledWith('A', expect.objectContaining({ member_id: undefined, paid_by_member_id: 'parent-B' }))
+    expect(dialog.update).toHaveBeenCalledWith('A', expect.objectContaining({ member_id: undefined, paid_by_member_id: 'parent-B' }), expect.objectContaining({ _sessionGeneration: 0 }))
   })
 
   it('ignores details that complete after component destruction', async () => {
@@ -129,7 +134,7 @@ describe('editor edge cases', () => {
     await open(dialog, 'A')
     dialog.unmount()
     response.resolve(tx('A'))
-    await flushWork()
+    await flushWork(64)
     expect(dialog.entry.form.value.amount).toBe('')
     expect(dialog.toast.error).not.toHaveBeenCalled()
   })
@@ -139,8 +144,9 @@ describe('editor edge cases', () => {
     const dialog = setup(async (id: string) => tx(id), vi.fn(() => response.promise))
     await open(dialog, 'A')
     const saving = dialog.entry.submit()
+    await vi.waitFor(() => expect(dialog.update).toHaveBeenCalledTimes(1))
     dialog.props.visible = false
-    await flushWork()
+    await flushWork(64)
     await open(dialog, 'B')
     response.reject(new Error('old save failed'))
     await saving

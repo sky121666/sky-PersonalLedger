@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs'
-import { compile, createSSRApp, ref } from 'vue'
+import { compile, createSSRApp } from 'vue'
 import { parse } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, expect, it, vi } from 'vitest'
-import { componentScript } from '@/test/componentScript'
+import { componentScript } from '@/modules/liabilities/componentScript.test-utils'
 
 const views: ReturnType<typeof componentScript>[] = []
 afterEach(() => views.splice(0).forEach(view => view.unmount()))
@@ -14,23 +14,29 @@ const loan = {
 }
 
 function setup() {
+  const stored = new Map<string, string>()
   const update = vi.fn(async () => ({}))
   const create = vi.fn(async () => ({}))
-  const view = componentScript('views/LendingView.vue', [
-    'openCreate', 'openEdit', 'form', 'editingLending', 'submitForm',
+  const view = componentScript('modules/liabilities/pages/LendingPage.vue', [
+    'openCreate', 'openEdit', 'form', 'editingLending', 'submitForm', 'editorValidation',
   ], {
-    '@/api/lending': { lendingApi: { update, create } },
-    '@/api/account': {},
+    '@/modules/liabilities': { lendingApi: { update, create } },
+    '@/modules/identity': { authApi: { getProfile: async () => ({ id: 1 }) } },
+    '@/modules/accounts': {},
     '@/composables/useToast': { toast: { error: vi.fn(), warning: vi.fn(), success: vi.fn() } },
-    '@/composables/useLedgerMutation': { useLedgerMutationRevision: () => ref(0), notifyLedgerMutation: vi.fn() },
-    '@/utils/attachmentCleanup': { deleteRemovedAttachments: async () => [] },
-  })
+    './publish': { publishLedgerChange: vi.fn() },
+    '@/modules/transactions': { deleteRemovedAttachments: async () => [] },
+  }, {}, { sessionStorage: {
+    getItem: (key: string) => stored.get(key) ?? null,
+    setItem: (key: string, value: string) => { stored.set(key, value) },
+    removeItem: (key: string) => { stored.delete(key) },
+  } })
   views.push(view)
   return { ...view, update, create }
 }
 
 async function historicalInputs(entry: any) {
-  const template = parse(readFileSync('src/views/LendingView.vue', 'utf8')).descriptor.template!
+  const template = parse(readFileSync('src/modules/liabilities/pages/LendingPage.vue', 'utf8')).descriptor.template!
   const inputs = template.ast!.children.flatMap(function walk(node: any): any[] {
     if (node.type === 1 && node.tag === 'input' && node.props.some((p: any) =>
       p.name === 'model' && ['form.principal', 'form.lend_date'].includes(p.exp?.content))) return [node.loc.source]
@@ -52,7 +58,7 @@ it('makes historical principal and occurrence date read-only while editing', asy
 it('keeps principal and occurrence date editable when creating a lending', async () => {
   const view = setup()
   view.entry.openEdit(loan)
-  view.entry.openCreate('borrow_in')
+  await view.entry.openCreate('borrow_in')
   expect(await historicalInputs(view.entry)).not.toContain('readonly')
   view.entry.form.value.contact_name = 'Bob'
   view.entry.form.value.principal = 250

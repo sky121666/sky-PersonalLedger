@@ -28,11 +28,11 @@
 .ai-bar-name { width: 5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ai-bar-value { text-align: right; font-variant-numeric: tabular-nums; color: var(--fp-secondary); overflow-wrap: anywhere; }
 .ai-bar-track,.ai-budget-track { height: 6px; border-radius: 5px; background: var(--fp-soft); overflow: hidden; }
-.ai-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--fp-blue); }
+.ai-bar-track i { display: block; height: 100%; border-radius: inherit; background: var(--fp-blue-fill); }
 .ai-bar-row:nth-child(n+2) .ai-bar-track i { opacity: .75; }.ai-bar-row:nth-child(n+3) .ai-bar-track i { opacity: .55; }
 .ai-budget-number { font-size: 27px; font-weight: 600; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
 .ai-budget-number small { font-size: 12px; font-weight: 400; color: var(--fp-secondary); margin-left: 6px; }
-.ai-budget-track { margin: 13px 0; }.ai-budget-track i { display: block; height: 100%; border-radius: inherit; background: var(--fp-blue); }.ai-budget-track .is-over { background: var(--ai-amber); }
+.ai-budget-track { margin: 13px 0; }.ai-budget-track i { display: block; height: 100%; border-radius: inherit; background: var(--fp-blue-fill); }.ai-budget-track .is-over { background: var(--ai-amber); }
 .ai-budget-caption { display: flex; gap: 8px; flex-wrap: wrap; justify-content: space-between; color: var(--fp-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
 .ai-caption { font-size: 11px; line-height: 1.7; color: var(--fp-secondary); margin-top: 10px; overflow-wrap: anywhere; }
 .ai-following { margin-top: 24px; }.ai-risk-list { list-style: none; padding: 0; }.ai-risk-list li+li { margin-top: 16px; }.ai-risk-list strong { font-weight: 550; font-size: 13px; }.ai-risk-list .ai-prose { font-size: 13px; margin-top: 5px; }

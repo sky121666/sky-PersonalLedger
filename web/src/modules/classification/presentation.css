@@ -1,0 +1,10 @@
+.classification-tone {
+  --classification-display: var(--classification-raw, var(--ledger-text-secondary));
+  background-color: color-mix(in srgb, var(--classification-display) 9%, var(--ledger-surface));
+  color: var(--classification-display);
+}
+
+:root[data-ledger-theme]:not([data-ledger-theme="classic"]) .classification-tone {
+  --classification-display: var(--classification-series, var(--ledger-series-1));
+  color: var(--ledger-text);
+}

@@ -2,8 +2,37 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <script>
+      let mode = 'system', themeId = 'classic'
+      try {
+        const raw = localStorage.getItem('personal-ledger:appearance:v1')
+        if (raw === null) {
+          const legacy = localStorage.getItem('theme')
+          if (legacy === 'light' || legacy === 'dark') mode = legacy
+        } else {
+          const parsed = JSON.parse(raw)
+          const record = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+          if (record(parsed) && parsed.version === 1 && Object.keys(parsed).sort().join(',') === 'revision,value,version' &&
+            typeof parsed.revision === 'string' && parsed.revision.trim() && record(parsed.value) &&
+            Object.keys(parsed.value).sort().join(',') === 'mode,themeId' && typeof parsed.value.themeId === 'string' &&
+            parsed.value.themeId.trim() && typeof parsed.value.mode === 'string' && ['light', 'dark', 'system'].includes(parsed.value.mode)) {
+            mode = parsed.value.mode
+            if (['classic', 'pearl-lilac', 'mist-blue', 'smoky-rose'].includes(parsed.value.themeId)) themeId = parsed.value.themeId
+          }
+        }
+      } catch {}
+      const dark = mode === 'dark' || (mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+      const root = document.documentElement
+      root.classList.toggle('dark', dark)
+      root.style.colorScheme = dark ? 'dark' : 'light'
+      root.setAttribute('data-ledger-theme', themeId)
+      root.setAttribute('data-ledger-scheme', dark ? 'dark' : 'light')
+    </script>
+    <link rel="stylesheet" href="/src/design-system/themes/presets.css" />
+    <style>html{background:var(--ledger-canvas);color:var(--ledger-text)}</style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#007AFF" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
