@@ -238,4 +238,36 @@ describe('mounted account module through its legacy route bridge', () => {
     })
     expect(document.querySelector('#account-form')).toBeNull()
   })
+
+  it('does not cancel a pending navigation away from /accounts when the account list resolves late', async () => {
+    const listDeferred = deferred<AccountListResponse>()
+    const budgetsChunk = deferred<{ template: string }>()
+    vi.mocked(accountApi.getList).mockReturnValueOnce(listDeferred.promise)
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/accounts', component: AccountsView },
+        { path: '/budgets', component: () => budgetsChunk.promise },
+        { path: '/reminders', component: { template: '<div />' } },
+        { path: '/account-logs', component: { template: '<div />' } },
+      ],
+    })
+    await router.push('/accounts')
+    const wrapper = mount(defineComponent({
+      setup: () => () => h(DesignSystemProvider, null, { default: () => h(AccountsView) }),
+    }), {
+      attachTo: document.body,
+      global: { plugins: [router, ui, [VueQueryPlugin, { queryClient: ledgerQueryClient }]], stubs: { NetWorthPanel: true } },
+    })
+    disposals.push(() => wrapper.unmount())
+    await flushPromises()
+    const leaving = router.push('/budgets')
+    await flushPromises()
+    listDeferred.resolve(result)
+    await flushPromises()
+    budgetsChunk.resolve({ template: '<div>budgets</div>' })
+    await leaving
+    expect(router.currentRoute.value.path).toBe('/budgets')
+    expect(router.currentRoute.value.query).toEqual({})
+  })
 })

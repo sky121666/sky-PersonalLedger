@@ -340,13 +340,36 @@ const pickerTrigger = ref<HTMLElement | null>(null)
 const accountSourceId = ref<string | null>(null)
 const accountTargetId = ref<string | null>(null)
 const accountTargetName = computed(() => accountTargetId.value ? continuityName('account-log', accountTargetId.value) : undefined)
+let routeLeaving = false
+const removeBeforeEach = typeof router.beforeEach === 'function'
+  ? router.beforeEach(to => { if (to.path !== '/accounts') routeLeaving = true })
+  : undefined
+const removeAfterEach = typeof router.afterEach === 'function'
+  ? router.afterEach((to, _from, failure) => {
+    routeLeaving = failure ? router.currentRoute?.value?.path !== '/accounts' : to.path !== '/accounts'
+  })
+  : undefined
+function isAccountsRouteActive() {
+  if (routeLeaving) return false
+  if (route.path && route.path !== '/accounts') return false
+  if (typeof window !== 'undefined' && window.location.hash.startsWith('#/')) {
+    return window.location.hash.slice(1).split('?')[0] === '/accounts'
+  }
+  return true
+}
+onBeforeUnmount(() => {
+  routeLeaving = true
+  removeBeforeEach?.()
+  removeAfterEach?.()
+})
 watch(() => route.query.account_id, id => {
+  if (!isAccountsRouteActive()) return
   if (archivedAccounts.value.some(a => a.id === id)) showArchived.value = true
   else if (accounts.value.some(a => a.id === id)) showArchived.value = false
 })
 watch([selectedId, hasLoaded], ([id, loaded]) => {
-  if (loaded && route.query.account_id !== (id ?? undefined)) {
-    void router.replace({ query: { ...route.query, account_id: id || undefined } })
+  if (loaded && isAccountsRouteActive() && route.query.account_id !== (id ?? undefined)) {
+    void router.replace({ path: '/accounts', query: { ...route.query, account_id: id || undefined } })
   }
 }, { flush: 'post' })
 async function selectAccount(account: Account) {
@@ -356,7 +379,8 @@ async function selectAccount(account: Account) {
   await nextTick()
   await runContinuity(async () => {
     accountSourceId.value = null
-    await router.replace({ query: { ...route.query, account_id: account.id } })
+    if (!isAccountsRouteActive()) return
+    await router.replace({ path: '/accounts', query: { ...route.query, account_id: account.id } })
     await nextTick()
   })
   accountTargetId.value = null
