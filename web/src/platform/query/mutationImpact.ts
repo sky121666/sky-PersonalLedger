@@ -14,7 +14,7 @@ const financialDomains: readonly LedgerDomain[] = [
 ]
 
 const impactDomains: Record<Exclude<LedgerChange['kind'], 'all' | 'restore'>, readonly LedgerDomain[]> = {
-  transaction: financialDomains,
+  transaction: [...financialDomains, 'tags'],
   account: [...financialDomains, 'templates'],
   classification: ['categories', 'tags', 'transactions', 'templates', 'budgets', 'family', 'statistics', 'reports'],
   template: ['templates'],

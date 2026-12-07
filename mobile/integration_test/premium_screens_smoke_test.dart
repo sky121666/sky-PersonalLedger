@@ -472,7 +472,7 @@ void main() {
         await tester.pumpAndSettle();
 
         _expectTextOrScaffold('账户', findsOneWidget);
-        _expectTextOrScaffold('净资产', findsOneWidget);
+        _expectTextOrScaffold('账户净值', findsOneWidget);
         _expectTextOrScaffold('招商银行', findsWidgets);
         _expectTextOrScaffold('账户资产矩阵', findsNothing);
         _expectTextOrScaffold('资产控制中枢', findsNothing);

@@ -13,7 +13,7 @@ import sys
 BASE_REF = 'v1.0.9'
 BASE_COMMIT = '134c4fdbcfb6860672af9c044fcad96aa606b8cc'
 INVARIANTS = (
-    'backup_format_2_4', 'soft_deleted_expense_preserved', 'active_transactions_preserved',
+    'backup_format_2_8', 'soft_deleted_expense_preserved', 'active_transactions_preserved',
     'balances_preserved', 'statistics_preserved', 'member_and_payer_preserved',
     'partial_restore_rejected_without_changes', 'ai_history_preserved',
     'provider_secrets_excluded', 'credential_markers_excluded',
@@ -115,7 +115,7 @@ def verify_drill(root, file, expected_commit=None, require_clean=False, max_age_
     identity = source_identity(root)
     if proof.get('schema_version') != 1 or proof.get('kind') != 'personal-ledger-backup-http-drill':
         raise ValueError('drill proof schema/kind mismatch; historical Markdown is not execution evidence')
-    if proof.get('version') != version(root) or proof.get('backup_format') != '2.4':
+    if proof.get('version') != version(root) or proof.get('backup_format') != '2.8':
         raise ValueError('drill version/backup format mismatch')
     commit = expected_commit or identity['source_commit']
     if not re.fullmatch(r'[0-9a-f]{40}', commit) or proof.get('source_commit') != commit or identity['source_commit'] != commit:

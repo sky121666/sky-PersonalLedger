@@ -155,8 +155,10 @@ def main():
         common = {'type': 'expense', 'account_id': account, 'category_id': category,
                   'member_id': member, 'paid_by_member_id': payer, 'transaction_date': date}
         active_id = request(source, '/transactions', token, {**common, 'amount': 25, 'remark': 'active A-owned B-paid'})['id']
-        deleted_id = request(source, '/transactions', token, {**common, 'amount': 50, 'remark': 'deleted expense'})['id']
-        request(source, '/transactions/' + deleted_id, token, method='DELETE')
+        deleted_tx = request(source, '/transactions', token, {**common, 'amount': 50, 'remark': 'deleted expense'})
+        deleted_id = deleted_tx['id']
+        deleted_revision = deleted_tx.get('edit_version') or request(source, '/transactions/' + deleted_id, token)['edit_version']
+        request(source, '/transactions/' + deleted_id, token, data={'expected_revision': deleted_revision}, method='DELETE')
         key = 'synthetic-drill-provider-key'
         provider_id = request(source, '/ai/providers', token, {'name': 'Drill local AI', 'provider_type': 'openai_compatible',
                               'base_url': f'http://127.0.0.1:{fake.server_port}', 'api_key': key, 'model': 'drill-model', 'enabled': True})['id']
@@ -165,8 +167,8 @@ def main():
         assert report['status'] == 'completed', report
         before = snapshot(source, token, month)
         backup = request(source, '/backup', token)
-        assert backup['version'] == '2.4'
-        checks['backup_format_2_4'] = True
+        assert backup['version'] == '2.8', f"unexpected backup version: {backup.get('version')}"
+        checks['backup_format_2_8'] = True
         deleted = next(row for row in backup['transactions'] if row['id'] == deleted_id)
         assert deleted['deleted_at'] is not None
         encoded = json.dumps(backup).encode()
@@ -204,7 +206,7 @@ def main():
         assert source_identity(ROOT) == identity, 'Runtime sources changed during the drill; rerun after edits finish'
         assert set(checks) == set(INVARIANTS)
         proof = {'schema_version': 1, 'kind': 'personal-ledger-backup-http-drill', 'version': version(ROOT),
-                 **identity, 'backup_format': '2.4', 'executed_at': datetime.now(timezone.utc).isoformat(),
+                 **identity, 'backup_format': '2.8', 'executed_at': datetime.now(timezone.utc).isoformat(),
                  'invariants': checks, 'measurements': {'net_assets': 975, 'month_expense': 25,
                  'active_transactions': 1, 'deleted_transactions': 1, 'backup_bytes': len(encoded),
                  'backup_sha256': hashlib.sha256(encoded).hexdigest()}}

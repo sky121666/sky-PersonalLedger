@@ -121,7 +121,7 @@ class EvidenceContracts(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         value = {'schema_version': 1, 'kind': 'personal-ledger-backup-http-drill', 'version': '1.0.10',
-                 **module.source_identity(self.root), 'backup_format': '2.4',
+                 **module.source_identity(self.root), 'backup_format': '2.8',
                  'executed_at': datetime.now(timezone.utc).isoformat(),
                  'invariants': {key: True for key in module.INVARIANTS}}
         path = Path(self.temp.name) / 'proof.json'

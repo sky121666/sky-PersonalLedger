@@ -509,6 +509,7 @@
     "mobile/test/transaction_revision_repository_test.dart",
     "mobile/test/ui_review_capture_test.dart",
     "scripts/backup_operator_drill.py",
+    "scripts/check-backup-api-rehearsal.sh",
     "scripts/check-backup-operator-drill-local.sh",
     "scripts/check-backup-operator-drill.sh",
     "scripts/check-docker-release-evidence.sh",
