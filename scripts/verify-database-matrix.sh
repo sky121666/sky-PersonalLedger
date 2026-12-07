@@ -60,7 +60,9 @@ start_mysql() {
     -p 127.0.0.1::3306 \
     mysql:8.4 >/dev/null
 
-  wait_for_container "$mysql_container" "mysqladmin ping -h 127.0.0.1 -uroot -proot-ledger --silent"
+  # mysqladmin ping can succeed on access denied. Verify that the actual test
+  # user can query the target database before starting migrations and tests.
+  wait_for_container "$mysql_container" "MYSQL_PWD=ledger mysql -h 127.0.0.1 -uledger ledger_test -Nse 'SELECT 1'"
   local port
   port="$(docker port "$mysql_container" 3306/tcp | sed -E 's/.*:([0-9]+)$/\1/')"
   LEDGER_TEST_MYSQL_DSN="ledger:ledger@tcp(127.0.0.1:${port})/ledger_test?charset=utf8mb4&parseTime=True&loc=UTC"

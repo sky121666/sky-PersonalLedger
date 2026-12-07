@@ -119,13 +119,21 @@ data/backups/
 
 ## 客户端与开发
 
-Web 由正式 Docker 镜像一并提供。本地开发：
+Web 由正式 Docker 镜像一并提供。当前本地 Demo 开发只使用一套环境：
+浏览器入口 `http://127.0.0.1:30550`（Vite 热更新），配套 Go API 使用30551。
+已运行时直接复用，不另开预览副本；启动步骤见 [开发预览](docs/development/dev-preview.md)。
+
+Web 模块、组件、Query、契约与兼容规则见 [Web 界面与模块约定](docs/development/web-ui-architecture.md)，本次重构的分阶段证据与验证边界见 [架构迁移记录](docs/plans/web-architecture-migration.md)。
+
+仅当前端未运行时执行：
 
 ```bash
 cd web
 pnpm install --frozen-lockfile
 pnpm dev
 ```
+
+端口被占用时启动会失败，不会自动换端口。后端统一由 `scripts/dev-api.py` 启动，使用 `backend/data/development/` 的当前模拟数据与已有配置；编译、启动及目录职责见[开发预览](docs/development/dev-preview.md)。
 
 Flutter 客户端输入账本服务器根地址，例如 `https://ledger.example.com`；客户端会自动
 使用 `/api/v1`。本地开发：
@@ -151,11 +159,14 @@ Android、iOS、macOS、Windows 的构建入口、网络安全限制和真实后
 git diff --check
 
 cd backend && go test ./... && go vet ./...
-cd ../web && pnpm install --frozen-lockfile && pnpm test && pnpm build && pnpm verify:bundle
-cd .. && ./scripts/verify-web-e2e.sh
-cd mobile && flutter analyze && flutter test
+cd ../web && pnpm install --frozen-lockfile && pnpm test && pnpm build && pnpm verify:loading
+cd ../mobile && flutter analyze && flutter test
 cd .. && ./scripts/verify-mobile-e2e.sh
 ```
+
+本地 Web 浏览器回归复用 `30550`，按[加载与缓存检查](docs/development/web-loading.md)
+运行只读用例。`scripts/verify-web-e2e.sh` 会启动临时后端，供 CI 或明确批准的独立演练使用，
+不作为当前主开发环境的日常走查命令。
 
 Docker/Web 候选发布门禁（先提交完整候选源码，保持干净工作区）：
 
