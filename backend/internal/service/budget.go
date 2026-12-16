@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"sort"
 	"time"
 
 	"github.com/sky/personal-ledger/internal/model"
@@ -208,6 +209,7 @@ type BudgetSummary struct {
 	TotalAmount          money.Amount                   `json:"total_amount"`
 	TotalSpent           money.Amount                   `json:"total_spent"`
 	Percentage           int                            `json:"percentage"`
+	AlertThreshold       int                            `json:"alert_threshold,omitempty"`
 	DailyAvailable       money.Amount                   `json:"daily_available"`
 	DaysRemaining        int                            `json:"days_remaining"`
 	OverBudgetCategories []OverLimit                    `json:"over_budget_categories"`
@@ -215,9 +217,20 @@ type BudgetSummary struct {
 	Metadata             repository.BudgetMonthMetadata `json:"metadata"`
 }
 
+// OverLimit statuses describe how close a category is to its allowance.
+// Percentage keeps its original meaning: over-limit percentage for "over",
+// zero for the other statuses (alert but not over yet).
+const (
+	budgetAlertNear      = "near"
+	budgetAlertExhausted = "exhausted"
+	budgetAlertOver      = "over"
+)
+
 type OverLimit struct {
-	Name       string `json:"name"`
-	Percentage int    `json:"percentage"`
+	Name       string       `json:"name"`
+	Percentage int          `json:"percentage"`
+	Status     string       `json:"status"`
+	OverAmount money.Amount `json:"over_amount"`
 }
 
 func (s *BudgetService) GetSummary(userID uint) (*BudgetSummary, error) {
@@ -249,6 +262,7 @@ func (s *BudgetService) GetSummary(userID uint) (*BudgetSummary, error) {
 	if list.TotalBudget != nil && list.TotalBudget.allowanceKnown() {
 		summary.TotalAmount = list.TotalBudget.Amount
 		summary.Percentage = list.TotalBudget.Percentage
+		summary.AlertThreshold = list.TotalBudget.AlertThreshold
 		// Calculate daily available budget
 		remaining := list.TotalBudget.Remaining
 		if remaining > 0 {
@@ -259,38 +273,52 @@ func (s *BudgetService) GetSummary(userID uint) (*BudgetSummary, error) {
 		}
 	}
 
-	// Find over budget categories
+	// List already computes Remaining with checked cent arithmetic. Keep the
+	// legacy Percentage field as the overrun percentage, not the usage ratio.
+	type alert struct {
+		OverLimit
+		usage int
+	}
+	candidates := make([]alert, 0, len(list.CategoryBudgets))
 	for _, cat := range list.CategoryBudgets {
-		if !cat.allowanceKnown() {
+		if !cat.allowanceKnown() || cat.Amount <= 0 {
 			continue
 		}
-		if cat.Spent > cat.Amount {
-			overPercent := 0
-			if cat.Amount > 0 {
-				over, err := cat.Spent.SubChecked(cat.Amount)
-				if err != nil {
-					return nil, err
-				}
-				overPercent, err = moneyPercentage(over, cat.Amount)
-				if err != nil {
-					return nil, err
-				}
+		item := alert{OverLimit: OverLimit{Name: cat.CategoryName}, usage: cat.Percentage}
+		switch {
+		case cat.Remaining < 0:
+			item.Status = budgetAlertOver
+			item.OverAmount = -cat.Remaining
+			item.Percentage, err = moneyPercentage(item.OverAmount, cat.Amount)
+			if err != nil {
+				return nil, err
 			}
-			summary.OverBudgetCategories = append(summary.OverBudgetCategories, OverLimit{
-				Name:       cat.CategoryName,
-				Percentage: overPercent,
-			})
-		} else if cat.Percentage >= cat.AlertThreshold {
-			// Also include those nearing limit
-			summary.OverBudgetCategories = append(summary.OverBudgetCategories, OverLimit{
-				Name:       cat.CategoryName,
-				Percentage: 0, // 0 means alert but not over yet
-			})
+		case cat.Remaining == 0:
+			item.Status = budgetAlertExhausted
+		case cat.AlertThreshold > 0 && cat.Percentage >= cat.AlertThreshold:
+			item.Status = budgetAlertNear
+		default:
+			continue
 		}
+		candidates = append(candidates, item)
 	}
-	// Limit to top 2
-	if len(summary.OverBudgetCategories) > 2 {
-		summary.OverBudgetCategories = summary.OverBudgetCategories[:2]
+
+	// Overruns first by amount, then exhausted, then nearest to the limit.
+	sort.SliceStable(candidates, func(i, j int) bool {
+		left, right := candidates[i], candidates[j]
+		if left.OverAmount != right.OverAmount {
+			return left.OverAmount > right.OverAmount
+		}
+		if left.Status != right.Status {
+			return left.Status == budgetAlertExhausted
+		}
+		return left.Status == budgetAlertNear && left.usage > right.usage
+	})
+	for _, item := range candidates {
+		summary.OverBudgetCategories = append(summary.OverBudgetCategories, item.OverLimit)
+		if len(summary.OverBudgetCategories) == 2 {
+			break
+		}
 	}
 
 	return summary, nil

@@ -18,6 +18,10 @@ func NewAccountLogRepository(db *gorm.DB) *AccountLogRepository {
 	return &AccountLogRepository{db: db}
 }
 
+func (r *AccountLogRepository) DB() *gorm.DB {
+	return r.db
+}
+
 func (r *AccountLogRepository) WithContext(ctx context.Context) *AccountLogRepository {
 	return NewAccountLogRepository(r.db.WithContext(ctx))
 }

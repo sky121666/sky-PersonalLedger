@@ -55,3 +55,73 @@ func TestInventoryMigrationPreservesFinancialFacts(t *testing.T) {
 		t.Fatalf("migration implicitly seeded categories: %d %v", count, e)
 	}
 }
+
+func TestInventoryMigrationFromV17(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "v17.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordSchemaMigration(db, versionedMigration{Version: 17, Name: "user_home_preset"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{
+		"CREATE TABLE inventory_items (id TEXT PRIMARY KEY, version INTEGER)",
+		"INSERT INTO inventory_items VALUES ('milk', 5)",
+		"CREATE TABLE notification_settings (id INTEGER PRIMARY KEY, enabled BOOLEAN)",
+		"INSERT INTO notification_settings VALUES (1, false)",
+	} {
+		if err := db.Exec(sql).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applySchemaMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := latestSchemaVersion(db); err != nil || v != 19 {
+		t.Fatalf("schema=%d err=%v", v, err)
+	}
+	var count int
+	if err := db.Raw("SELECT count(*) FROM inventory_items i CROSS JOIN notification_settings n WHERE i.id='milk' AND i.version=5 AND i.need_restock=false AND n.id=1 AND n.enabled=false AND n.notify_inventory_expiry=true").Scan(&count).Error; err != nil || count != 1 {
+		t.Fatalf("preserved rows with defaults=%d err=%v", count, err)
+	}
+}
+
+func TestInventoryMigrationFromV18(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "v18.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, _ := db.DB()
+	defer conn.Close()
+	if err := db.AutoMigrate(&schemaMigration{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recordSchemaMigration(db, versionedMigration{Version: 18, Name: "inventory_restock_and_expiry_notifications"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		"CREATE TABLE inventory_items (id TEXT PRIMARY KEY, name TEXT, need_restock BOOLEAN)",
+		"CREATE TABLE inventory_batches (id TEXT PRIMARY KEY, item_id TEXT, status TEXT, version INTEGER)",
+		"INSERT INTO inventory_items VALUES ('i','milk',true)",
+		"INSERT INTO inventory_batches VALUES ('b','i','low',7)",
+	} {
+		if err := db.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := applySchemaMigrations(db); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := db.Raw(`SELECT count(*) FROM inventory_items i JOIN inventory_batches b ON i.id=b.item_id
+ WHERE i.id='i' AND i.name='milk' AND i.need_restock AND b.id='b' AND b.status='low' AND b.version=7
+ AND i.barcode IS NULL AND b.quantity IS NULL AND b.unit IS NULL AND b.opened_on IS NULL`).Scan(&count).Error; err != nil || count != 1 {
+		t.Fatalf("rows=%d err=%v", count, err)
+	}
+	if !db.Migrator().HasIndex(&model.InventoryItem{}, "Barcode") {
+		t.Fatal("missing barcode index")
+	}
+}

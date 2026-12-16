@@ -19,11 +19,12 @@ import (
 )
 
 var (
-	ErrUserExists       = errors.New("user already exists")
-	ErrInvalidPassword  = errors.New("invalid password")
-	ErrUserLocked       = errors.New("user account is locked")
-	ErrInvalidToken     = errors.New("invalid refresh token")
-	ErrPasswordTooShort = errors.New("password must be at least 8 characters")
+	ErrUserExists        = errors.New("user already exists")
+	ErrInvalidPassword   = errors.New("invalid password")
+	ErrUserLocked        = errors.New("user account is locked")
+	ErrInvalidToken      = errors.New("invalid refresh token")
+	ErrPasswordTooShort  = errors.New("password must be at least 8 characters")
+	ErrInvalidHomePreset = errors.New("invalid home preset")
 )
 
 var authInitMu sync.Mutex
@@ -487,6 +488,7 @@ type UserProfile struct {
 	Email       string `json:"email"`
 	Avatar      string `json:"avatar"`
 	Bio         string `json:"bio"`
+	HomePreset  string `json:"home_preset"`
 	CreatedAt   string `json:"created_at"`
 	LastLoginAt string `json:"last_login_at,omitempty"`
 }
@@ -498,18 +500,41 @@ func (s *AuthService) GetProfile(userID uint) (*UserProfile, error) {
 	}
 
 	profile := &UserProfile{
-		ID:        user.ID,
-		Username:  user.Username,
-		Nickname:  user.Nickname,
-		Email:     user.Email,
-		Avatar:    user.Avatar,
-		Bio:       user.Bio,
-		CreatedAt: user.CreatedAt.Format("2006-01-02"),
+		ID:         user.ID,
+		Username:   user.Username,
+		Nickname:   user.Nickname,
+		Email:      user.Email,
+		Avatar:     user.Avatar,
+		Bio:        user.Bio,
+		HomePreset: normalizeHomePreset(user.HomePreset),
+		CreatedAt:  user.CreatedAt.Format("2006-01-02"),
 	}
 	if user.LastLoginAt != nil {
 		profile.LastLoginAt = user.LastLoginAt.Format("2006-01-02 15:04:05")
 	}
 	return profile, nil
+}
+
+// normalizeHomePreset keeps profiles from pre-v17 rows and legacy write paths
+// on the documented default instead of returning an empty or unknown value.
+func normalizeHomePreset(value string) string {
+	if model.IsValidHomePreset(value) {
+		return value
+	}
+	return model.HomePresetOverview
+}
+
+// UpdateHomePreset changes only the caller's home preset and returns the full
+// refreshed profile in the standard envelope. Validation happens here so the
+// constraint holds for every caller, not just the HTTP handler.
+func (s *AuthService) UpdateHomePreset(userID uint, preset string) (*UserProfile, error) {
+	if !model.IsValidHomePreset(preset) {
+		return nil, ErrInvalidHomePreset
+	}
+	if err := s.userRepo.UpdateHomePreset(userID, preset); err != nil {
+		return nil, err
+	}
+	return s.GetProfile(userID)
 }
 
 func (s *AuthService) UpdateProfile(userID uint, nickname, email, avatar, bio string) (*UserProfile, error) {

@@ -41,6 +41,10 @@ type Handlers struct {
 
 func NewHandlers(services *service.Services, backupScheduler *service.BackupScheduler, rateLimiter *middleware.RateLimiter, cfg *config.Config) *Handlers {
 	secureBrowserCookies := cfg != nil && strings.EqualFold(strings.TrimSpace(cfg.Server.Mode), "release")
+	family := NewFamilyHandler(services.FamilyMember)
+	if cfg != nil {
+		family.reportProxies = reportProxyRanges(cfg.Server.TrustedProxies)
+	}
 	return &Handlers{
 		NetWorth:     NewNetWorthHandler(services.NetWorth),
 		Inventory:    NewInventoryHandler(services.Inventory),
@@ -64,7 +68,7 @@ func NewHandlers(services *service.Services, backupScheduler *service.BackupSche
 		Tag:          NewTagHandler(services.Tag),
 		APIToken:     NewAPITokenHandler(services.APIToken),
 		Setup:        NewSetupHandler(services.Auth, cfg.Database, cfg.Setup),
-		Family:       NewFamilyHandler(services.FamilyMember),
+		Family:       family,
 		AI:           NewAIHandler(services.AIProvider, services.AIReport, services.AIReportSchedule),
 		Health:       NewHealthHandler(services.Health),
 		setupToken:   cfg.Setup.Token,
@@ -100,6 +104,12 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 	}
 
 	api.GET("/health", h.Health.Check)
+	// A one-time pass can only retrieve its single, pre-approved report.
+	// The ledger API never accepts it as a login credential.
+	api.POST("/family/shared-report", h.Family.ReadSharedReport)
+	reportPass := api.Group("/family/members/:id/report-pass", middleware.Auth(authService.GetJWTManager()))
+	reportPass.POST("", h.Family.IssueReportPass)
+	reportPass.DELETE("", h.Family.RevokeReportPass)
 
 	setup := api.Group("/setup")
 	{
@@ -128,6 +138,7 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 		protected.POST("/auth/change-password", h.Auth.ChangePassword)
 		protected.GET("/auth/profile", h.Auth.GetProfile)
 		protected.PUT("/auth/profile", h.Auth.UpdateProfile)
+		protected.PUT("/auth/home-preset", h.Auth.UpdateHomePreset)
 
 		// Accounts
 		accounts := protected.Group("/accounts")
@@ -140,6 +151,7 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 			accounts.DELETE("/:id", h.Account.Delete)
 			accounts.PATCH("/:id/archive", h.Account.Archive)
 			accounts.PUT("/sort", h.Account.UpdateSortOrder)
+			accounts.POST("/:id/adjustments", h.Account.AdjustBalance)
 		}
 
 		// Categories
@@ -162,7 +174,12 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 			transactions.PATCH("/:id/attachments", h.Transaction.UpdateAttachments)
 			transactions.DELETE("/:id", h.Transaction.Delete)
 			transactions.POST("/batch-delete", h.Transaction.BatchDelete)
+			transactions.POST("/batch-update", h.Transaction.BatchUpdate)
 		}
+
+		protected.GET("/recurring", h.Transaction.ListRecurring)
+		protected.POST("/recurring", h.Transaction.CreateRecurring)
+		protected.POST("/recurring/:id/act", h.Transaction.ActRecurring)
 
 		transactionImports := protected.Group("/imports/transactions")
 		{
@@ -171,6 +188,8 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 			transactionImports.GET("/recent", h.Import.Recent)
 			transactionImports.GET("/:id", h.Import.Get)
 			transactionImports.POST("/:id/validate", h.Import.Validate)
+			transactionImports.GET("/:id/reconciliation", h.Import.Reconciliation)
+			transactionImports.POST("/:id/reconciliation", h.Import.CommitReconciliation)
 			transactionImports.POST("/:id/commit", h.Import.Commit)
 			transactionImports.POST("/:id/rollback", h.Import.Rollback)
 		}
@@ -213,6 +232,7 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 		protected.GET("/backup", h.Backup.Create)
 		protected.POST("/restore", h.Backup.Restore)
 		protected.GET("/restore/:operationID", h.Backup.RestoreStatus)
+		protected.POST("/restore/:operationID/cancel", h.Backup.CancelRestoreOperation)
 		protected.GET("/backup/auto/settings", h.Backup.GetAutoBackupSettings)
 		protected.PUT("/backup/auto/settings", h.Backup.UpdateAutoBackupSettings)
 		protected.POST("/backup/auto/trigger", h.Backup.TriggerAutoBackup)
@@ -321,6 +341,10 @@ func SetupRoutesWithGroup(api *gin.RouterGroup, h *Handlers, authService *servic
 		// AI providers and reports
 		ai := protected.Group("/ai")
 		{
+			ai.POST("/quick-entry/probe", h.AI.ProbeQuickEntry)
+			ai.POST("/inventory/recognize", h.AI.RecognizeInventory)
+			ai.POST("/quick-entry/recognize", h.AI.RecognizeQuickEntry)
+			ai.POST("/quick-entry/merchant", h.AI.SetMerchantPreference)
 			ai.GET("/schedule/settings", h.AI.GetReportScheduleSettings)
 			ai.PUT("/schedule/settings", h.AI.UpdateReportScheduleSettings)
 			ai.POST("/schedule/trigger", h.AI.TriggerReportSchedule)

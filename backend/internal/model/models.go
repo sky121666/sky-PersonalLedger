@@ -15,6 +15,7 @@ type User struct {
 	Email          string         `gorm:"size:100" json:"email"`
 	Avatar         string         `gorm:"size:255" json:"avatar"`
 	Bio            string         `gorm:"size:200" json:"bio"`
+	HomePreset     string         `gorm:"size:16;not null;default:overview;check:chk_users_home_preset,home_preset IN ('overview','budget','transactions')" json:"home_preset"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 	LastLoginAt    *time.Time     `json:"last_login_at"`
@@ -213,12 +214,13 @@ type NotificationSetting struct {
 	WebhookSecret  string `gorm:"type:text" json:"-"`
 
 	// 通知选项
-	NotifyPaymentDue   bool `gorm:"default:true" json:"notify_payment_due"`
-	NotifyBudgetAlert  bool `gorm:"default:true" json:"notify_budget_alert"`
-	NotifyLendingDue   bool `gorm:"default:true" json:"notify_lending_due"`
-	NotifyLogin        bool `gorm:"default:true" json:"notify_login"`
-	NotifyAnnualReport bool `gorm:"default:true" json:"notify_annual_report"`
-	AdvanceDays        int  `gorm:"default:3" json:"advance_days"`
+	NotifyPaymentDue      bool `gorm:"default:true" json:"notify_payment_due"`
+	NotifyBudgetAlert     bool `gorm:"default:true" json:"notify_budget_alert"`
+	NotifyInventoryExpiry bool `gorm:"not null;default:true" json:"notify_inventory_expiry"`
+	NotifyLendingDue      bool `gorm:"default:true" json:"notify_lending_due"`
+	NotifyLogin           bool `gorm:"default:true" json:"notify_login"`
+	NotifyAnnualReport    bool `gorm:"default:true" json:"notify_annual_report"`
+	AdvanceDays           int  `gorm:"default:3" json:"advance_days"`
 
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`

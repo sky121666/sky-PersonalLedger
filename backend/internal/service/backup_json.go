@@ -16,6 +16,8 @@ const (
 )
 
 var backupCollectionRecordLimits = map[string]int{
+	"recurring_transactions": 10_000,
+
 	"budget_revisions":    100_000,
 	"net_worth_decisions": 100_000,
 
@@ -45,6 +47,8 @@ var backupCollectionRecordLimits = map[string]int{
 }
 
 var backupJSONTopLevelFields = map[string]string{
+	"recurring_transactions": "recurring_transactions",
+
 	"budget_revisions":    "budget_revisions",
 	"net_worth_decisions": "net_worth_decisions",
 
@@ -81,6 +85,8 @@ var backupJSONTopLevelFields = map[string]string{
 }
 
 var backupJSONStructFieldAliases = map[string]string{
+	"RecurringTransactions": "recurring_transactions",
+
 	"BudgetRevisions":   "budget_revisions",
 	"NetWorthDecisions": "net_worth_decisions",
 
@@ -295,6 +301,9 @@ func preflightBackupJSON(data []byte) (backupJSONEnvelope, error) {
 		}
 	} else if spending.present || spending.declaredRequestCount != nil {
 		return backupJSONEnvelope{}, invalidBackupJSON(errors.New("legacy backup cannot contain spending policy fields"))
+	}
+	if state, present := collectionStates["recurring_transactions"]; present && (state != backupAttachmentsArray || !hasBackupImportEvidence(envelope.version)) {
+		return backupJSONEnvelope{}, invalidBackupJSON(errors.New("invalid recurring transactions collection"))
 	}
 	// Every real 2.1 exporter emitted these nine collections, even when empty.
 	// Family/AI collections and logs were added later without a 2.1 version

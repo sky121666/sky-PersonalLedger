@@ -179,6 +179,7 @@ func writeAIProviderError(c *gin.Context, err error) {
 	case errors.Is(err, service.ErrAIProviderNotFound):
 		response.NotFound(c, err.Error())
 	case errors.Is(err, service.ErrAIProviderNameRequired),
+		errors.Is(err, service.ErrAIProviderKeyRequired),
 		errors.Is(err, service.ErrAIProviderBaseURLRequired),
 		errors.Is(err, service.ErrAIProviderBaseURLInvalid),
 		errors.Is(err, service.ErrAIProviderModelRequired),

@@ -78,8 +78,8 @@ func TestFinancialReportingMigrationAddsEmptyFactsWithoutRewritingHistory(t *tes
 	if !reflect.DeepEqual(before, snapshot()) {
 		t.Fatal("financial reporting migration changed legacy rows, columns, indexes or triggers")
 	}
-	if version, err := latestSchemaVersion(db); err != nil || version != 16 {
-		t.Fatalf("schema version = %d err=%v, want 16", version, err)
+	if version, err := latestSchemaVersion(db); err != nil || version != currentSchemaVersion {
+		t.Fatalf("schema version = %d err=%v, want %d", version, err, currentSchemaVersion)
 	}
 	if err := applySchemaMigrations(db); err != nil {
 		t.Fatalf("migration not idempotent: %v", err)

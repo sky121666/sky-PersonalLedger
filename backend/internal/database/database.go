@@ -185,6 +185,88 @@ var schemaMigrations = []versionedMigration{
 			return tx.AutoMigrate(&model.BudgetRevision{}, &model.NetWorthDecision{})
 		},
 	},
+	{
+		Version: 17,
+		Name:    "user_home_preset",
+		Apply:   migrateUserHomePreset,
+	},
+	{
+		Version: 18,
+		Name:    "inventory_restock_and_expiry_notifications",
+		Apply: func(tx *gorm.DB) error {
+			m := tx.Migrator()
+			if m.HasTable(&model.InventoryItem{}) && !m.HasColumn(&model.InventoryItem{}, "NeedRestock") {
+				if err := m.AddColumn(&model.InventoryItem{}, "NeedRestock"); err != nil {
+					return err
+				}
+			}
+			if m.HasTable(&model.NotificationSetting{}) && !m.HasColumn(&model.NotificationSetting{}, "NotifyInventoryExpiry") {
+				return m.AddColumn(&model.NotificationSetting{}, "NotifyInventoryExpiry")
+			}
+			return nil
+		},
+	},
+	{
+		Version: 19, Name: "inventory_barcode_quantity_and_opened_on",
+		Apply: func(tx *gorm.DB) error {
+			m := tx.Migrator()
+			for _, table := range []struct {
+				model  any
+				fields []string
+			}{
+				{&model.InventoryItem{}, []string{"Barcode"}},
+				{&model.InventoryBatch{}, []string{"Quantity", "Unit", "OpenedOn"}},
+			} {
+				if !m.HasTable(table.model) {
+					continue
+				}
+				for _, field := range table.fields {
+					if !m.HasColumn(table.model, field) {
+						if err := m.AddColumn(table.model, field); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			if m.HasTable(&model.InventoryItem{}) && !m.HasIndex(&model.InventoryItem{}, "Barcode") {
+				return m.CreateIndex(&model.InventoryItem{}, "Barcode")
+			}
+			return nil
+		},
+	},
+}
+
+// migrateUserHomePreset adds the per-user home preset to both new installs
+// (created with the constrained column by migration 1) and databases upgraded
+// from v16. The column is added narrowly so every existing row keeps its data
+// and receives the documented default (overview) without a full table rewrite.
+func migrateUserHomePreset(tx *gorm.DB) error {
+	if !tx.Migrator().HasTable(&model.User{}) {
+		return nil
+	}
+	if tx.Dialector.Name() == "sqlite" {
+		// GORM CreateConstraint would rebuild users, losing its indexes and
+		// triggers. SQLite supports an inline CHECK on an added column.
+		if tx.Migrator().HasColumn(&model.User{}, "HomePreset") {
+			return nil
+		}
+		return tx.Exec("ALTER TABLE users ADD COLUMN home_preset TEXT NOT NULL DEFAULT 'overview' " +
+			"CONSTRAINT `chk_users_home_preset` CHECK (home_preset IN ('overview','budget','transactions'))").Error
+	}
+	if !tx.Migrator().HasColumn(&model.User{}, "HomePreset") {
+		if err := tx.Migrator().AddColumn(&model.User{}, "HomePreset"); err != nil {
+			return err
+		}
+	}
+	// Apply the same value constraint that fresh installs get from the model
+	// tag, so upgraded databases reject out-of-vocabulary values as well.
+	const checkName = "chk_users_home_preset"
+	if !tx.Migrator().HasConstraint(&model.User{}, checkName) {
+		if err := tx.Migrator().CreateConstraint(&model.User{}, checkName); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type moneyColumnMigration struct {

@@ -111,6 +111,8 @@ func (s *BackupService) WithUploadService(uploadService *UploadService) *BackupS
 }
 
 type FullBackupData struct {
+	RecurringTransactions []model.RecurringTransaction `json:"recurring_transactions,omitempty"`
+
 	BudgetRevisions      []model.BudgetRevision      `json:"-"`
 	NetWorthDecisions    []model.NetWorthDecision    `json:"-"`
 	Inventory            *inventoryBackupData        `json:"-"`
@@ -208,6 +210,11 @@ func (s *BackupService) createBackupSnapshot(snapshot *gorm.DB, userID uint) (*F
 		return nil, err
 	}
 
+	var recurring []model.RecurringTransaction
+	if err := snapshot.Unscoped().Where("user_id = ?", userID).Find(&recurring).Error; err != nil {
+		return nil, err
+	}
+
 	var templates []model.QuickTemplate
 	if err := snapshot.Unscoped().Where("user_id = ?", userID).Find(&templates).Error; err != nil {
 		return nil, err
@@ -268,6 +275,8 @@ func (s *BackupService) createBackupSnapshot(snapshot *gorm.DB, userID uint) (*F
 		return nil, fmt.Errorf("backup attachments: %w", err)
 	}
 	backup := &FullBackupData{
+		RecurringTransactions: recurring,
+
 		RepaymentRequests:    repaymentRequests,
 		Version:              currentBackupVersion,
 		ExportedAt:           time.Now(),
@@ -501,6 +510,20 @@ func (s *BackupService) restoreBackupData(userID uint, data []byte, operation *r
 			}
 		}
 
+		for _, rule := range backup.RecurringTransactions {
+			rule.UserID = userID
+			active := rule.IsActive
+			if err := tx.Omit(clause.Associations).Create(&rule).Error; err != nil {
+				return err
+			}
+			// GORM applies default:true on insert even for an explicit false.
+			if !active {
+				if err := tx.Unscoped().Model(&rule).Where("user_id = ?", userID).UpdateColumn("is_active", false).Error; err != nil {
+					return err
+				}
+			}
+		}
+
 		for _, template := range backup.Templates {
 			template.UserID = userID
 			if err := tx.Omit(clause.Associations).Create(&template).Error; err != nil {
@@ -643,6 +666,7 @@ func (s *BackupService) clearUserData(userID uint) {
 	s.budgetRepo.DeleteAllByUserID(userID)
 	s.lendingRepo.DeleteAllByUserID(userID)
 	s.reminderRepo.DeleteAllByUserID(userID)
+	s.db.Unscoped().Where("user_id = ?", userID).Delete(&model.RecurringTransaction{})
 	s.templateRepo.DeleteAllByUserID(userID)
 	s.tagRepo.DeleteAllByUserID(userID)
 	s.db.Unscoped().Where("user_id = ?", userID).Delete(&model.FamilyMember{})
@@ -682,6 +706,9 @@ func (s *BackupService) clearUserDataTx(tx *gorm.DB, userID uint) error {
 		return err
 	}
 	if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.Reminder{}).Error; err != nil {
+		return err
+	}
+	if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.RecurringTransaction{}).Error; err != nil {
 		return err
 	}
 	if err := tx.Unscoped().Where("user_id = ?", userID).Delete(&model.QuickTemplate{}).Error; err != nil {

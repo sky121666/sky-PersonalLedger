@@ -68,9 +68,10 @@ func NewServices(repos *repository.Repositories, cfg *config.Config) *Services {
 		WithBudgetRepository(repos.Budget).
 		WithAccountRepository(repos.Account)
 
+	inventoryService := NewInventoryService(repos.Account.DB())
 	return &Services{
 		NetWorth:          NewNetWorthService(repos.Account.DB()),
-		Inventory:         NewInventoryService(repos.Account.DB()),
+		Inventory:         inventoryService,
 		Debt:              NewDebtService(repos.Account.DB()),
 		Auth:              NewAuthService(repos.User, repos.RefreshToken, repos.Category, repos.Account, jwtManager).WithUploadService(uploadService),
 		Account:           NewAccountService(repos.Account),
@@ -103,7 +104,7 @@ func NewServices(repos *repository.Repositories, cfg *config.Config) *Services {
 			repos.Lending,
 			budgetService,
 			repos.User,
-		),
+		).WithInventoryService(inventoryService),
 		Health: NewHealthService(repos.Account.DB(), cfg.Storage.UploadPath, cfg.Storage.BackupPath),
 	}
 }

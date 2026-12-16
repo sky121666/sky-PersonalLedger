@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -215,4 +216,79 @@ func newNotificationSchedulerTestSubject(t *testing.T) (*NotificationScheduler, 
 		repos.User,
 	)
 	return scheduler, repos, user.ID
+}
+
+func TestNotificationSchedulerInventoryExpiry(t *testing.T) {
+	scheduler, repos, u := newNotificationSchedulerTestSubject(t)
+	db := repos.Account.DB()
+	inventory := NewInventoryService(db)
+	scheduler.WithInventoryService(inventory)
+	item, req := inventorySeedItem(t, inventory, u)
+	batch := item.Batches[0]
+	expiry := time.Date(2026, 7, 13, 0, 0, 0, 0, time.Local)
+	now := expiry.AddDate(0, 0, -3).Add(19 * time.Hour)
+	scheduler.now = func() time.Time { return now }
+	var content string
+	scheduler.sendChannel = func(_ *model.NotificationSetting, _ uint, _ string, title, body string) error {
+		if title != "物品到期提醒" {
+			t.Fatalf("title=%s", title)
+		}
+		content = body
+		return nil
+	}
+	check := func(want string) {
+		t.Helper()
+		content = ""
+		result := scheduler.CheckAndNotify()
+		if result.Failed != 0 {
+			t.Fatalf("run=%+v", result)
+		}
+		if want == "" {
+			if result.Attempted != 0 {
+				t.Fatalf("unexpected %s", content)
+			}
+			return
+		}
+		if result.Sent != 1 {
+			t.Fatalf("want %s run=%+v", want, result)
+		}
+		for _, part := range []string{req.Name, req.Spec, batch.Location, batch.ExpiresOn, want} {
+			if !strings.Contains(content, part) {
+				t.Fatalf("%q missing %q", content, part)
+			}
+		}
+	}
+	update := func(row any, column string, value any) {
+		t.Helper()
+		if err := db.Model(row).Update(column, value).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	batch.ExpiresOn = expiry.Format(time.DateOnly)
+	update(&batch, "expires_on", batch.ExpiresOn)
+	update(&batch, "status", "none")
+	check("")
+	update(&batch, "status", "have")
+	update(item, "archived", true)
+	check("")
+	update(item, "archived", false)
+	setting, err := repos.Notification.GetByUserID(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	update(setting, "notify_inventory_expiry", false)
+	check("")
+	update(setting, "notify_inventory_expiry", true)
+	for _, step := range []struct {
+		offset int
+		status string
+	}{{-3, "3 天后到期"}, {-2, ""}, {0, "今天到期"}, {1, "已过期 1 天"}, {2, ""}} {
+		now = expiry.AddDate(0, 0, step.offset).Add(19 * time.Hour)
+		check(step.status)
+		check("")
+	}
+	batch.ExpiresOn = now.AddDate(0, 0, 3).Format(time.DateOnly)
+	update(&batch, "expires_on", batch.ExpiresOn)
+	check("3 天后到期")
+	check("")
 }

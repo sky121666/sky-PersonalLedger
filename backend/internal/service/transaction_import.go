@@ -23,12 +23,14 @@ import (
 )
 
 var (
+	ErrTransactionImportAccount     = errors.New("active import account required")
 	ErrTransactionImportFormat      = errors.New("invalid transaction import format")
 	ErrTransactionImportTooLarge    = errors.New("transaction import file is too large")
 	ErrTransactionImportRowsLimit   = errors.New("transaction import row limit exceeded")
 	ErrTransactionImportNotFound    = errors.New("transaction import session not found")
 	ErrTransactionImportExpired     = errors.New("transaction import session expired")
 	ErrTransactionImportInvalidRows = errors.New("transaction import contains invalid rows")
+	ErrTransactionImportChanged     = errors.New("本批次中有交易已修改，已保留全部记录，请先核对明细")
 	ErrTransactionImportState       = errors.New("transaction import state conflict")
 )
 
@@ -83,6 +85,8 @@ type TransactionImportPreview struct {
 	ValidRows      int                    `json:"valid_rows"`
 	InvalidRows    int                    `json:"invalid_rows"`
 	DuplicateRows  int                    `json:"duplicate_rows"`
+	LinkedRows     int                    `json:"linked_rows,omitempty"`
+	SkippedRows    int                    `json:"skipped_rows,omitempty"`
 	CreatedRows    int                    `json:"created_rows"`
 	RolledBackRows int                    `json:"rolled_back_rows"`
 	Rows           []TransactionImportRow `json:"rows"`
@@ -97,6 +101,11 @@ type transactionImportCandidate struct {
 	Row         int
 	Input       TransactionImportInput
 	ParseErrors []string
+	Warnings    []string `json:",omitempty"`
+	Party       string   `json:",omitempty"`
+	OrderHash   string   `json:",omitempty"`
+	SummaryOnly bool     `json:",omitempty"`
+	Channel     bool     `json:",omitempty"`
 }
 
 type validatedTransactionImportRow struct {
@@ -106,27 +115,32 @@ type validatedTransactionImportRow struct {
 }
 
 type transactionImportSession struct {
-	ID             string
-	UserID         uint
-	Filename       string
-	Format         string
-	FileDigest     string
-	Status         string
-	Candidates     []transactionImportCandidate
-	Rows           []validatedTransactionImportRow
-	CreatedIDs     []string
-	RolledBackRows int
-	CreatedAt      time.Time
-	ExpiresAt      time.Time
-	CommittedAt    *time.Time
-	RolledBackAt   *time.Time
+	ID                      string
+	UserID                  uint
+	Filename                string
+	Format                  string
+	FileDigest              string
+	Status                  string
+	Candidates              []transactionImportCandidate
+	Rows                    []validatedTransactionImportRow
+	CreatedIDs              []string
+	CreatedVersions         []string
+	LinkedRows, SkippedRows int
+	RolledBackRows          int
+	CreatedAt               time.Time
+	ExpiresAt               time.Time
+	CommittedAt             *time.Time
+	RolledBackAt            *time.Time
 }
 
 type transactionImportPayload struct {
-	Candidates     []transactionImportCandidate    `json:"candidates"`
-	Rows           []validatedTransactionImportRow `json:"rows"`
-	CreatedIDs     []string                        `json:"created_ids"`
-	RolledBackRows int                             `json:"rolled_back_rows"`
+	Candidates      []transactionImportCandidate    `json:"candidates"`
+	Rows            []validatedTransactionImportRow `json:"rows"`
+	CreatedIDs      []string                        `json:"created_ids"`
+	CreatedVersions []string                        `json:"created_versions,omitempty"`
+	LinkedRows      int                             `json:"linked_rows,omitempty"`
+	SkippedRows     int                             `json:"skipped_rows,omitempty"`
+	RolledBackRows  int                             `json:"rolled_back_rows"`
 }
 
 type TransactionImportService struct {
@@ -138,7 +152,7 @@ func NewTransactionImportService(transactions *TransactionService) *TransactionI
 	return &TransactionImportService{transactions: transactions}
 }
 
-func (s *TransactionImportService) Preview(userID uint, filename string, reader io.Reader) (*TransactionImportPreview, error) {
+func (s *TransactionImportService) Preview(userID uint, filename string, reader io.Reader, accountID ...string) (*TransactionImportPreview, error) {
 	if userID == 0 || reader == nil {
 		return nil, ErrTransactionImportFormat
 	}
@@ -149,6 +163,14 @@ func (s *TransactionImportService) Preview(userID uint, filename string, reader 
 	format, candidates, err := parseTransactionImportFile(filename, data)
 	if err != nil {
 		return nil, err
+	}
+	if format == "wechat" || format == "alipay" {
+		if len(accountID) != 1 || strings.TrimSpace(accountID[0]) == "" {
+			return nil, ErrTransactionImportAccount
+		}
+		for i := range candidates {
+			candidates[i].Input.AccountID = strings.TrimSpace(accountID[0])
+		}
 	}
 	digestBytes := sha256.Sum256(data)
 	now := time.Now()
@@ -198,35 +220,65 @@ func (s *TransactionImportService) Validate(userID uint, sessionID string) (*Tra
 }
 
 func (s *TransactionImportService) Commit(userID uint, sessionID string) (*TransactionImportPreview, error) {
+	return s.commit(userID, sessionID, nil)
+}
+
+func (s *TransactionImportService) commit(userID uint, sessionID string, input *TransactionImportReconciliationRequest) (*TransactionImportPreview, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	session, err := s.sessionForUser(userID, sessionID)
-	if err != nil {
-		return nil, err
-	}
-	if session.Status == "committed" || session.Status == "rolled_back" {
-		return nil, ErrTransactionImportState
-	}
-	rows, err := s.validateCandidates(userID, session.FileDigest, session.Candidates)
-	if err != nil {
-		return nil, err
-	}
-	session.Rows = rows
-	if countInvalidImportRows(rows) > 0 {
-		session.Status = "validated"
-		session.ExpiresAt = time.Now().Add(transactionImportPreviewTTL)
-		if err := s.persistSessionState(session, []string{"previewed", "validated"}); err != nil {
-			return nil, err
+	var session *transactionImportSession
+	var invalid bool
+	err := financeWriteTransaction(s.transactions.txRepo.DB(), func(txdb *gorm.DB) error {
+		if userID == 0 {
+			return ErrTransactionImportNotFound
 		}
-		return buildTransactionImportPreview(session), ErrTransactionImportInvalidRows
-	}
-
-	createdIDs := make([]string, 0, len(rows))
-	now := time.Now()
-	err = financeWriteTransaction(s.transactions.txRepo.DB(), func(txdb *gorm.DB) error {
 		if err := lockDebtUserTx(txdb, userID); err != nil {
 			return err
 		}
+		var err error
+		session, err = importSessionForUser(financeQueryForUpdate(txdb), userID, sessionID)
+		if err != nil {
+			return err
+		}
+		if session.Status != "previewed" && session.Status != "validated" {
+			return ErrTransactionImportState
+		}
+		if input != nil && !session.isBill() {
+			return ErrTransactionImportState
+		}
+		if session.isBill() && len(session.Candidates) > 0 {
+			var account model.Account
+			err := financeQueryForUpdate(txdb).Select("id").Where("user_id = ? AND id = ? AND is_archived = ?", userID, session.Candidates[0].Input.AccountID, false).First(&account).Error
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrTransactionImportAccount
+			}
+			if err != nil {
+				return err
+			}
+		}
+		rows, err := validateImportRows(txdb, userID, session.FileDigest, session.Candidates)
+		if err != nil {
+			return err
+		}
+		session.Rows = rows
+		if countInvalidImportRows(rows) > 0 {
+			invalid = true
+			session.Status = "validated"
+			session.ExpiresAt = time.Now().Add(transactionImportPreviewTTL)
+			return s.persistSessionStateWithDB(txdb, session, []string{"previewed", "validated"})
+		}
+		var choices map[int]TransactionImportDecision
+		if session.isBill() {
+			review, err := buildBillReview(txdb, session, true)
+			if err != nil {
+				return err
+			}
+			choices, err = review.decide(input)
+			if err != nil {
+				return err
+			}
+		}
+		now := time.Now()
 		claimed := txdb.Model(&model.TransactionImportBatch{}).
 			Where("id = ? AND user_id = ? AND status IN ? AND expires_at > ?", session.ID, userID, []string{"previewed", "validated"}, now).
 			Updates(map[string]interface{}{"status": "committing", "updated_at": now})
@@ -236,8 +288,27 @@ func (s *TransactionImportService) Commit(userID uint, sessionID string) (*Trans
 		if claimed.RowsAffected != 1 {
 			return ErrTransactionImportState
 		}
+		createdIDs := make([]string, 0, len(rows))
+		createdVersions := make([]string, 0, len(rows))
 		for _, row := range rows {
 			if row.Preview.Duplicate {
+				continue
+			}
+			choice := choices[row.Preview.Row]
+			switch choice.Action {
+			case "skip":
+				session.SkippedRows++
+				continue
+			case "link":
+				result := txdb.Model(&model.Transaction{}).Where("user_id = ? AND id = ? AND import_fingerprint IS NULL", userID, choice.TransactionID).
+					UpdateColumns(map[string]any{"import_fingerprint": row.Fingerprint, "updated_at": choice.linkTime})
+				if result.Error != nil {
+					return result.Error
+				}
+				if result.RowsAffected != 1 {
+					return ErrTransactionImportState
+				}
+				session.LinkedRows++
 				continue
 			}
 			request := row.Request
@@ -248,17 +319,21 @@ func (s *TransactionImportService) Commit(userID uint, sessionID string) (*Trans
 				return err
 			}
 			createdIDs = append(createdIDs, transaction.ID)
+			createdVersions = append(createdVersions, TransactionEditVersion(transaction))
 		}
 		committedAt := time.Now()
 		session.CreatedIDs = createdIDs
+		session.CreatedVersions = createdVersions
 		session.Status = "committed"
 		session.CommittedAt = &committedAt
 		session.ExpiresAt = committedAt.Add(transactionImportRollbackTTL)
 		return s.persistSessionStateWithDB(txdb, session, []string{"committing"})
 	})
 	if err != nil {
-		session.Status = "validated"
 		return nil, err
+	}
+	if invalid {
+		return buildTransactionImportPreview(session), ErrTransactionImportInvalidRows
 	}
 	return buildTransactionImportPreview(session), nil
 }
@@ -288,13 +363,27 @@ func (s *TransactionImportService) Rollback(userID uint, sessionID string) (*Tra
 		if claimed.RowsAffected != 1 {
 			return ErrTransactionImportState
 		}
+		if session.CreatedVersions != nil && len(session.CreatedVersions) != len(session.CreatedIDs) {
+			return ErrTransactionImportState
+		}
 		for index := len(session.CreatedIDs) - 1; index >= 0; index-- {
-			transaction, err := s.transactions.txRepo.GetByIDForUserWithDB(txdb, session.CreatedIDs[index], userID)
+			transaction, err := s.transactions.txRepo.GetByIDForUserWithDB(financeQueryForUpdate(txdb), session.CreatedIDs[index], userID)
 			if err != nil {
 				return ErrTransactionImportState
 			}
 			if transaction.Source != "import" || transaction.ImportFingerprint == nil {
 				return ErrTransactionImportState
+			}
+			// Compare while holding the transaction lock, including for debt
+			// reversals. A conflict rolls back all prior deletions in this batch.
+			if session.CreatedVersions != nil {
+				if session.CreatedVersions[index] != TransactionEditVersion(transaction) {
+					return ErrTransactionImportChanged
+				}
+			} else if session.CommittedAt == nil || transaction.UpdatedAt.After(*session.CommittedAt) {
+				// Older batches have no stored revision. Keep their original
+				// rollback window but refuse rows changed after the import.
+				return ErrTransactionImportChanged
 			}
 			if transaction.DebtOperationID != nil {
 				var operation model.DebtOperation
@@ -402,42 +491,78 @@ func (s *TransactionImportService) ListRecent(userID uint, limit int) ([]Transac
 func (s *TransactionImportService) validateCandidates(userID uint, fileDigest string, candidates []transactionImportCandidate) ([]validatedTransactionImportRow, error) {
 	var rows []validatedTransactionImportRow
 	err := s.transactions.txRepo.DB().Transaction(func(txdb *gorm.DB) error {
-		accounts, accountNames, err := importAccountLookups(txdb, userID)
+		var err error
+		rows, err = validateImportRows(txdb, userID, fileDigest, candidates)
 		if err != nil {
 			return err
 		}
-		categories, categoryNames, err := importCategoryLookups(txdb, userID)
-		if err != nil {
-			return err
-		}
-		members, err := importMemberLookup(txdb, userID)
-		if err != nil {
-			return err
-		}
-
-		rows = make([]validatedTransactionImportRow, 0, len(candidates))
-		fingerprints := make([]string, 0, len(candidates))
-		for _, candidate := range candidates {
-			row := validateTransactionImportCandidate(candidate, accounts, accountNames, categories, categoryNames, members)
-			fingerprintBytes := sha256.Sum256([]byte(fileDigest + ":" + strconv.Itoa(candidate.Row)))
-			row.Fingerprint = hex.EncodeToString(fingerprintBytes[:])
-			fingerprints = append(fingerprints, row.Fingerprint)
-			rows = append(rows, row)
-		}
-
-		existing, err := existingImportFingerprints(txdb, userID, fingerprints)
-		if err != nil {
-			return err
-		}
-		for index := range rows {
-			if _, duplicate := existing[rows[index].Fingerprint]; duplicate {
-				rows[index].Preview.Duplicate = true
-				rows[index].Preview.Warnings = append(rows[index].Preview.Warnings, "该文件中的这一行已经导入，将自动跳过")
-			}
+		if len(candidates) > 0 && candidates[0].Channel {
+			return warnManualBillMatches(txdb, userID, rows)
 		}
 		return nil
 	})
 	return rows, err
+}
+
+func validateImportRows(txdb *gorm.DB, userID uint, fileDigest string, candidates []transactionImportCandidate) ([]validatedTransactionImportRow, error) {
+	accounts, accountNames, err := importAccountLookups(txdb, userID)
+	if err != nil {
+		return nil, err
+	}
+	if len(candidates) > 0 && candidates[0].Channel {
+		if account, ok := accounts[candidates[0].Input.AccountID]; !ok || account.IsArchived {
+			return nil, ErrTransactionImportAccount
+		}
+	}
+	categories, categoryNames, err := importCategoryLookups(txdb, userID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := importMemberLookup(txdb, userID)
+	if err != nil {
+		return nil, err
+	}
+
+	rows := make([]validatedTransactionImportRow, 0, len(candidates))
+	fingerprints := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		row := validateTransactionImportCandidate(candidate, accounts, accountNames, categories, categoryNames, members)
+		fingerprintBytes := sha256.Sum256([]byte(fileDigest + ":" + strconv.Itoa(candidate.Row)))
+		row.Fingerprint = hex.EncodeToString(fingerprintBytes[:])
+		if candidate.OrderHash != "" {
+			row.Fingerprint = candidate.OrderHash
+		}
+		row.Preview.Warnings = append(row.Preview.Warnings, candidate.Warnings...)
+		fingerprints = append(fingerprints, row.Fingerprint)
+		rows = append(rows, row)
+	}
+
+	existing, err := existingImportFingerprints(txdb, userID, fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]int)
+	for index := range rows {
+		if candidates[index].OrderHash != "" {
+			if prior, ok := seen[rows[index].Fingerprint]; ok {
+				a, b := rows[prior].Request, rows[index].Request
+				if a.Amount != b.Amount || a.Type != b.Type || a.TransactionDate != b.TransactionDate {
+					rows[index].Preview.Valid = false
+					rows[index].Preview.Errors = append(rows[index].Preview.Errors, "同一交易单号的时间、金额或方向冲突")
+				} else {
+					rows[index].Preview.Duplicate = true
+					rows[index].Preview.Warnings = append(rows[index].Preview.Warnings, "文件内交易单号重复，将自动跳过")
+				}
+				continue
+			}
+			seen[rows[index].Fingerprint] = index
+		}
+		if _, duplicate := existing[rows[index].Fingerprint]; duplicate {
+			rows[index].Preview.Duplicate = true
+			rows[index].Preview.Warnings = append(rows[index].Preview.Warnings, "该文件中的这一行已经导入，将自动跳过")
+		}
+	}
+	return rows, nil
 }
 
 func validateTransactionImportCandidate(
@@ -449,6 +574,9 @@ func validateTransactionImportCandidate(
 	members map[string]struct{},
 ) validatedTransactionImportRow {
 	input := candidate.Input
+	if candidate.SummaryOnly {
+		return validatedTransactionImportRow{Preview: TransactionImportRow{Row: candidate.Row, Account: accounts[input.AccountID].Name, Errors: candidate.ParseErrors}}
+	}
 	input.Type = normalizeImportedTransactionType(input.Type)
 	input.AccountID = strings.TrimSpace(input.AccountID)
 	input.ToAccountID = strings.TrimSpace(input.ToAccountID)
@@ -666,7 +794,23 @@ func parseTransactionImportFile(filename string, data []byte) (string, []transac
 		candidates, err := parseTransactionImportJSON(trimmed)
 		return "json", candidates, err
 	}
+	if extension == ".xlsx" {
+		return parseBillWorkbook(data)
+	}
 	if extension == ".csv" || extension == "" {
+		// A generic export may contain a bill header inside a quoted remark.
+		first, _, _ := bytes.Cut(data, []byte("\n"))
+		if len(first) <= 8192 {
+			headerReader := csv.NewReader(bytes.NewReader(first))
+			headerReader.TrimLeadingSpace = true
+			if _, err := readImportCSVHeader(headerReader); err == nil {
+				rows, err := parseTransactionImportCSV(data)
+				return "csv", rows, err
+			}
+		}
+		if format, rows, err := parseBillCSV(data); format != "" || err != nil {
+			return format, rows, err
+		}
 		candidates, err := parseTransactionImportCSV(data)
 		return "csv", candidates, err
 	}
@@ -701,10 +845,7 @@ func parseTransactionImportJSON(data []byte) ([]transactionImportCandidate, erro
 	return candidates, nil
 }
 
-func parseTransactionImportCSV(data []byte) ([]transactionImportCandidate, error) {
-	reader := csv.NewReader(bytes.NewReader(data))
-	reader.FieldsPerRecord = -1
-	reader.TrimLeadingSpace = true
+func readImportCSVHeader(reader *csv.Reader) (map[string]int, error) {
 	header, err := reader.Read()
 	if err != nil {
 		return nil, ErrTransactionImportFormat
@@ -726,6 +867,17 @@ func parseTransactionImportCSV(data []byte) ([]transactionImportCandidate, error
 		}
 	}
 
+	return columns, nil
+}
+
+func parseTransactionImportCSV(data []byte) ([]transactionImportCandidate, error) {
+	reader := csv.NewReader(bytes.NewReader(data))
+	reader.FieldsPerRecord = -1
+	reader.TrimLeadingSpace = true
+	columns, err := readImportCSVHeader(reader)
+	if err != nil {
+		return nil, err
+	}
 	candidates := make([]transactionImportCandidate, 0)
 	for rowNumber := 2; ; rowNumber++ {
 		record, err := reader.Read()
@@ -823,7 +975,7 @@ func countInvalidImportRows(rows []validatedTransactionImportRow) int {
 func buildTransactionImportPreview(session *transactionImportSession) *TransactionImportPreview {
 	preview := &TransactionImportPreview{
 		ID: session.ID, Filename: session.Filename, Format: session.Format, Status: session.Status,
-		TotalRows: len(session.Rows), CreatedRows: len(session.CreatedIDs), RolledBackRows: session.RolledBackRows,
+		TotalRows: len(session.Rows), CreatedRows: len(session.CreatedIDs), RolledBackRows: session.RolledBackRows, LinkedRows: session.LinkedRows, SkippedRows: session.SkippedRows,
 		CreatedAt: session.CreatedAt, ExpiresAt: session.ExpiresAt,
 		CommittedAt: session.CommittedAt, RolledBackAt: session.RolledBackAt,
 	}
@@ -896,12 +1048,16 @@ func (s *TransactionImportService) storeSession(session *transactionImportSessio
 }
 
 func (s *TransactionImportService) sessionForUser(userID uint, sessionID string) (*transactionImportSession, error) {
+	return importSessionForUser(s.transactions.txRepo.DB(), userID, sessionID)
+}
+
+func importSessionForUser(db *gorm.DB, userID uint, sessionID string) (*transactionImportSession, error) {
 	id := strings.TrimSpace(sessionID)
 	if userID == 0 || id == "" {
 		return nil, ErrTransactionImportNotFound
 	}
 	var batch model.TransactionImportBatch
-	err := s.transactions.txRepo.DB().Where("id = ? AND user_id = ?", id, userID).First(&batch).Error
+	err := db.Where("id = ? AND user_id = ?", id, userID).First(&batch).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrTransactionImportNotFound
 	}
@@ -993,7 +1149,7 @@ func transactionImportSessionFromBatch(batch *model.TransactionImportBatch) (*tr
 	return &transactionImportSession{
 		ID: batch.ID, UserID: batch.UserID, Filename: batch.Filename, Format: batch.Format,
 		FileDigest: batch.FileDigest, Status: batch.Status, Candidates: payload.Candidates,
-		Rows: payload.Rows, CreatedIDs: payload.CreatedIDs, RolledBackRows: payload.RolledBackRows,
+		Rows: payload.Rows, CreatedIDs: payload.CreatedIDs, CreatedVersions: payload.CreatedVersions, RolledBackRows: payload.RolledBackRows, LinkedRows: payload.LinkedRows, SkippedRows: payload.SkippedRows,
 		CreatedAt: batch.CreatedAt, ExpiresAt: batch.ExpiresAt,
 		CommittedAt: batch.CommittedAt, RolledBackAt: batch.RolledBackAt,
 	}, nil
@@ -1002,7 +1158,7 @@ func transactionImportSessionFromBatch(batch *model.TransactionImportBatch) (*tr
 func encodeTransactionImportPayload(session *transactionImportSession) ([]byte, error) {
 	return json.Marshal(transactionImportPayload{
 		Candidates: session.Candidates, Rows: session.Rows,
-		CreatedIDs: session.CreatedIDs, RolledBackRows: session.RolledBackRows,
+		CreatedIDs: session.CreatedIDs, CreatedVersions: session.CreatedVersions, RolledBackRows: session.RolledBackRows, LinkedRows: session.LinkedRows, SkippedRows: session.SkippedRows,
 	})
 }
 
@@ -1032,4 +1188,63 @@ func uniqueStringsInOrder(values []string) []string {
 		result = append(result, value)
 	}
 	return result
+}
+
+// A nearby manual entry is only a review hint. Two equal payments can both be real.
+func warnManualBillMatches(db *gorm.DB, userID uint, rows []validatedTransactionImportRow) error {
+	type match struct {
+		date, kind string
+		cents      int64
+	}
+	matches := map[match]bool{}
+	var first, last time.Time
+	for _, r := range rows {
+		if !r.Preview.Valid || r.Preview.Duplicate {
+			continue
+		}
+		date, _ := parseTransactionDate(r.Request.TransactionDate)
+		day := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
+		if first.IsZero() || day.Before(first) {
+			first = day
+		}
+		if day.After(last) {
+			last = day
+		}
+		matches[match{day.Format(time.DateOnly), r.Request.Type, r.Request.Amount.Cents()}] = false
+	}
+	if len(matches) == 0 {
+		return nil
+	}
+	cursor, err := db.Model(&model.Transaction{}).Select("transaction_date,type,amount_cents").Where("user_id = ? AND source = ? AND transaction_date >= ? AND transaction_date < ?", userID, "manual", first, last.AddDate(0, 0, 1)).Rows()
+	if err != nil {
+		return err
+	}
+	defer cursor.Close()
+	for cursor.Next() {
+		var date time.Time
+		var kind string
+		var cents int64
+		if err := cursor.Scan(&date, &kind, &cents); err != nil {
+			return err
+		}
+		for delta := -1; delta <= 1; delta++ {
+			key := match{date.In(time.Local).Format(time.DateOnly), kind, cents + int64(delta)}
+			if _, ok := matches[key]; ok {
+				matches[key] = true
+			}
+		}
+	}
+	if err := cursor.Err(); err != nil {
+		return err
+	}
+	for i, r := range rows {
+		if !r.Preview.Valid || r.Preview.Duplicate {
+			continue
+		}
+		date, _ := parseTransactionDate(r.Request.TransactionDate)
+		if matches[match{date.Format(time.DateOnly), r.Request.Type, r.Request.Amount.Cents()}] {
+			rows[i].Preview.Warnings = append(rows[i].Preview.Warnings, "同日已有同方向手记，金额相差不超过 1 分，请核对")
+		}
+	}
+	return nil
 }

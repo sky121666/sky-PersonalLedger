@@ -12,12 +12,13 @@ import (
 // Delivery identity, endpoints, credentials, and channel switches are
 // target-instance state and must never be rebound by a restore.
 type NotificationSettingsBackup struct {
-	NotifyPaymentDue   bool `json:"notify_payment_due"`
-	NotifyBudgetAlert  bool `json:"notify_budget_alert"`
-	NotifyLendingDue   bool `json:"notify_lending_due"`
-	NotifyLogin        bool `json:"notify_login"`
-	NotifyAnnualReport bool `json:"notify_annual_report"`
-	AdvanceDays        int  `json:"advance_days"`
+	NotifyPaymentDue      bool  `json:"notify_payment_due"`
+	NotifyBudgetAlert     bool  `json:"notify_budget_alert"`
+	NotifyInventoryExpiry *bool `json:"notify_inventory_expiry,omitempty"`
+	NotifyLendingDue      bool  `json:"notify_lending_due"`
+	NotifyLogin           bool  `json:"notify_login"`
+	NotifyAnnualReport    bool  `json:"notify_annual_report"`
+	AdvanceDays           int   `json:"advance_days"`
 }
 
 func newNotificationSettingsBackup(setting *model.NotificationSetting) *NotificationSettingsBackup {
@@ -25,12 +26,13 @@ func newNotificationSettingsBackup(setting *model.NotificationSetting) *Notifica
 		return nil
 	}
 	return &NotificationSettingsBackup{
-		NotifyPaymentDue:   setting.NotifyPaymentDue,
-		NotifyBudgetAlert:  setting.NotifyBudgetAlert,
-		NotifyLendingDue:   setting.NotifyLendingDue,
-		NotifyLogin:        setting.NotifyLogin,
-		NotifyAnnualReport: setting.NotifyAnnualReport,
-		AdvanceDays:        setting.AdvanceDays,
+		NotifyPaymentDue:      setting.NotifyPaymentDue,
+		NotifyBudgetAlert:     setting.NotifyBudgetAlert,
+		NotifyLendingDue:      setting.NotifyLendingDue,
+		NotifyInventoryExpiry: new(setting.NotifyInventoryExpiry),
+		NotifyLogin:           setting.NotifyLogin,
+		NotifyAnnualReport:    setting.NotifyAnnualReport,
+		AdvanceDays:           setting.AdvanceDays,
 	}
 }
 
@@ -60,6 +62,9 @@ func restoreNotificationSettingsTx(tx *gorm.DB, userID uint, backup *Notificatio
 		"notify_annual_report": backup.NotifyAnnualReport,
 		"advance_days":         backup.AdvanceDays,
 	}
+	if backup.NotifyInventoryExpiry != nil {
+		preferences["notify_inventory_expiry"] = *backup.NotifyInventoryExpiry
+	}
 	if err == nil {
 		return tx.Model(&existing).Updates(preferences).Error
 	}
@@ -67,13 +72,14 @@ func restoreNotificationSettingsTx(tx *gorm.DB, userID uint, backup *Notificatio
 	// No target delivery identity exists. Create a disabled local row carrying
 	// only the portable reminder preferences.
 	created := model.NotificationSetting{
-		UserID:             userID,
-		NotifyPaymentDue:   backup.NotifyPaymentDue,
-		NotifyBudgetAlert:  backup.NotifyBudgetAlert,
-		NotifyLendingDue:   backup.NotifyLendingDue,
-		NotifyLogin:        backup.NotifyLogin,
-		NotifyAnnualReport: backup.NotifyAnnualReport,
-		AdvanceDays:        backup.AdvanceDays,
+		UserID:                userID,
+		NotifyInventoryExpiry: true,
+		NotifyPaymentDue:      backup.NotifyPaymentDue,
+		NotifyBudgetAlert:     backup.NotifyBudgetAlert,
+		NotifyLendingDue:      backup.NotifyLendingDue,
+		NotifyLogin:           backup.NotifyLogin,
+		NotifyAnnualReport:    backup.NotifyAnnualReport,
+		AdvanceDays:           backup.AdvanceDays,
 	}
 	if err := tx.Create(&created).Error; err != nil {
 		return err

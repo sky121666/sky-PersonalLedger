@@ -313,7 +313,7 @@ func assertPortableNotificationBackupJSON(t *testing.T, data []byte) {
 	}
 	allowed := map[string]bool{
 		"notify_payment_due": true, "notify_budget_alert": true, "notify_lending_due": true,
-		"notify_login": true, "notify_annual_report": true, "advance_days": true,
+		"notify_inventory_expiry": true, "notify_login": true, "notify_annual_report": true, "advance_days": true,
 	}
 	for field := range fields {
 		if !allowed[field] {
@@ -1242,6 +1242,40 @@ func assertNoAttachmentRestoreArtifacts(t *testing.T, uploadPath string) {
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".restore-") {
 			t.Fatalf("restore staging artifact remains: %s", entry.Name())
+		}
+	}
+}
+
+func TestInventoryExpiryPreferenceBackupAndLegacyDefaults(t *testing.T) {
+	db, _, backup, u := inventoryFixture(t)
+	repos := repository.NewRepositories(db)
+	service := NewNotificationService(repos.Notification, repos.User)
+	for _, flag := range []*bool{new(false), nil} {
+		setting, err := service.Update(u, NotificationSettingRequest{NotifyInventoryExpiry: flag})
+		if err != nil || setting.NotifyInventoryExpiry {
+			t.Fatalf("disabled preference=%+v err=%v", setting, err)
+		}
+	}
+	saved, err := backup.CreateBackup(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, _, restore, user := inventoryFixture(t)
+	for _, step := range []struct{ legacy, fresh, want bool }{{false, true, false}, {true, false, false}, {true, true, true}} {
+		if step.legacy {
+			saved.NotificationSettings.NotifyInventoryExpiry = nil
+		}
+		if step.fresh {
+			if err := target.Where("user_id = ?", user).Delete(&model.NotificationSetting{}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := restore.RestoreBackup(user, writeBackupFile(t, saved)); err != nil {
+			t.Fatal(err)
+		}
+		var got model.NotificationSetting
+		if err := target.First(&got, "user_id = ?", user).Error; err != nil || got.NotifyInventoryExpiry != step.want {
+			t.Fatalf("step=%+v expiry=%v err=%v", step, got.NotifyInventoryExpiry, err)
 		}
 	}
 }

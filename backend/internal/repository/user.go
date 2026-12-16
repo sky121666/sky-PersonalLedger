@@ -67,6 +67,13 @@ func (r *UserRepository) UpdateProfile(user *model.User) error {
 	})
 }
 
+// UpdateHomePreset writes only the home preset column. Other profile fields,
+// credentials and login state stay untouched even if the caller holds a stale
+// User value, and symmetric behaviour keeps repeat saves idempotent.
+func (r *UserRepository) UpdateHomePreset(id uint, preset string) error {
+	return r.updateColumns(id, map[string]any{"home_preset": preset})
+}
+
 func (r *UserRepository) UpdatePasswordHash(id uint, hash string) error {
 	return r.updateColumns(id, map[string]any{"password_hash": hash})
 }

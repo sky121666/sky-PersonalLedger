@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -140,6 +141,14 @@ func TestInventoryBackupRemapsOwnerAndRejectsMalformedGraphAtomically(t *testing
 	}
 	old, _ := target.List(targetUser.ID)
 	cases := map[string]func(map[string]any){
+		"invalid barcode": func(v map[string]any) {
+			v["inventory_items"].([]any)[0].(map[string]any)["barcode"] = strings.Repeat("x", 65)
+		},
+		"invalid quantity": func(v map[string]any) { v["inventory_batches"].([]any)[0].(map[string]any)["quantity"] = 1.001 },
+		"invalid unit": func(v map[string]any) {
+			v["inventory_batches"].([]any)[0].(map[string]any)["unit"] = strings.Repeat("盒", 21)
+		},
+		"invalid opened date":  func(v map[string]any) { v["inventory_batches"].([]any)[0].(map[string]any)["opened_on"] = "2025-02-29" },
 		"cross owner category": func(v map[string]any) { v["inventory_categories"].([]any)[0].(map[string]any)["user_id"] = 999 },
 		"missing batch item": func(v map[string]any) {
 			v["inventory_batches"].([]any)[0].(map[string]any)["item_id"] = "00000000-0000-0000-0000-000000000001"
@@ -371,5 +380,127 @@ func TestInventoryDeletedCategoryBackupAndRetry(t *testing.T) {
 	req.RequestID = "new-category"
 	if _, err := s.CreateCategory(u, req); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestInventoryRestockTransitionsAndRetry(t *testing.T) {
+	_, s, backup, u := inventoryFixture(t)
+	if _, err := s.Initialize(u); err != nil {
+		t.Fatal(err)
+	}
+	input := InventoryItemInput{Name: "牛奶", NeedRestock: new(true)}
+	item, err := s.CreateItem(u, CreateInventoryItemRequest{InventoryItemInput: input, Batch: InventoryBatchInput{Status: "low"}, RequestID: "milk"})
+	if err != nil || !item.NeedRestock {
+		t.Fatalf("create=%+v err=%v", item, err)
+	}
+	low := item.Batches[0]
+	saved, err := backup.CreateBackup(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := CreateInventoryBatchRequest{InventoryBatchInput: InventoryBatchInput{Status: "have"}, RequestID: "buy"}
+	item, err = s.AddBatch(u, item.ID, add)
+	if err != nil || item.NeedRestock || item.Version != 2 {
+		t.Fatalf("add=%+v err=%v", item, err)
+	}
+	for _, flag := range []*bool{new(true), nil, new(false), new(true)} {
+		input.NeedRestock = flag
+		item, err = s.UpdateItem(u, item.ID, UpdateInventoryItemRequest{InventoryItemInput: input, Version: item.Version})
+		if err != nil || item.NeedRestock != (flag == nil || *flag) {
+			t.Fatalf("update=%+v err=%v", item, err)
+		}
+	}
+	item, err = s.AddBatch(u, item.ID, add)
+	if err != nil || !item.NeedRestock || item.Version != 6 || len(item.Batches) != 2 {
+		t.Fatalf("retry=%+v err=%v", item, err)
+	}
+	item, err = s.UpdateBatch(u, item.ID, low.ID, UpdateInventoryBatchRequest{InventoryBatchInput: add.InventoryBatchInput, Version: low.Version})
+	if err != nil || item.NeedRestock || item.Version != 7 {
+		t.Fatalf("restock=%+v err=%v", item, err)
+	}
+	for _, want := range []bool{true, false} {
+		if !want {
+			saved.Inventory.Items[0].NeedRestock = false
+		} // omitempty reproduces a legacy archive
+		if err := backup.RestoreBackup(u, writeBackupFile(t, saved)); err != nil {
+			t.Fatal(err)
+		}
+		snap, err := s.List(u)
+		if err != nil || len(snap.Items) != 1 || snap.Items[0].NeedRestock != want {
+			t.Fatalf("restore want=%v got=%+v err=%v", want, snap, err)
+		}
+	}
+}
+
+func TestInventoryDetailsAndBackup(t *testing.T) {
+	_, s, b, u := inventoryFixture(t)
+	if _, err := s.Initialize(u); err != nil {
+		t.Fatal(err)
+	}
+	var req CreateInventoryItemRequest
+	if err := json.Unmarshal([]byte(`{"request_id":"details","name":"牛奶","barcode":" 001 ","batch":{"status":"low","quantity":1.25,"unit":" 盒 ","opened_on":" 2024-02-29 "}}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	item, err := s.CreateItem(u, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry, err := s.CreateItem(u, req); err != nil || retry.ID != item.ID {
+		t.Fatal("retry failed", err)
+	}
+	check := func(i *model.InventoryItem) {
+		t.Helper()
+		x := i.Batches[0]
+		if i.Barcode != "001" || x.Quantity == nil || *x.Quantity != 1.25 || x.Unit != "盒" || x.OpenedOn != "2024-02-29" {
+			t.Fatalf("details lost: %+v %+v", i, x)
+		}
+	}
+	check(item)
+	item, err = s.UpdateItem(u, item.ID, UpdateInventoryItemRequest{InventoryItemInput: InventoryItemInput{Name: "鲜奶"}, Version: item.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bid := item.Batches[0].ID
+	item, err = s.UpdateBatch(u, item.ID, bid, UpdateInventoryBatchRequest{InventoryBatchInput: InventoryBatchInput{Status: "have"}, Version: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(item)
+	saved, err := b.CreateBackup(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var clear UpdateInventoryBatchRequest
+	if err := json.Unmarshal([]byte(`{"version":2,"status":"have","quantity":null,"unit":"","opened_on":""}`), &clear); err != nil {
+		t.Fatal(err)
+	}
+	item, err = s.UpdateBatch(u, item.ID, bid, clear)
+	if err != nil || item.Batches[0].Quantity != nil || item.Batches[0].Unit != "" || item.Batches[0].OpenedOn != "" {
+		t.Fatalf("clear: %+v %v", item, err)
+	}
+	if err := b.RestoreBackup(u, writeBackupFile(t, saved)); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.List(u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(&items.Items[0])
+}
+
+func TestInventoryInvalidDetails(t *testing.T) {
+	for _, x := range []float64{-1, 0, 0.001, 1000000.01, math.NaN(), math.Inf(1)} {
+		if validInventoryBatch(InventoryBatchInput{Status: "have", Quantity: OptionalInventoryQuantity{Set: true, Value: &x}}) {
+			t.Errorf("accepted %v", x)
+		}
+	}
+	long := strings.Repeat("a", 65)
+	badDate := "2025-02-29"
+	if validInventoryItem(InventoryItemInput{Name: "x", Barcode: &long}) || validInventoryBatch(InventoryBatchInput{Status: "have", Unit: &long}) || validInventoryBatch(InventoryBatchInput{Status: "have", OpenedOn: &badDate}) {
+		t.Fatal("accepted invalid details")
+	}
+	raw, err := json.Marshal(InventoryBatchInput{Status: "have"})
+	if err != nil || string(raw) != `{"location":"","status":"have","expires_on":""}` {
+		t.Fatalf("legacy request hash changed: %s %v", raw, err)
 	}
 }

@@ -286,3 +286,39 @@ func assertTransactionImportHasNoMutation(t *testing.T, fixture transactionImpor
 		t.Fatalf("active imported transactions = %d, want %d", count, wantActiveTransactions)
 	}
 }
+
+func TestTransactionImportRollbackRejectsBatchEditAfterRestart(t *testing.T) {
+	f := newTransactionImportFixture(t)
+	uid := f.user.ID
+	csv := "日期,类型,分类,金额,账户,备注\n2026-06-15,支出,餐饮,25.50,现金,午餐\n2026-06-16,支出,餐饮,1.50,现金,晚餐\n"
+	batch, err := f.service.Preview(uid, "food.csv", strings.NewReader(csv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.service.Commit(uid, batch.ID); err != nil {
+		t.Fatal(err)
+	}
+	session, err := f.service.sessionForUser(uid, batch.ID)
+	if err != nil || len(session.CreatedVersions) != 2 {
+		t.Fatal("created versions missing", err)
+	}
+	if err := f.repos.Transaction.DB().Create(&model.Tag{ID: uuid.NewString(), UserID: uid, Name: "家用"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	req := TransactionBatchUpdateRequest{Items: []TransactionBatchUpdateItem{{ID: session.CreatedIDs[0], ExpectedRevision: session.CreatedVersions[0]}}, Tags: []string{"家用"}}
+	if count, err := f.service.transactions.BatchUpdate(uid, req); err != nil || count != 1 {
+		t.Fatalf("edit %d, %v", count, err)
+	}
+	restarted := NewTransactionImportService(f.service.transactions)
+	if _, err = restarted.Rollback(uid, batch.ID); !errors.Is(err, ErrTransactionImportChanged) {
+		t.Fatal("rollback allowed after edit", err)
+	}
+	for _, id := range session.CreatedIDs {
+		if _, err := f.service.transactions.GetByID(id, uid); err != nil {
+			t.Fatal("partial rollback", err)
+		}
+	}
+	if got, err := restarted.Get(uid, batch.ID); err != nil || got.Status != "committed" {
+		t.Fatal("status mismatch", err)
+	}
+}

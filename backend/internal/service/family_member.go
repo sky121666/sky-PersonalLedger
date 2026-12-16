@@ -8,6 +8,7 @@ import (
 	"github.com/sky/personal-ledger/internal/model"
 	"github.com/sky/personal-ledger/internal/money"
 	"github.com/sky/personal-ledger/internal/repository"
+	"gorm.io/gorm"
 )
 
 var (
@@ -17,6 +18,7 @@ var (
 )
 
 type FamilyMemberService struct {
+	reportPasses  familyReportPassStore
 	repo          *repository.FamilyMemberRepository
 	txRepo        *repository.TransactionRepository
 	categoryRepo  *repository.CategoryRepository
@@ -39,6 +41,17 @@ func (s *FamilyMemberService) WithCategoryRepository(categoryRepo *repository.Ca
 func (s *FamilyMemberService) WithUploadService(uploads *UploadService) *FamilyMemberService {
 	s.uploadService = uploads
 	return s
+}
+
+func familyMemberForUser(repo *repository.FamilyMemberRepository, id string, userID uint) (*model.FamilyMember, error) {
+	member, err := repo.GetByID(id)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if member == nil || member.UserID != userID {
+		return nil, ErrFamilyMemberNotFound
+	}
+	return member, nil
 }
 
 type CreateFamilyMemberRequest struct {
@@ -69,34 +82,37 @@ func (s *FamilyMemberService) Create(userID uint, req CreateFamilyMemberRequest)
 		return nil, ErrFamilyMemberNameEmpty
 	}
 
-	count, err := s.repo.CountByUserID(userID)
+	var member *model.FamilyMember
+	err := s.repo.WriteForUser(userID, func(repo *repository.FamilyMemberRepository) error {
+		count, err := repo.CountByUserID(userID)
+		if err != nil {
+			return err
+		}
+
+		member = &model.FamilyMember{
+			UserID:       userID,
+			Name:         name,
+			Relationship: strings.TrimSpace(req.Relationship),
+			Avatar:       strings.TrimSpace(req.Avatar),
+			Color:        strings.TrimSpace(req.Color),
+			SortOrder:    int(count),
+			IsDefault:    count == 0,
+			IsEnabled:    true,
+		}
+		if err := repo.Create(member); err != nil {
+			return err
+		}
+		member, err = repo.GetByID(member.ID)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	member := &model.FamilyMember{
-		UserID:       userID,
-		Name:         name,
-		Relationship: strings.TrimSpace(req.Relationship),
-		Avatar:       strings.TrimSpace(req.Avatar),
-		Color:        strings.TrimSpace(req.Color),
-		SortOrder:    int(count),
-		IsDefault:    count == 0,
-		IsEnabled:    true,
-	}
-
-	if err := s.repo.Create(member); err != nil {
-		return nil, err
-	}
-	return s.repo.GetByID(member.ID)
+	return member, nil
 }
 
 func (s *FamilyMemberService) GetByID(id string, userID uint) (*model.FamilyMember, error) {
-	member, err := s.repo.GetByID(id)
-	if err != nil || member.UserID != userID {
-		return nil, ErrFamilyMemberNotFound
-	}
-	return member, nil
+	return familyMemberForUser(s.repo, id, userID)
 }
 
 func (s *FamilyMemberService) List(userID uint) ([]model.FamilyMember, error) {
@@ -111,60 +127,70 @@ func (s *FamilyMemberService) Update(id string, userID uint, req UpdateFamilyMem
 			return nil, err
 		}
 	}
-	member, err := s.GetByID(id, userID)
+	var member *model.FamilyMember
+	err := s.repo.WriteForUser(userID, func(repo *repository.FamilyMemberRepository) error {
+		current, err := familyMemberForUser(repo, id, userID)
+		if err != nil {
+			return err
+		}
+
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			return ErrFamilyMemberNameEmpty
+		}
+
+		enabled := current.IsEnabled
+		if req.IsEnabled != nil {
+			enabled = *req.IsEnabled
+		}
+		if req.IsDefault != nil && *req.IsDefault && !enabled {
+			return ErrFamilyMemberDefaultDisabled
+		}
+
+		current.Name = name
+		current.Relationship = strings.TrimSpace(req.Relationship)
+		if req.Avatar != nil {
+			current.Avatar = strings.TrimSpace(*req.Avatar)
+		}
+		current.Color = strings.TrimSpace(req.Color)
+		if req.SortOrder != nil {
+			current.SortOrder = *req.SortOrder
+		}
+		current.IsEnabled = enabled
+		if req.IsDefault != nil {
+			current.IsDefault = *req.IsDefault
+			if *req.IsDefault {
+				if err := repo.ClearDefault(userID, current.ID); err != nil {
+					return err
+				}
+			}
+		}
+		if !current.IsEnabled {
+			current.IsDefault = false
+		}
+
+		if err := repo.Update(current); err != nil {
+			return err
+		}
+		member, err = repo.GetByID(id)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		return nil, ErrFamilyMemberNameEmpty
-	}
-
-	enabled := member.IsEnabled
-	if req.IsEnabled != nil {
-		enabled = *req.IsEnabled
-	}
-	if req.IsDefault != nil && *req.IsDefault && !enabled {
-		return nil, ErrFamilyMemberDefaultDisabled
-	}
-
-	member.Name = name
-	member.Relationship = strings.TrimSpace(req.Relationship)
-	if req.Avatar != nil {
-		member.Avatar = strings.TrimSpace(*req.Avatar)
-	}
-	member.Color = strings.TrimSpace(req.Color)
-	if req.SortOrder != nil {
-		member.SortOrder = *req.SortOrder
-	}
-	member.IsEnabled = enabled
-	if req.IsDefault != nil {
-		member.IsDefault = *req.IsDefault
-		if *req.IsDefault {
-			if err := s.repo.ClearDefault(userID, member.ID); err != nil {
-				return nil, err
-			}
-		}
-	}
-	if !member.IsEnabled {
-		member.IsDefault = false
-	}
-
-	if err := s.repo.Update(member); err != nil {
-		return nil, err
-	}
-	return s.repo.GetByID(id)
+	return member, nil
 }
 
 func (s *FamilyMemberService) Delete(id string, userID uint) error {
-	member, err := s.GetByID(id, userID)
-	if err != nil {
-		return err
-	}
-	member.IsEnabled = false
-	member.IsDefault = false
-	return s.repo.Update(member)
+	return s.repo.WriteForUser(userID, func(repo *repository.FamilyMemberRepository) error {
+		member, err := familyMemberForUser(repo, id, userID)
+		if err != nil {
+			return err
+		}
+		member.IsEnabled = false
+		member.IsDefault = false
+		return repo.Update(member)
+	})
 }
 
 type FamilySummaryResponse struct {

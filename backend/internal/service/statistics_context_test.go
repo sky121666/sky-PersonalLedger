@@ -36,6 +36,10 @@ func TestStatisticsDirectCallsPreserveBoundDatabaseContexts(t *testing.T) {
 			result, err := stats.GetAssetTrend(userID, 2)
 			return result == nil, err
 		}},
+		{name: "asset-transactions", repository: "transaction", read: func(stats *StatisticsService, userID uint) (bool, error) {
+			result, err := stats.GetAssetTrend(userID, 2)
+			return result == nil, err
+		}},
 		{name: "asset-snapshots", repository: "account-log", read: func(stats *StatisticsService, userID uint) (bool, error) {
 			result, err := stats.GetAssetTrend(userID, 2)
 			return result == nil, err

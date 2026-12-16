@@ -656,6 +656,21 @@ func setupStaticFiles(r *gin.Engine, webPath string, systemService *service.Syst
 	})
 
 	// Serve static files in root (favicon.svg, manifest.json, etc.)
+	// Keep the standalone entry and its worker out of the SPA fallback.
+	// Only the four shipped files belong here, never a general file browser.
+	r.GET("/ledger-offline/*file", func(c *gin.Context) {
+		if !checkEntryAccess(c) {
+			return
+		}
+		switch c.Param("file") {
+		case "/entry.html", "/entry.css", "/entry.js", "/worker.js":
+			c.Header("X-Content-Type-Options", "nosniff")
+			serveStaticFile(c, webPath, c.Request.URL.Path, nil)
+		default:
+			c.Status(http.StatusNotFound)
+		}
+	})
+
 	r.GET("/favicon.svg", func(c *gin.Context) {
 		if !checkEntryAccess(c) {
 			return

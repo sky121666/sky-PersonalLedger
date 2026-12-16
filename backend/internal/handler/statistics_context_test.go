@@ -42,10 +42,33 @@ type statisticsSQLProbe struct {
 }
 
 func (probe *statisticsSQLProbe) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	probe.record(ctx, query)
+	return probe.ConnPool.QueryContext(ctx, query, args...)
+}
+
+func (probe *statisticsSQLProbe) record(ctx context.Context, query string) {
 	probe.mu.Lock()
 	probe.calls = append(probe.calls, statisticsSQLCall{context: ctx, query: query})
 	probe.mu.Unlock()
-	return probe.ConnPool.QueryContext(ctx, query, args...)
+}
+
+// Keep observing the driver's actual reads when a report opens a snapshot.
+func (probe *statisticsSQLProbe) BeginTx(ctx context.Context, opts *sql.TxOptions) (gorm.ConnPool, error) {
+	tx, err := probe.ConnPool.(gorm.TxBeginner).BeginTx(ctx, opts)
+	if err != nil {
+		return nil, err
+	}
+	return &statisticsSQLTx{Tx: tx, probe: probe}, nil
+}
+
+type statisticsSQLTx struct {
+	*sql.Tx
+	probe *statisticsSQLProbe
+}
+
+func (tx *statisticsSQLTx) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	tx.probe.record(ctx, query)
+	return tx.Tx.QueryContext(ctx, query, args...)
 }
 
 func (probe *statisticsSQLProbe) Trace(ctx context.Context, _ time.Time, query func() (string, int64), err error) {
@@ -195,7 +218,7 @@ func (fixture *statisticsContextFixture) blockSQL(t *testing.T, table string, oc
 	block := func(query *gorm.DB) {
 		statement := query.Statement.SQL.String()
 		if table == "account_logs" {
-			if !strings.Contains(statement, "FROM account_logs AS current_log") {
+			if !strings.Contains(statement, "account_logs") {
 				return
 			}
 		} else if query.Statement.Table != table {
@@ -210,7 +233,8 @@ func (fixture *statisticsContextFixture) blockSQL(t *testing.T, table string, oc
 		}
 		predicate := "statistics_cancel_gate() = 1 AND statistics_cancel_complete((WITH RECURSIVE statistics_cancel_work(step) AS (SELECT 1 UNION ALL SELECT step + 1 FROM statistics_cancel_work WHERE step < 10000000) SELECT SUM(step) FROM statistics_cancel_work)) > 0"
 		if table == "account_logs" {
-			statement = strings.Replace(statement, "WHERE current_log.user_id = ?", "WHERE "+predicate+" AND current_log.user_id = ?", 1)
+			// Gate the batch once, independently of the internal joins or aliases.
+			statement = "SELECT * FROM (" + statement + ") AS history WHERE " + predicate
 			query.Statement.SQL.Reset()
 			query.Statement.SQL.WriteString(statement)
 		} else {
@@ -399,7 +423,7 @@ func TestStatisticsRequestContextReachesEverySQLRead(t *testing.T) {
 		{path: "overview", statements: 2},
 		{path: "categories", statements: 2},
 		{path: "trend", statements: 1},
-		{path: "asset-trend", statements: 4},
+		{path: "asset-trend", statements: 3},
 	} {
 		t.Run(test.path, func(t *testing.T) {
 			fixture := newStatisticsContextFixture(t)
@@ -438,8 +462,7 @@ func statisticsActiveSQLCases() []statisticsActiveSQLCase {
 		{name: "trend-year", path: "trend", period: "history", table: "transactions", occurrence: 1},
 		{name: "assets-current", path: "asset-trend", table: "accounts", occurrence: 1},
 		{name: "assets-monthly-transactions", path: "asset-trend", table: "transactions", occurrence: 1},
-		{name: "assets-first-snapshot", path: "asset-trend", table: "account_logs", occurrence: 1},
-		{name: "assets-later-snapshot", path: "asset-trend", table: "account_logs", occurrence: 2},
+		{name: "assets-month-end-balances", path: "asset-trend", table: "account_logs", occurrence: 1},
 	}
 }
 

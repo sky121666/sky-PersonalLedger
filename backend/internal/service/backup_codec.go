@@ -44,6 +44,8 @@ type backupV25 struct {
 // entering backups. In particular credentials, ImportFingerprint and
 // ProviderRevision are intentionally absent.
 type backupV24 struct {
+	RecurringTransactions []backupRecurringTransaction `json:"recurring_transactions,omitempty"`
+
 	RepaymentRequests    []model.RepaymentRequest    `json:"repayment_requests,omitempty"`
 	Version              string                      `json:"version"`
 	ExportedAt           time.Time                   `json:"exported_at"`
@@ -111,6 +113,7 @@ func (b FullBackupData) MarshalJSON() ([]byte, error) {
 	wire.Reminders = mapBackupSlice(b.Reminders, encodeBackupReminder)
 	wire.Lendings = mapBackupPointerSlice(b.Lendings, encodeBackupLending)
 	wire.LendingRecords = mapBackupPointerSlice(b.LendingRecords, encodeBackupLendingRecord)
+	wire.RecurringTransactions = mapBackupSlice(b.RecurringTransactions, encodeBackupRecurringTransaction)
 	wire.Templates = mapBackupSlice(b.Templates, encodeBackupQuickTemplate)
 	wire.Tags = mapBackupSlice(b.Tags, encodeBackupTag)
 	wire.FamilyMembers = mapBackupSlice(b.FamilyMembers, encodeBackupFamilyMember)
@@ -272,6 +275,7 @@ func (b *FullBackupData) UnmarshalJSON(data []byte) error {
 	decoded.Reminders = mapBackupSlice(wire.Reminders, decodeBackupReminder)
 	decoded.Lendings = mapBackupPointerSlice(wire.Lendings, decodeBackupLending)
 	decoded.LendingRecords = mapBackupPointerSlice(wire.LendingRecords, decodeBackupLendingRecord)
+	decoded.RecurringTransactions = mapBackupSlice(wire.RecurringTransactions, decodeBackupRecurringTransaction)
 	decoded.Templates = mapBackupSlice(wire.Templates, decodeBackupQuickTemplate)
 	decoded.Tags = mapBackupSlice(wire.Tags, decodeBackupTag)
 	decoded.FamilyMembers = mapBackupSlice(wire.FamilyMembers, decodeBackupFamilyMember)
@@ -344,6 +348,11 @@ func (b backupV24) validateTombstones() error {
 	for i, row := range b.LendingRecords {
 		if row == nil || !row.DeletedAt.present {
 			return invalidBackupJSON(fmt.Errorf("lending_records[%d] requires an explicit deleted_at", i))
+		}
+	}
+	for i, row := range b.RecurringTransactions {
+		if !row.DeletedAt.present || row.IsActive == nil {
+			return invalidBackupJSON(fmt.Errorf("recurring_transactions[%d] requires deleted_at and is_active", i))
 		}
 	}
 	for i, row := range b.Templates {
@@ -868,6 +877,82 @@ func decodeBackupLendingRecord(row backupLendingRecord) model.LendingRecord {
 		CreatedAt:     row.CreatedAt,
 		UpdatedAt:     row.UpdatedAt,
 		DeletedAt:     row.DeletedAt.value,
+	}
+}
+
+type backupRecurringTransaction struct {
+	ID             string          `json:"id"`
+	UserID         uint            `json:"user_id"`
+	Name           string          `json:"name"`
+	Type           string          `json:"type"` // income / expense
+	Amount         recurringAmount `json:"amount"`
+	AccountID      string          `json:"account_id"`
+	CategoryID     *string         `json:"category_id"`
+	Tags           string          `json:"tags"` // JSON array
+	Remark         string          `json:"remark"`
+	Frequency      string          `json:"frequency"`     // daily/weekly/monthly/yearly
+	DayOfWeek      *int            `json:"day_of_week"`   // 0-6 for weekly
+	DayOfMonth     *int            `json:"day_of_month"`  // 1-31 for monthly
+	MonthOfYear    *int            `json:"month_of_year"` // 1-12 for yearly
+	StartDate      time.Time       `json:"start_date"`
+	EndDate        *time.Time      `json:"end_date"`
+	LastExecutedAt *time.Time      `json:"last_executed_at"`
+	NextExecuteAt  *time.Time      `json:"next_execute_at"`
+	IsActive       *bool           `json:"is_active"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
+	DeletedAt      backupDeletedAt `json:"deleted_at"`
+}
+
+func encodeBackupRecurringTransaction(row model.RecurringTransaction) backupRecurringTransaction {
+	return backupRecurringTransaction{
+		ID:             row.ID,
+		UserID:         row.UserID,
+		Name:           row.Name,
+		Type:           row.Type,
+		Amount:         recurringAmount(row.Amount),
+		AccountID:      row.AccountID,
+		CategoryID:     row.CategoryID,
+		Tags:           row.Tags,
+		Remark:         row.Remark,
+		Frequency:      row.Frequency,
+		DayOfWeek:      row.DayOfWeek,
+		DayOfMonth:     row.DayOfMonth,
+		MonthOfYear:    row.MonthOfYear,
+		StartDate:      row.StartDate,
+		EndDate:        row.EndDate,
+		LastExecutedAt: row.LastExecutedAt,
+		NextExecuteAt:  row.NextExecuteAt,
+		IsActive:       &row.IsActive,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
+		DeletedAt:      backupDeletedAt{value: row.DeletedAt, present: true},
+	}
+}
+
+func decodeBackupRecurringTransaction(row backupRecurringTransaction) model.RecurringTransaction {
+	return model.RecurringTransaction{
+		ID:             row.ID,
+		UserID:         row.UserID,
+		Name:           row.Name,
+		Type:           row.Type,
+		Amount:         money.Amount(row.Amount),
+		AccountID:      row.AccountID,
+		CategoryID:     row.CategoryID,
+		Tags:           row.Tags,
+		Remark:         row.Remark,
+		Frequency:      row.Frequency,
+		DayOfWeek:      row.DayOfWeek,
+		DayOfMonth:     row.DayOfMonth,
+		MonthOfYear:    row.MonthOfYear,
+		StartDate:      row.StartDate,
+		EndDate:        row.EndDate,
+		LastExecutedAt: row.LastExecutedAt,
+		NextExecuteAt:  row.NextExecuteAt,
+		IsActive:       *row.IsActive,
+		CreatedAt:      row.CreatedAt,
+		UpdatedAt:      row.UpdatedAt,
+		DeletedAt:      row.DeletedAt.value,
 	}
 }
 

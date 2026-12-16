@@ -55,6 +55,38 @@ func TestRestoreRetryMustNotReplaceLaterLedgerChanges(t *testing.T) {
 		t.Fatalf("retry replaced later ledger changes: balance=%v, want 45", account.CurrentBalance)
 	}
 	router.GET("/restore/:operationID", func(c *gin.Context) { c.Set("userID", u.ID); h.RestoreStatus(c) })
+	router.POST("/restore/:operationID/cancel", func(c *gin.Context) { c.Set("userID", u.ID); h.CancelRestoreOperation(c) })
+	cancel := func(id, want string) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, httptest.NewRequest("POST", "/restore/"+id+"/cancel", nil))
+		var envelope struct {
+			Data service.RestoreResult `json:"data"`
+		}
+		if json.Unmarshal(res.Body.Bytes(), &envelope) != nil || res.Code != 200 ||
+			res.Header().Get("Cache-Control") != "private, no-store" ||
+			envelope.Data.OperationID != id || envelope.Data.State != want {
+			t.Fatalf("cancel %s: status %d, result %+v", id, res.Code, envelope.Data)
+		}
+	}
+	cancel(requestID, "completed")
+	sealed := uuid.NewString()
+	cancel(sealed, "not_committed")
+	cancel(sealed, "not_committed")
+	late := newRestoreRequest(t, b)
+	late.Header.Set("X-Restore-Operation-ID", sealed)
+	lateResult := httptest.NewRecorder()
+	router.ServeHTTP(lateResult, late)
+	if lateResult.Code != http.StatusConflict {
+		t.Fatalf("delayed upload after cancellation returned %d", lateResult.Code)
+	}
+	cancel(sealed, "not_committed")
+	if err := db.First(&account, "id = ?", accountID).Error; err != nil || account.CurrentBalance.Float64() != 45 {
+		t.Fatal("cancellation or delayed request replaced the ledger")
+	}
+	if other, err := s.RestoreStatus(u.ID+1, sealed); err != nil || other.State != "unknown" {
+		t.Fatal("cancelled operation leaked between owners")
+	}
 	router.GET("/other/:operationID", func(c *gin.Context) { c.Set("userID", u.ID+1); h.RestoreStatus(c) })
 	for path, want := range map[string]string{"/restore/": "completed", "/other/": "unknown"} {
 		res := httptest.NewRecorder()

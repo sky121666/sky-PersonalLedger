@@ -21,28 +21,33 @@ type InventoryCategory struct {
 }
 
 type InventoryItem struct {
-	ID         string               `gorm:"type:varchar(36);primaryKey" json:"id"`
-	UserID     uint                 `gorm:"not null;index" json:"-"`
-	Name       string               `gorm:"size:200;not null" json:"name"`
-	Spec       string               `gorm:"size:200" json:"spec"`
-	CategoryID *string              `gorm:"size:36;index" json:"category_id"`
-	Appearance *InventoryAppearance `gorm:"serializer:json;type:text" json:"appearance"`
-	Archived   bool                 `json:"archived"`
-	Version    uint64               `gorm:"not null" json:"version"`
-	Batches    []InventoryBatch     `gorm:"-" json:"batches"`
-	CreatedAt  time.Time            `json:"created_at"`
-	UpdatedAt  time.Time            `json:"updated_at"`
+	Barcode     string               `gorm:"size:64;index" json:"barcode"`
+	NeedRestock bool                 `gorm:"not null;default:false" json:"need_restock"`
+	ID          string               `gorm:"type:varchar(36);primaryKey" json:"id"`
+	UserID      uint                 `gorm:"not null;index" json:"-"`
+	Name        string               `gorm:"size:200;not null" json:"name"`
+	Spec        string               `gorm:"size:200" json:"spec"`
+	CategoryID  *string              `gorm:"size:36;index" json:"category_id"`
+	Appearance  *InventoryAppearance `gorm:"serializer:json;type:text" json:"appearance"`
+	Archived    bool                 `json:"archived"`
+	Version     uint64               `gorm:"not null" json:"version"`
+	Batches     []InventoryBatch     `gorm:"-" json:"batches"`
+	CreatedAt   time.Time            `json:"created_at"`
+	UpdatedAt   time.Time            `json:"updated_at"`
 }
 
 type InventoryBatch struct {
-	ID          string `gorm:"type:varchar(36);primaryKey" json:"id"`
-	UserID      uint   `gorm:"not null;index" json:"-"`
-	ItemID      string `gorm:"size:36;not null;index" json:"item_id"`
-	Location    string `gorm:"size:100" json:"location"`
-	Status      string `gorm:"size:16;not null" json:"status"`
-	ExpiresOn   string `gorm:"size:10" json:"expires_on"`
-	ConfirmedOn string `gorm:"size:10;not null" json:"confirmed_on"`
-	Version     uint64 `gorm:"not null" json:"version"`
+	Quantity    *float64 `json:"quantity"`
+	Unit        string   `gorm:"size:20" json:"unit"`
+	OpenedOn    string   `gorm:"size:10" json:"opened_on"`
+	ID          string   `gorm:"type:varchar(36);primaryKey" json:"id"`
+	UserID      uint     `gorm:"not null;index" json:"-"`
+	ItemID      string   `gorm:"size:36;not null;index" json:"item_id"`
+	Location    string   `gorm:"size:100" json:"location"`
+	Status      string   `gorm:"size:16;not null" json:"status"`
+	ExpiresOn   string   `gorm:"size:10" json:"expires_on"`
+	ConfirmedOn string   `gorm:"size:10;not null" json:"confirmed_on"`
+	Version     uint64   `gorm:"not null" json:"version"`
 }
 
 // Requests retain original payload hashes even after facts are edited.

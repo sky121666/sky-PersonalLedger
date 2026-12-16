@@ -11,6 +11,46 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestOfflineEntryServesOnlyShippedFilesBehindEntryCheck(t *testing.T) {
+	webPath := t.TempDir()
+	writeServerWebFixture(t, webPath, "index.html", "SPA")
+	for _, file := range []string{"entry.html", "entry.css", "entry.js", "worker.js", "other.js"} {
+		writeServerWebFixture(t, webPath, "ledger-offline/"+file, file)
+	}
+	svc := newServerSystemService(t)
+	if err := svc.SetEntryPath("/demo-entry"); err != nil {
+		t.Fatal(err)
+	}
+	router := gin.New()
+	setupStaticFiles(router, webPath, svc, "test-cookie-secret")
+	get := func(path string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, r)
+		return w
+	}
+	cookies := get("/demo-entry", nil).Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatal("missing entry cookie")
+	}
+	for _, file := range []string{"entry.html", "entry.css", "entry.js", "worker.js"} {
+		path := "/ledger-offline/" + file
+		if get(path, nil).Code != 404 {
+			t.Fatal("entry check must apply to " + file)
+		}
+		w := get(path, cookies[0])
+		if w.Code != 200 || w.Body.String() != file || w.Header().Get("Cache-Control") != "no-cache" {
+			t.Fatalf("unexpected response to %s: %d %q", path, w.Code, w.Body.String())
+		}
+	}
+	if get("/ledger-offline/other.js", cookies[0]).Code != 404 {
+		t.Fatal("unexpected static file")
+	}
+}
+
 func TestWebCacheRevalidatesDocumentsAndMutableAssets(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	webPath := t.TempDir()

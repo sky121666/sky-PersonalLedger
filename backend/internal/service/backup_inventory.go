@@ -41,26 +41,31 @@ type backupInventoryCategory struct {
 	Version    uint64                     `json:"version"`
 }
 type backupInventoryItem struct {
-	ID         string                     `json:"id"`
-	UserID     uint                       `json:"user_id"`
-	Name       string                     `json:"name"`
-	Spec       string                     `json:"spec"`
-	CategoryID *string                    `json:"category_id"`
-	Appearance *model.InventoryAppearance `json:"appearance"`
-	Archived   bool                       `json:"archived"`
-	Version    uint64                     `json:"version"`
-	CreatedAt  time.Time                  `json:"created_at"`
-	UpdatedAt  time.Time                  `json:"updated_at"`
+	Barcode     string                     `json:"barcode,omitempty"`
+	NeedRestock bool                       `json:"need_restock,omitempty"`
+	ID          string                     `json:"id"`
+	UserID      uint                       `json:"user_id"`
+	Name        string                     `json:"name"`
+	Spec        string                     `json:"spec"`
+	CategoryID  *string                    `json:"category_id"`
+	Appearance  *model.InventoryAppearance `json:"appearance"`
+	Archived    bool                       `json:"archived"`
+	Version     uint64                     `json:"version"`
+	CreatedAt   time.Time                  `json:"created_at"`
+	UpdatedAt   time.Time                  `json:"updated_at"`
 }
 type backupInventoryBatch struct {
-	ID          string `json:"id"`
-	UserID      uint   `json:"user_id"`
-	ItemID      string `json:"item_id"`
-	Location    string `json:"location"`
-	Status      string `json:"status"`
-	ExpiresOn   string `json:"expires_on"`
-	ConfirmedOn string `json:"confirmed_on"`
-	Version     uint64 `json:"version"`
+	Quantity    *float64 `json:"quantity,omitempty"`
+	Unit        string   `json:"unit,omitempty"`
+	OpenedOn    string   `json:"opened_on,omitempty"`
+	ID          string   `json:"id"`
+	UserID      uint     `json:"user_id"`
+	ItemID      string   `json:"item_id"`
+	Location    string   `json:"location"`
+	Status      string   `json:"status"`
+	ExpiresOn   string   `json:"expires_on"`
+	ConfirmedOn string   `json:"confirmed_on"`
+	Version     uint64   `json:"version"`
 }
 type backupInventoryRequest struct {
 	CategoryID  string `json:"category_id"`
@@ -76,10 +81,10 @@ func (c backupInventoryCategory) model(user uint) model.InventoryCategory {
 	return model.InventoryCategory{ID: c.ID, UserID: user, Name: c.Name, ParentID: c.ParentID, Kind: c.Kind, Appearance: c.Appearance, SortOrder: c.SortOrder, Archived: c.Archived, Version: c.Version}
 }
 func (i backupInventoryItem) model(user uint) model.InventoryItem {
-	return model.InventoryItem{ID: i.ID, UserID: user, Name: i.Name, Spec: i.Spec, CategoryID: i.CategoryID, Appearance: i.Appearance, Archived: i.Archived, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt}
+	return model.InventoryItem{ID: i.ID, UserID: user, Barcode: i.Barcode, Name: i.Name, Spec: i.Spec, CategoryID: i.CategoryID, Appearance: i.Appearance, Archived: i.Archived, NeedRestock: i.NeedRestock, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt}
 }
 func (b backupInventoryBatch) model(user uint) model.InventoryBatch {
-	return model.InventoryBatch{ID: b.ID, UserID: user, ItemID: b.ItemID, Location: b.Location, Status: b.Status, ExpiresOn: b.ExpiresOn, ConfirmedOn: b.ConfirmedOn, Version: b.Version}
+	return model.InventoryBatch{ID: b.ID, UserID: user, ItemID: b.ItemID, Quantity: normalizedInventoryQuantity(b.Quantity), Unit: b.Unit, OpenedOn: b.OpenedOn, Location: b.Location, Status: b.Status, ExpiresOn: b.ExpiresOn, ConfirmedOn: b.ConfirmedOn, Version: b.Version}
 }
 func (r backupInventoryRequest) model(user uint) model.InventoryRequest {
 	return model.InventoryRequest{UserID: user, KeyHash: r.KeyHash, PayloadHash: r.PayloadHash, Operation: r.Operation, CategoryID: r.CategoryID, ItemID: r.ItemID, BatchID: r.BatchID}
@@ -105,10 +110,10 @@ func captureInventoryBackup(tx *gorm.DB, user uint, b *FullBackupData) error {
 		v.Categories = append(v.Categories, backupInventoryCategory{c.ID, c.UserID, c.Name, c.ParentID, c.Kind, c.Appearance, c.SortOrder, c.Archived, c.Version})
 	}
 	for _, i := range items {
-		v.Items = append(v.Items, backupInventoryItem{i.ID, i.UserID, i.Name, i.Spec, i.CategoryID, i.Appearance, i.Archived, i.Version, i.CreatedAt, i.UpdatedAt})
+		v.Items = append(v.Items, backupInventoryItem{ID: i.ID, UserID: i.UserID, Barcode: i.Barcode, Name: i.Name, Spec: i.Spec, CategoryID: i.CategoryID, Appearance: i.Appearance, Archived: i.Archived, NeedRestock: i.NeedRestock, Version: i.Version, CreatedAt: i.CreatedAt, UpdatedAt: i.UpdatedAt})
 	}
 	for _, x := range batches {
-		v.Batches = append(v.Batches, backupInventoryBatch{x.ID, x.UserID, x.ItemID, x.Location, x.Status, x.ExpiresOn, x.ConfirmedOn, x.Version})
+		v.Batches = append(v.Batches, backupInventoryBatch{ID: x.ID, UserID: x.UserID, ItemID: x.ItemID, Location: x.Location, Status: x.Status, ExpiresOn: x.ExpiresOn, ConfirmedOn: x.ConfirmedOn, Version: x.Version, Quantity: x.Quantity, Unit: x.Unit, OpenedOn: x.OpenedOn})
 	}
 	for _, r := range requests {
 		v.Requests = append(v.Requests, backupInventoryRequest{r.CategoryID, r.UserID, r.KeyHash, r.PayloadHash, r.Operation, r.ItemID, r.BatchID})
@@ -153,7 +158,7 @@ func validateInventoryBackup(b *FullBackupData) error {
 	}
 	items := map[string]bool{}
 	for _, i := range v.Items {
-		if !validInventoryID(i.ID) || items[i.ID] || i.UserID != b.SourceUserID || !validVersion(i.Version) || !validInventoryItem(InventoryItemInput{i.Name, i.Spec, i.CategoryID, i.Appearance}) || (i.CategoryID != nil && !cats[*i.CategoryID]) || i.CreatedAt.IsZero() || i.UpdatedAt.IsZero() || i.UpdatedAt.Before(i.CreatedAt) {
+		if !inventoryText(i.Barcode, 64, false) || !validInventoryID(i.ID) || items[i.ID] || i.UserID != b.SourceUserID || !validVersion(i.Version) || !validInventoryItem(InventoryItemInput{Name: i.Name, Spec: i.Spec, CategoryID: i.CategoryID, Appearance: i.Appearance}) || (i.CategoryID != nil && !cats[*i.CategoryID]) || i.CreatedAt.IsZero() || i.UpdatedAt.IsZero() || i.UpdatedAt.Before(i.CreatedAt) {
 			return fail()
 		}
 		items[i.ID] = true
@@ -164,7 +169,7 @@ func validateInventoryBackup(b *FullBackupData) error {
 		if _, exists := batches[x.ID]; exists {
 			return fail()
 		}
-		if !validInventoryID(x.ID) || x.UserID != b.SourceUserID || !items[x.ItemID] || !validVersion(x.Version) || !validInventoryBatch(InventoryBatchInput{x.Location, x.Status, x.ExpiresOn}) || !validInventoryDate(x.ConfirmedOn, false) {
+		if !validInventoryID(x.ID) || x.UserID != b.SourceUserID || !items[x.ItemID] || !validVersion(x.Version) || !inventoryText(x.Unit, 20, false) || !validInventoryDate(x.OpenedOn, true) || !validInventoryBatch(InventoryBatchInput{Location: x.Location, Status: x.Status, ExpiresOn: x.ExpiresOn, Quantity: OptionalInventoryQuantity{Set: true, Value: x.Quantity}}) || !validInventoryDate(x.ConfirmedOn, false) {
 			return fail()
 		}
 		batches[x.ID] = x

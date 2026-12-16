@@ -116,7 +116,7 @@ func TestReminderSpendingMigration15PreservesLegacyRowsAndIsIdempotent(t *testin
 			t.Fatalf("migration rewrote legacy values or schema objects for query %d:\nbefore=%#v\nafter=%#v", i, before[i], after)
 		}
 	}
-	if version, err := latestSchemaVersion(db); err != nil || version != 16 {
-		t.Fatalf("schema version = %d err=%v", version, err)
+	if version, err := latestSchemaVersion(db); err != nil || version != currentSchemaVersion {
+		t.Fatalf("schema version = %d err=%v, want %d", version, err, currentSchemaVersion)
 	}
 }

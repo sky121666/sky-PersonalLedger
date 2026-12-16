@@ -104,6 +104,11 @@ func normalizeBackupForRestore(backup *FullBackupData, targetUserID uint) error 
 			return invalidBackupOwnership(err)
 		}
 	}
+	for _, rule := range backup.RecurringTransactions {
+		if err := acceptUserID(rule.UserID); err != nil {
+			return invalidBackupOwnership(err)
+		}
+	}
 	for i := range backup.Templates {
 		if err := acceptUserID(backup.Templates[i].UserID); err != nil {
 			return invalidBackupOwnership(err)

@@ -13,6 +13,7 @@ import (
 )
 
 const requestBodyTooLargeCode = 41300
+const QuickEntryBodyLimit int64 = 6 << 20
 
 // LimitRequestBody bounds ordinary requests before Gin binds them. Multipart
 // imports, uploads, and restores keep their larger route-specific limits.
@@ -29,6 +30,17 @@ func LimitRequestBody(maxBytes int64, multipartExemptPaths ...string) gin.Handle
 			return
 		}
 
+		// Image JSON needs room for base64. Stream it only after authentication
+		// and enforce the same cap for chunked bodies in the quick-entry handler.
+		if c.Request.Method == http.MethodPost && (c.Request.URL.Path == "/api/v1/ai/quick-entry/recognize" || c.Request.URL.Path == "/api/v1/ai/inventory/recognize") {
+			if c.Request.ContentLength > QuickEntryBodyLimit {
+				respondRequestBodyTooLarge(c)
+				return
+			}
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, QuickEntryBodyLimit)
+			c.Next()
+			return
+		}
 		if c.Request.ContentLength > maxBytes {
 			respondRequestBodyTooLarge(c)
 			return

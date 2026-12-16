@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 const notificationScheduleInterval = time.Hour
 
 type NotificationScheduler struct {
+	inventoryService    *InventoryService
 	notificationService *NotificationService
 	notificationRepo    *repository.NotificationRepository
 	notificationLogRepo *repository.NotificationLogRepository
@@ -94,6 +96,11 @@ func (s *NotificationScheduler) run() {
 	}
 }
 
+func (s *NotificationScheduler) WithInventoryService(inventory *InventoryService) *NotificationScheduler {
+	s.inventoryService = inventory
+	return s
+}
+
 func (s *NotificationScheduler) CheckAndNotify() NotificationScheduleRunResult {
 	s.checkMu.Lock()
 	defer s.checkMu.Unlock()
@@ -114,6 +121,7 @@ func (s *NotificationScheduler) CheckAndNotify() NotificationScheduleRunResult {
 		result.Users++
 		s.checkPaymentReminders(user.ID, setting, now, &result)
 		s.checkLendings(user.ID, setting, now, &result)
+		s.checkInventoryExpiries(user.ID, setting, now, &result)
 		s.checkBudgets(user.ID, setting, now, &result)
 		s.checkAnnualReport(user.ID, setting, now, &result)
 	}
@@ -330,4 +338,37 @@ func clampedMonthDay(year int, month time.Month, day int, location *time.Locatio
 		day = lastDay
 	}
 	return time.Date(year, month, day, 0, 0, 0, 0, location)
+}
+
+func (s *NotificationScheduler) checkInventoryExpiries(userID uint, setting *model.NotificationSetting, now time.Time, result *NotificationScheduleRunResult) {
+	if !setting.NotifyInventoryExpiry || s.inventoryService == nil {
+		return
+	}
+	snapshot, err := s.inventoryService.List(userID)
+	if err != nil {
+		result.Failed++
+		return
+	}
+	advanceDays := clampNotificationAdvanceDays(setting.AdvanceDays)
+	for _, item := range snapshot.Items {
+		if item.Archived {
+			continue
+		}
+		for _, batch := range item.Batches {
+			if batch.Status == "none" || strings.TrimSpace(batch.ExpiresOn) == "" {
+				continue
+			}
+			expiryDate, err := time.ParseInLocation("2006-01-02", batch.ExpiresOn, now.Location())
+			if err != nil {
+				continue
+			}
+			daysUntilExpiry := localCalendarDayDifference(now, expiryDate)
+			if daysUntilExpiry != advanceDays && daysUntilExpiry != 0 && daysUntilExpiry != -1 {
+				continue
+			}
+			dedupeKey := fmt.Sprintf("inventory:%s:%s:%d", batch.ID, batch.ExpiresOn, daysUntilExpiry)
+			title, content := inventoryExpiryNotificationMessage(item.Name, item.Spec, batch.Location, batch.ExpiresOn, daysUntilExpiry)
+			s.deliver(result, userID, setting, "inventory_expiry", dedupeKey, title, content)
+		}
+	}
 }

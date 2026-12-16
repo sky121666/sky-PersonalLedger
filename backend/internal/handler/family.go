@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 
 	"github.com/gin-gonic/gin"
 	"github.com/sky/personal-ledger/internal/service"
@@ -11,6 +12,7 @@ import (
 
 type FamilyHandler struct {
 	memberService *service.FamilyMemberService
+	reportProxies []netip.Prefix
 }
 
 func NewFamilyHandler(memberService *service.FamilyMemberService) *FamilyHandler {

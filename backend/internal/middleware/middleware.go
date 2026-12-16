@@ -298,7 +298,7 @@ func requiredAPITokenScope(method string, path string) (string, bool) {
 	}
 	for _, prefix := range []string{
 		"/accounts", "/categories", "/transactions", "/budgets", "/reminders",
-		"/debt", "/templates", "/lendings", "/account-logs", "/tags", "/family", "/net-worth",
+		"/debt", "/templates", "/recurring", "/lendings", "/account-logs", "/tags", "/family", "/net-worth",
 	} {
 		if apiPath == prefix || strings.HasPrefix(apiPath, prefix+"/") {
 			if method == http.MethodGet || method == http.MethodHead {

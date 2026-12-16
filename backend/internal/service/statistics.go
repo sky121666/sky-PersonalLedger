@@ -292,6 +292,36 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		months = 120
 	}
 
+	accounts := s.accountRepo.DB()
+	transactions := s.txRepo.DB()
+	// Independently bound stores cannot participate in a single transaction.
+	// Never redirect one store's reads to a different database.
+	if accounts.Statement.ConnPool != transactions.Statement.ConnPool ||
+		(months > 1 && accounts.Statement.ConnPool != s.accountLogs.DB().Statement.ConnPool) {
+		return s.assetTrend(userID, months)
+	}
+
+	var result *AssetTrendResponse
+	err := withConsistentReadSnapshot(accounts, func(tx *gorm.DB) error {
+		// A concurrent expense changes the balance and cash flow together.
+		// Read both from the same snapshot, retaining each repository's context.
+		scoped := *s
+		scoped.accountRepo = repository.NewAccountRepository(tx)
+		scoped.txRepo = repository.NewTransactionRepository(tx.WithContext(transactions.Statement.Context))
+		if months > 1 {
+			scoped.accountLogs = repository.NewAccountLogRepository(tx.WithContext(s.accountLogs.DB().Statement.Context))
+		}
+		var err error
+		result, err = scoped.assetTrend(userID, months)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *StatisticsService) assetTrend(userID uint, months int) (*AssetTrendResponse, error) {
 	accounts, err := loadStatisticsAccountBalances(s.accountRepo.DB(), userID)
 	if err != nil {
 		return nil, err
@@ -321,7 +351,7 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		return nil, fmt.Errorf("statistics current net worth: %w", err)
 	}
 	response := &AssetTrendResponse{
-		Items:           make([]AssetTrendItem, 0),
+		Items:           make([]AssetTrendItem, 0, months),
 		CurrentAssets:   currentAssets,
 		CurrentDebts:    currentDebts,
 		CurrentNetWorth: currentNetWorth,
@@ -340,19 +370,29 @@ func (s *StatisticsService) GetAssetTrend(userID uint, months int) (*AssetTrendR
 		monthlyByDate[sum.Date] = sum
 	}
 
+	// An exclusive midnight cutoff stays exact even on databases that round
+	// subsecond timestamps. The current month uses the live balances above.
+	boundaries := make([]time.Time, months-1)
+	for index := range boundaries {
+		boundaries[index] = oldestMonthStart.AddDate(0, index+1, 0)
+	}
+	var historicalSnapshots [][]repository.AccountBalanceSnapshot
+	if months > 1 {
+		historicalSnapshots, err = s.accountLogs.LatestExactBalancesBeforeMonths(userID, boundaries)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	for index := 0; index < months; index++ {
 		monthStart := oldestMonthStart.AddDate(0, index, 0)
 		monthKey := monthStart.Format("2006-01")
 		monthSum := monthlyByDate[monthKey]
 		assets := currentAssets
 		debts := currentDebts
-		if !monthStart.Equal(currentMonthStart) {
-			monthEnd := monthStart.AddDate(0, 1, 0).Add(-time.Nanosecond)
-			snapshots, err := s.accountLogs.LatestExactBalancesAt(userID, monthEnd)
-			if err != nil {
-				return nil, err
-			}
-			assets, debts, err = balancesFromAccountSnapshotsChecked(accounts, snapshots, monthEnd)
+		if index < len(boundaries) {
+			monthEnd := boundaries[index].Add(-time.Nanosecond)
+			assets, debts, err = balancesFromAccountSnapshotsChecked(accounts, historicalSnapshots[index], monthEnd)
 			if err != nil {
 				return nil, err
 			}

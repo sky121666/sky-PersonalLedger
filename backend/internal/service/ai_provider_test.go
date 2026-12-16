@@ -85,6 +85,37 @@ func TestAIProviderCreateListUpdateDeleteDoesNotExposeAPIKey(t *testing.T) {
 	}
 }
 
+func TestAIProviderNewServiceRequiresNewKey(t *testing.T) {
+	svc, _, uid := newAIProviderTestService(t)
+	req := SaveAIProviderRequest{Name: "demo", BaseURL: "https://example.org", Model: "demo", APIKey: "synthetic-example"}
+	p, err := svc.Create(uid, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.APIKey = ""
+	req.BaseURL = "https://example.org:443/v1"
+	if _, err := svc.Update(p.ID, uid, req); err != nil {
+		t.Fatal(err)
+	}
+	if sameProviderOrigin("https://example.org", "http://example.org:443") {
+		t.Fatal("origin includes the transport scheme")
+	}
+	for _, address := range []string{"https://example.org:9443", "https://example.net"} {
+		req.BaseURL = address
+		if _, err := svc.Update(p.ID, uid, req); err != ErrAIProviderKeyRequired {
+			t.Fatalf("update without new credential: %v", err)
+		}
+	}
+	list, err := svc.List(uid)
+	if err != nil || len(list) != 1 || list[0].BaseURL != "https://example.org:443/v1" {
+		t.Fatal("rejected update changed service")
+	}
+	req.BaseURL, req.APIKey = "https://example.net", "synthetic-replacement"
+	if _, err := svc.Update(p.ID, uid, req); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAIProviderRejectsUnsupportedType(t *testing.T) {
 	svc, _, userID := newAIProviderTestService(t)
 
@@ -186,7 +217,7 @@ func TestAIProviderPresetsIncludeDeepSeekDefaults(t *testing.T) {
 	}
 	if deepSeek.ProviderType != aiProviderTypeOpenAICompatible ||
 		deepSeek.BaseURL != "https://api.deepseek.com" ||
-		deepSeek.Model != "deepseek-v4-flash" {
+		deepSeek.Model != "deepseek-flash" || !containsString(deepSeek.Models, "deepseek-flash") {
 		t.Fatalf("deepseek preset = %#v", deepSeek)
 	}
 	if !containsString(deepSeek.Models, "deepseek-v4-flash") ||

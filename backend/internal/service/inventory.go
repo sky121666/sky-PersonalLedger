@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -31,15 +32,62 @@ type InventorySnapshot struct {
 	Items      []model.InventoryItem     `json:"items"`
 }
 type InventoryItemInput struct {
-	Name       string                     `json:"name"`
-	Spec       string                     `json:"spec"`
-	CategoryID *string                    `json:"category_id"`
-	Appearance *model.InventoryAppearance `json:"appearance"`
+	Barcode     *string                    `json:"barcode,omitempty"`
+	NeedRestock *bool                      `json:"need_restock,omitempty"`
+	Name        string                     `json:"name"`
+	Spec        string                     `json:"spec"`
+	CategoryID  *string                    `json:"category_id"`
+	Appearance  *model.InventoryAppearance `json:"appearance"`
 }
+type OptionalInventoryQuantity struct {
+	Set   bool
+	Value *float64
+}
+
+func (q *OptionalInventoryQuantity) UnmarshalJSON(data []byte) error {
+	var value *float64
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*q = OptionalInventoryQuantity{Set: true, Value: value}
+	return nil
+}
+
+func (q OptionalInventoryQuantity) MarshalJSON() ([]byte, error) { return json.Marshal(q.Value) }
+
+// Preserve the original request hash for clients that omit quantity.
+func (q OptionalInventoryQuantity) IsZero() bool { return !q.Set }
+
+func validInventoryQuantity(v *float64) bool {
+	if v == nil {
+		return true
+	}
+	scaled := *v * 100
+	return !math.IsNaN(*v) && !math.IsInf(*v, 0) && *v > 0 && *v <= 1000000 && math.Round(scaled) > 0 && math.Abs(scaled-math.Round(scaled)) < 1e-6
+}
+
+func normalizedInventoryQuantity(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	n := math.Round(*v*100) / 100
+	return &n
+}
+
+func inventoryOptionalText(v *string, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	return strings.TrimSpace(*v)
+}
+
 type InventoryBatchInput struct {
-	Location  string `json:"location"`
-	Status    string `json:"status"`
-	ExpiresOn string `json:"expires_on"`
+	Quantity  OptionalInventoryQuantity `json:"quantity,omitempty,omitzero"`
+	Unit      *string                   `json:"unit,omitempty"`
+	OpenedOn  *string                   `json:"opened_on,omitempty"`
+	Location  string                    `json:"location"`
+	Status    string                    `json:"status"`
+	ExpiresOn string                    `json:"expires_on"`
 }
 type CreateInventoryItemRequest struct {
 	InventoryItemInput
@@ -148,11 +196,11 @@ func validInventoryDate(v string, empty bool) bool {
 	return e == nil && d.Format("2006-01-02") == v
 }
 func validInventoryItem(r InventoryItemInput) bool {
-	return inventoryText(r.Name, 200, true) && inventoryText(r.Spec, 200, false) && validInventoryAppearance(r.Appearance) && (r.CategoryID == nil || validInventoryID(*r.CategoryID))
+	return inventoryText(inventoryOptionalText(r.Barcode, ""), 64, false) && inventoryText(r.Name, 200, true) && inventoryText(r.Spec, 200, false) && validInventoryAppearance(r.Appearance) && (r.CategoryID == nil || validInventoryID(*r.CategoryID))
 }
 func validInventoryID(s string) bool { _, e := uuid.Parse(s); return e == nil && len(s) == 36 }
 func validInventoryBatch(r InventoryBatchInput) bool {
-	return inventoryText(r.Location, 100, false) && validInventoryDate(r.ExpiresOn, true) && (r.Status == "have" || r.Status == "low" || r.Status == "none" || r.Status == "unknown")
+	return validInventoryQuantity(r.Quantity.Value) && inventoryText(inventoryOptionalText(r.Unit, ""), 20, false) && validInventoryDate(inventoryOptionalText(r.OpenedOn, ""), true) && inventoryText(r.Location, 100, false) && validInventoryDate(r.ExpiresOn, true) && (r.Status == "have" || r.Status == "low" || r.Status == "none" || r.Status == "unknown")
 }
 func validInventoryCategory(r InventoryCategoryInput) bool {
 	return inventoryText(r.Name, 100, true) && validInventoryAppearance(r.Appearance) && r.SortOrder >= 0 && r.SortOrder <= 1000000 && (r.ParentID == nil || validInventoryID(*r.ParentID)) && inventoryKinds[r.Kind]
@@ -289,7 +337,10 @@ func (s *InventoryService) create(user uint, op, target, key string, payload any
 	return
 }
 func insertInventoryBatch(tx *gorm.DB, user uint, id string, r InventoryBatchInput) (string, error) {
-	b := model.InventoryBatch{ID: uuid.NewString(), UserID: user, ItemID: id, Location: r.Location, Status: r.Status, ExpiresOn: r.ExpiresOn, ConfirmedOn: time.Now().Format("2006-01-02"), Version: 1}
+	b := model.InventoryBatch{Unit: inventoryOptionalText(r.Unit, ""), OpenedOn: inventoryOptionalText(r.OpenedOn, ""), ID: uuid.NewString(), UserID: user, ItemID: id, Location: r.Location, Status: r.Status, ExpiresOn: r.ExpiresOn, ConfirmedOn: time.Now().Format("2006-01-02"), Version: 1}
+	if r.Quantity.Set {
+		b.Quantity = normalizedInventoryQuantity(r.Quantity.Value)
+	}
 	return b.ID, tx.Create(&b).Error
 }
 func (s *InventoryService) CreateItem(user uint, r CreateInventoryItemRequest) (*model.InventoryItem, error) {
@@ -300,7 +351,7 @@ func (s *InventoryService) CreateItem(user uint, r CreateInventoryItemRequest) (
 		if e := inventoryCategoryReference(tx, user, r.CategoryID); e != nil {
 			return nil, "", e
 		}
-		it := model.InventoryItem{ID: uuid.NewString(), UserID: user, Name: r.Name, Spec: r.Spec, CategoryID: r.CategoryID, Appearance: r.Appearance, Version: 1}
+		it := model.InventoryItem{Barcode: inventoryOptionalText(r.Barcode, ""), NeedRestock: r.NeedRestock != nil && *r.NeedRestock, ID: uuid.NewString(), UserID: user, Name: r.Name, Spec: r.Spec, CategoryID: r.CategoryID, Appearance: r.Appearance, Version: 1}
 		if e := tx.Create(&it).Error; e != nil {
 			return nil, "", e
 		}
@@ -312,19 +363,37 @@ func (s *InventoryService) CreateItem(user uint, r CreateInventoryItemRequest) (
 		return out, bid, e
 	})
 }
+
+func updateInventoryBatchParent(tx *gorm.DB, item *model.InventoryItem, restocked bool) error {
+	q := tx.Model(&model.InventoryItem{}).Where("user_id = ? AND id = ?", item.UserID, item.ID)
+	now := time.Now()
+	if !restocked || !item.NeedRestock {
+		return q.Update("updated_at", now).Error
+	}
+	result := q.Where("version = ?", item.Version).Updates(map[string]any{"need_restock": false, "version": item.Version + 1, "updated_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrInventoryConflict
+	}
+	return nil
+}
+
 func (s *InventoryService) AddBatch(user uint, id string, r CreateInventoryBatchRequest) (*model.InventoryItem, error) {
 	if !validInventoryBatch(r.InventoryBatchInput) {
 		return nil, ErrInventoryInvalid
 	}
 	return s.create(user, "batch", id, r.RequestID, r, func(tx *gorm.DB) (*model.InventoryItem, string, error) {
-		if _, e := inventoryItemTx(tx, user, id); e != nil {
+		item, e := inventoryItemTx(tx, user, id)
+		if e != nil {
 			return nil, "", e
 		}
 		bid, e := insertInventoryBatch(tx, user, id, r.InventoryBatchInput)
 		if e != nil {
 			return nil, "", e
 		}
-		if e := tx.Model(&model.InventoryItem{}).Where("user_id = ? AND id = ?", user, id).Update("updated_at", time.Now()).Error; e != nil {
+		if e := updateInventoryBatchParent(tx, item, r.Status == "have"); e != nil {
 			return nil, "", e
 		}
 		out, e := inventoryItemTx(tx, user, id)
@@ -348,11 +417,15 @@ func (s *InventoryService) UpdateItem(user uint, id string, r UpdateInventoryIte
 		}
 		old.Name = r.Name
 		old.Spec = r.Spec
+		old.Barcode = inventoryOptionalText(r.Barcode, old.Barcode)
 		old.CategoryID = r.CategoryID
 		old.Appearance = r.Appearance
 		old.Archived = r.Archived
+		if r.NeedRestock != nil {
+			old.NeedRestock = *r.NeedRestock
+		}
 		old.Version++
-		result := tx.Model(&model.InventoryItem{}).Where("id = ? AND user_id = ? AND version = ?", id, user, r.Version).Select("name", "spec", "category_id", "appearance", "archived", "version", "updated_at").Updates(old)
+		result := tx.Model(&model.InventoryItem{}).Where("id = ? AND user_id = ? AND version = ?", id, user, r.Version).Select("name", "spec", "barcode", "category_id", "appearance", "archived", "need_restock", "version", "updated_at").Updates(old)
 		if result.Error != nil {
 			return result.Error
 		}
@@ -369,7 +442,8 @@ func (s *InventoryService) UpdateBatch(user uint, id, bid string, r UpdateInvent
 		return nil, ErrInventoryInvalid
 	}
 	err = s.write(user, func(tx *gorm.DB) error {
-		if _, e := inventoryItemTx(tx, user, id); e != nil {
+		item, e := inventoryItemTx(tx, user, id)
+		if e != nil {
 			return e
 		}
 		var b model.InventoryBatch
@@ -382,17 +456,19 @@ func (s *InventoryService) UpdateBatch(user uint, id, bid string, r UpdateInvent
 		if b.Version != r.Version {
 			return ErrInventoryConflict
 		}
-		result := tx.Model(&model.InventoryBatch{}).Where("user_id = ? AND id = ? AND version = ?", user, bid, r.Version).Updates(map[string]any{"location": r.Location, "status": r.Status, "expires_on": r.ExpiresOn, "confirmed_on": time.Now().Format("2006-01-02"), "version": r.Version + 1})
+		if r.Quantity.Set {
+			b.Quantity = normalizedInventoryQuantity(r.Quantity.Value)
+		}
+		result := tx.Model(&model.InventoryBatch{}).Where("user_id = ? AND id = ? AND version = ?", user, bid, r.Version).Updates(map[string]any{"quantity": b.Quantity, "unit": inventoryOptionalText(r.Unit, b.Unit), "opened_on": inventoryOptionalText(r.OpenedOn, b.OpenedOn), "location": r.Location, "status": r.Status, "expires_on": r.ExpiresOn, "confirmed_on": time.Now().Format("2006-01-02"), "version": r.Version + 1})
 		if result.Error != nil {
 			return result.Error
 		}
 		if result.RowsAffected != 1 {
 			return ErrInventoryConflict
 		}
-		if e := tx.Model(&model.InventoryItem{}).Where("user_id = ? AND id = ?", user, id).Update("updated_at", time.Now()).Error; e != nil {
+		if e := updateInventoryBatchParent(tx, item, b.Status != "have" && r.Status == "have"); e != nil {
 			return e
 		}
-		var e error
 		out, e = inventoryItemTx(tx, user, id)
 		return e
 	})

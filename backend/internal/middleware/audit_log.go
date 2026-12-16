@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -71,7 +72,8 @@ func shouldAudit(path, method string, status int) bool {
 	}
 
 	// Audit backup/restore operations
-	if path == "/api/v1/backup" || path == "/api/v1/restore" {
+	if path == "/api/v1/backup" || path == "/api/v1/restore" ||
+		(method == "POST" && strings.HasPrefix(path, "/api/v1/restore/") && strings.HasSuffix(path, "/cancel")) {
 		return true
 	}
 

@@ -17,6 +17,7 @@ var (
 	ErrAIProviderNameRequired    = errors.New("ai provider name is required")
 	ErrAIProviderBaseURLRequired = errors.New("ai provider base url is required")
 	ErrAIProviderBaseURLInvalid  = errors.New("ai provider base url is invalid")
+	ErrAIProviderKeyRequired     = errors.New("ai provider origin changed; supply a new key")
 	ErrAIProviderModelRequired   = errors.New("ai provider model is required")
 	ErrAIProviderTypeUnsupported = errors.New("ai provider type is unsupported")
 )
@@ -89,8 +90,8 @@ func (s *AIProviderService) ListPresets() []AIProviderPresetResponse {
 			Name:         "DeepSeek",
 			ProviderType: aiProviderTypeOpenAICompatible,
 			BaseURL:      "https://api.deepseek.com",
-			Model:        "deepseek-v4-flash",
-			Models:       []string{"deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"},
+			Model:        "deepseek-flash",
+			Models:       []string{"deepseek-flash", "deepseek-v4-flash", "deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"},
 		},
 		{
 			ID:           "openai",
@@ -164,6 +165,10 @@ func (s *AIProviderService) Update(id string, userID uint, req SaveAIProviderReq
 	if err != nil {
 		return nil, err
 	}
+	if provider.APIKeyCiphertext != "" && strings.TrimSpace(req.APIKey) == "" &&
+		!sameProviderOrigin(provider.BaseURL, normalized.BaseURL) {
+		return nil, ErrAIProviderKeyRequired
+	}
 
 	provider.Name = normalized.Name
 	provider.ProviderType = normalized.ProviderType
@@ -182,6 +187,29 @@ func (s *AIProviderService) Update(id string, userID uint, req SaveAIProviderReq
 		return nil, err
 	}
 	return aiProviderResponse(provider), nil
+}
+
+// Changing the model or API path can reuse a saved key on the same service.
+// Switching services requires a deliberate new credential.
+func sameProviderOrigin(before, after string) bool {
+	left, err := url.Parse(before)
+	if err != nil || left.Host == "" {
+		return false
+	}
+	right, err := url.Parse(after)
+	if err != nil || !strings.EqualFold(left.Scheme, right.Scheme) || !strings.EqualFold(left.Hostname(), right.Hostname()) {
+		return false
+	}
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if u.Scheme == "https" {
+			return "443"
+		}
+		return "80"
+	}
+	return port(left) == port(right)
 }
 
 func (s *AIProviderService) Delete(id string, userID uint) error {

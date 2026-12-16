@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"math"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	_ "github.com/mattn/go-sqlite3"
@@ -57,7 +58,9 @@ func TestExactAmountIntegerBoundaryDriverValues(t *testing.T) {
 	}
 	for _, value := range []any{
 		"9223372036854775808", []byte("-9223372036854775809"),
-		"1.5", []byte("invalid"), true, math.NaN(), math.Inf(1),
+		"", []byte{}, "1.5", []byte("1.5"), "1e2", "+", "-", "1.", []byte("invalid"),
+		true, 1.2, math.NaN(), math.Inf(1), math.Inf(-1),
+		int64(math.MinInt64), int64(math.MaxInt64),
 		float64(MaxMinorUnits + 1), int64(3518437208883213),
 	} {
 		var amount ExactAmount
@@ -76,7 +79,47 @@ func TestExactAmountIntegerBoundaryDriverValues(t *testing.T) {
 		t.Fatalf("NULL did not reset amount: %v, %v", amount.Amount(), err)
 	}
 	var nilAmount *ExactAmount
-	if err := nilAmount.Scan(int64(0)); err == nil {
+	if nilAmount.Scan(nil) == nil || nilAmount.Scan(int64(0)) == nil {
 		t.Fatal("nil scanner accepted")
+	}
+}
+
+func TestExactAmountAcrossPrecisionTransitions(t *testing.T) {
+	// At these powers of two the spacing between decimal float values changes.
+	// Use the legacy SQL encoder as the oracle, including for adjacent valid cents.
+	var total ExactAmount
+	for _, center := range []int64{0, (1 << 45) * 100, (1 << 46) * 100, MaxMinorUnits - 512} {
+		for delta := int64(-512); delta <= 512; delta++ {
+			for _, cents := range []int64{center + delta, -(center + delta)} {
+				want := FromCents(cents)
+				back, err := want.Value()
+				exact := err == nil && back == cents
+				if !exact {
+					want = 0
+				}
+				if err := total.Scan(cents); (err == nil) != exact || total.Amount() != want {
+					t.Fatalf("Scan(%d) = %v, %v; want %v, exact=%t", cents, total.Amount(), err, want, exact)
+				}
+			}
+		}
+	}
+}
+
+func TestExactAmountRejectsDriftDuringScanAcrossDriverEncodings(t *testing.T) {
+	var a ExactAmount
+	if a.Amount() != 0 || a.GormDataType() != "bigint" {
+		t.Fatal("invalid zero value or SQL type")
+	}
+	var scan sql.Scanner = &a
+	for _, n := range []int64{3518437208883213, -3518437208883213, 9007199254740990, -9007199254740990, MaxMinorUnits + 1, -MaxMinorUnits - 1} {
+		decimal := strconv.FormatInt(n, 10)
+		for _, raw := range []any{n, float64(n), decimal, []byte(decimal)} {
+			if err := scan.Scan(int64(99)); err != nil || a.Amount() != 0.99 {
+				t.Fatalf("cannot reuse scanner: %v, %v", a.Amount(), err)
+			}
+			if err := scan.Scan(raw); err == nil || a.Amount() != 0 {
+				t.Errorf("Scan(%T %v) = %v, %v; want immediate error and zero", raw, raw, a.Amount(), err)
+			}
+		}
 	}
 }

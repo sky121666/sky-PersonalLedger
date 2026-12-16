@@ -60,6 +60,27 @@ func (s *BackupService) rejectCrossUserBackupReferences(targetUserID uint, backu
 		categoryIDs.reference(optionalBackupReference(backup.Budgets[i].CategoryID))
 		memberIDs.reference(optionalBackupReference(backup.Budgets[i].MemberID))
 	}
+	if len(backup.RecurringTransactions) > 0 {
+		types := make(map[string]string, len(backup.Categories))
+		for _, c := range backup.Categories {
+			types[c.ID] = c.Type
+		}
+		seen := make(map[string]bool)
+		var ids []string
+		for _, rule := range backup.RecurringTransactions {
+			if rule.ID == "" || len(rule.ID) > 36 || seen[rule.ID] || rule.UserID == 0 || !validRecurring(rule) ||
+				(rule.CategoryID != nil && types[*rule.CategoryID] != rule.Type) {
+				return invalidBackupOwnership(errors.New("invalid recurring transaction"))
+			}
+			seen[rule.ID] = true
+			ids = append(ids, rule.ID)
+			accountIDs.reference(rule.AccountID)
+			categoryIDs.reference(optionalBackupReference(rule.CategoryID))
+		}
+		if err := rejectOtherOwnerReferences(s.db, "recurring_transactions", targetUserID, ids); err != nil {
+			return err
+		}
+	}
 	for i := range backup.Templates {
 		accountIDs.reference(backup.Templates[i].AccountID)
 		categoryIDs.reference(optionalBackupReference(backup.Templates[i].CategoryID))

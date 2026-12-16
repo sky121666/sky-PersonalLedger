@@ -99,9 +99,15 @@ func performTransactionImportPreviewRequest(
 	userID uint,
 	filename string,
 	content []byte,
+	accounts ...string,
 ) *httptest.ResponseRecorder {
 	body := &bytes.Buffer{}
 	writer := multipart.NewWriter(body)
+	for _, account := range accounts {
+		if err := writer.WriteField("account_id", account); err != nil {
+			panic(err)
+		}
+	}
 	if filename != "" {
 		part, err := writer.CreateFormFile("file", filename)
 		if err != nil {
@@ -169,4 +175,70 @@ func transactionImportIDFromResponse(t *testing.T, response *httptest.ResponseRe
 		t.Fatalf("preview response omitted id: %s", response.Body.String())
 	}
 	return envelope.Data.ID
+}
+
+func TestTransactionImportPreviewChannelAccount(t *testing.T) {
+	f := newTransactionImportHandlerFixture(t)
+	data := []byte("交易时间,交易类型,收/支,金额(元),当前状态,交易单号\n2026-06-15,商户消费,支出,1.00,支付成功,WX1234\n")
+	for _, accounts := range [][]string{nil, {"missing"}, {f.account.ID, f.account.ID}} {
+		result := performTransactionImportPreviewRequest(f.handler, f.userID, "bill.csv", data, accounts...)
+		if result.Code != http.StatusBadRequest {
+			t.Fatalf("%d %s", result.Code, result.Body)
+		}
+	}
+	result := performTransactionImportPreviewRequest(f.handler, f.userID, "bill.csv", data, f.account.ID)
+	if result.Code != http.StatusOK || !strings.Contains(result.Body.String(), `"format":"wechat"`) {
+		t.Fatalf("%d %s", result.Code, result.Body)
+	}
+}
+
+func TestTransactionImportReconciliationHTTP(t *testing.T) {
+	f := newTransactionImportHandlerFixture(t)
+	data := []byte("交易时间,交易类型,收/支,金额(元),当前状态,交易单号\n2026-06-15,商户消费,支出,1.00,支付成功,WX1234\n")
+	id := transactionImportIDFromResponse(t, performTransactionImportPreviewRequest(f.handler, f.userID, "bill.csv", data, f.account.ID))
+	router := gin.New()
+	router.Use(func(c *gin.Context) { c.Set("userID", f.userID); c.Next() })
+	router.GET("/:id/reconciliation", f.handler.Reconciliation)
+	router.POST("/:id/reconciliation", f.handler.CommitReconciliation)
+	request := func(query, body string, want int) *httptest.ResponseRecorder {
+		t.Helper()
+		method := http.MethodGet
+		if body != "" {
+			method = http.MethodPost
+		}
+		req := httptest.NewRequest(method, "/"+id+"/reconciliation"+query, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		out := httptest.NewRecorder()
+		router.ServeHTTP(out, req)
+		if out.Code != want {
+			t.Fatalf("want %d, got %d %s", want, out.Code, out.Body)
+		}
+		return out
+	}
+	for _, query := range []string{"?offset=-1", "?limit=101", "?limit=0", "?offset=abc", "?limit=2&limit=1"} {
+		request(query, "", 400)
+	}
+	out := request("", "", 200)
+	var envelope struct {
+		Data service.TransactionImportReconciliation `json:"data"`
+	}
+	if err := json.Unmarshal(out.Body.Bytes(), &envelope); err != nil || envelope.Data.Revision == "" || envelope.Data.NewRows != 1 || !strings.Contains(out.Body.String(), `"matches":[]`) {
+		t.Fatalf("%s %v", out.Body, err)
+	}
+	request("", strings.Repeat(" ", 2<<20)+"{}", 413)
+	request("", `{"revision":"x","decisions":[],"user_id":1}`, 400)
+	request("", `{}{}`, 400)
+	request("", `{"revision":"old","decisions":[]}`, 409)
+	prefix := `{"revision":"` + envelope.Data.Revision + `","decisions":`
+	request("", prefix+`null}`, 400)
+	request("", prefix+`[{"row":2,"action":"skip","action":"create"}]}`, 400)
+	request("", prefix+`[{"row":2,"action":"skip","transaction_id":null}]}`, 400)
+	request("", prefix+`[],"decisions":[]}`, 400)
+	request("", prefix+`[{"row":2,"action":"unknown"}]}`, 422)
+	body := prefix + `[{"row":2,"action":"skip"}]}`
+	if out := request("", body, 200); !strings.Contains(out.Body.String(), `"skipped_rows":1`) {
+		t.Fatal(out.Body)
+	}
+	request("", body, 409)
+	request("", "", 409)
 }

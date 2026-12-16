@@ -4,7 +4,9 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -389,6 +391,36 @@ func (h *AuthHandler) UpdateProfile(c *gin.Context) {
 			return
 		}
 		internalServerError(c, err, "failed to update profile")
+		return
+	}
+	response.Success(c, profile)
+}
+
+type UpdateHomePresetRequest struct {
+	HomePreset string `json:"home_preset"`
+}
+
+func (h *AuthHandler) UpdateHomePreset(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+
+	var req UpdateHomePresetRequest
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil || decoder.Decode(new(any)) != io.EOF {
+		response.BadRequest(c, "invalid request")
+		return
+	}
+
+	profile, err := h.service.UpdateHomePreset(userID, req.HomePreset)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidHomePreset):
+			response.BadRequest(c, "invalid home preset")
+		case errors.Is(err, gorm.ErrRecordNotFound):
+			response.NotFound(c, "profile not found")
+		default:
+			internalServerError(c, err, "failed to update home preset")
+		}
 		return
 	}
 	response.Success(c, profile)

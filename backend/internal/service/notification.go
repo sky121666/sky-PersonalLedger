@@ -76,11 +76,12 @@ type NotificationSettingRequest struct {
 	WebhookURL     string `json:"webhook_url"`
 	WebhookSecret  string `json:"webhook_secret"`
 
-	NotifyPaymentDue   bool `json:"notify_payment_due"`
-	NotifyBudgetAlert  bool `json:"notify_budget_alert"`
-	NotifyLendingDue   bool `json:"notify_lending_due"`
-	NotifyAnnualReport bool `json:"notify_annual_report"`
-	AdvanceDays        int  `json:"advance_days"`
+	NotifyPaymentDue      bool  `json:"notify_payment_due"`
+	NotifyBudgetAlert     bool  `json:"notify_budget_alert"`
+	NotifyInventoryExpiry *bool `json:"notify_inventory_expiry,omitempty"`
+	NotifyLendingDue      bool  `json:"notify_lending_due"`
+	NotifyAnnualReport    bool  `json:"notify_annual_report"`
+	AdvanceDays           int   `json:"advance_days"`
 }
 
 func (s *NotificationService) Get(userID uint) (*model.NotificationSetting, error) {
@@ -93,14 +94,15 @@ func (s *NotificationService) Get(userID uint) (*model.NotificationSetting, erro
 			return nil, err
 		}
 		return &model.NotificationSetting{
-			UserID:             userID,
-			SmtpPort:           587,
-			NotifyPaymentDue:   true,
-			NotifyBudgetAlert:  true,
-			NotifyLendingDue:   true,
-			NotifyLogin:        true,
-			NotifyAnnualReport: true,
-			AdvanceDays:        3,
+			UserID:                userID,
+			SmtpPort:              587,
+			NotifyPaymentDue:      true,
+			NotifyBudgetAlert:     true,
+			NotifyLendingDue:      true,
+			NotifyInventoryExpiry: true,
+			NotifyLogin:           true,
+			NotifyAnnualReport:    true,
+			AdvanceDays:           3,
 		}, nil
 	}
 	if err := s.migrateSettingSecrets(setting); err != nil {
@@ -149,26 +151,33 @@ func (s *NotificationService) Update(userID uint, req NotificationSettingRequest
 		return nil, err
 	}
 
+	notifyInventoryExpiry := true
+	if req.NotifyInventoryExpiry != nil {
+		notifyInventoryExpiry = *req.NotifyInventoryExpiry
+	} else if existing != nil {
+		notifyInventoryExpiry = existing.NotifyInventoryExpiry
+	}
 	setting := &model.NotificationSetting{
-		UserID:             userID,
-		Enabled:            req.Enabled,
-		WecomEnabled:       req.WecomEnabled,
-		WecomWebhook:       storedWecomWebhook,
-		DingtalkEnabled:    req.DingtalkEnabled,
-		DingtalkWebhook:    storedDingtalkWebhook,
-		EmailEnabled:       req.EmailEnabled,
-		SmtpHost:           req.SmtpHost,
-		SmtpPort:           req.SmtpPort,
-		SmtpUser:           req.SmtpUser,
-		SmtpFrom:           req.SmtpFrom,
-		EmailTo:            req.EmailTo,
-		WebhookEnabled:     req.WebhookEnabled,
-		WebhookURL:         storedWebhookURL,
-		NotifyPaymentDue:   req.NotifyPaymentDue,
-		NotifyBudgetAlert:  req.NotifyBudgetAlert,
-		NotifyLendingDue:   req.NotifyLendingDue,
-		NotifyAnnualReport: req.NotifyAnnualReport,
-		AdvanceDays:        req.AdvanceDays,
+		NotifyInventoryExpiry: notifyInventoryExpiry,
+		UserID:                userID,
+		Enabled:               req.Enabled,
+		WecomEnabled:          req.WecomEnabled,
+		WecomWebhook:          storedWecomWebhook,
+		DingtalkEnabled:       req.DingtalkEnabled,
+		DingtalkWebhook:       storedDingtalkWebhook,
+		EmailEnabled:          req.EmailEnabled,
+		SmtpHost:              req.SmtpHost,
+		SmtpPort:              req.SmtpPort,
+		SmtpUser:              req.SmtpUser,
+		SmtpFrom:              req.SmtpFrom,
+		EmailTo:               req.EmailTo,
+		WebhookEnabled:        req.WebhookEnabled,
+		WebhookURL:            storedWebhookURL,
+		NotifyPaymentDue:      req.NotifyPaymentDue,
+		NotifyBudgetAlert:     req.NotifyBudgetAlert,
+		NotifyLendingDue:      req.NotifyLendingDue,
+		NotifyAnnualReport:    req.NotifyAnnualReport,
+		AdvanceDays:           req.AdvanceDays,
 	}
 
 	if req.DingtalkSecret != "" {
@@ -203,6 +212,13 @@ func (s *NotificationService) Update(userID uint, req NotificationSettingRequest
 		return nil, err
 	}
 
+	// GORM applies default:true to false booleans on first insert.
+	if setting.NotifyInventoryExpiry != notifyInventoryExpiry {
+		setting.NotifyInventoryExpiry = notifyInventoryExpiry
+		if err := s.repo.Update(setting); err != nil {
+			return nil, err
+		}
+	}
 	return s.repo.GetByUserID(userID)
 }
 
@@ -881,4 +897,20 @@ func (s *NotificationService) SendPaymentDueNotification(userID uint, loanName s
 
 	title, content := paymentDueNotificationMessage(loanName, amount, paymentDay, daysUntilDue)
 	return s.SendNotification(userID, title, content)
+}
+
+func inventoryExpiryNotificationMessage(itemName, spec, location, expiresOn string, daysUntilExpiry int) (string, string) {
+	if spec != "" {
+		itemName += "（" + spec + "）"
+	}
+	if location != "" {
+		itemName += "，存放位置：" + location
+	}
+	status := "今天到期"
+	if daysUntilExpiry < 0 {
+		status = fmt.Sprintf("已过期 %d 天", -daysUntilExpiry)
+	} else if daysUntilExpiry > 0 {
+		status = fmt.Sprintf("%d 天后到期", daysUntilExpiry)
+	}
+	return "物品到期提醒", fmt.Sprintf("%s，到期日：%s，%s", itemName, expiresOn, status)
 }

@@ -138,6 +138,22 @@ func (h *BackupHandler) Restore(c *gin.Context) {
 func (h *BackupHandler) RestoreStatus(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	result, err := h.backupService.RestoreStatus(middleware.GetUserID(c), c.Param("operationID"))
+	respondRestoreStatus(c, result, err)
+}
+
+// This is an explicit reservation, never a rollback. The restore service
+// serializes it with uploads, returning the actual outcome if the upload won.
+func (h *BackupHandler) CancelRestoreOperation(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
+	if c.Request.ContentLength != 0 {
+		response.BadRequest(c, "终止恢复无需上传文件")
+		return
+	}
+	result, err := h.backupService.RejectRestoreOperation(middleware.GetUserID(c), c.Param("operationID"))
+	respondRestoreStatus(c, result, err)
+}
+
+func respondRestoreStatus(c *gin.Context, result service.RestoreResult, err error) {
 	if errors.Is(err, service.ErrRestoreOperationID) {
 		response.BadRequest(c, "恢复操作标识无效")
 		return

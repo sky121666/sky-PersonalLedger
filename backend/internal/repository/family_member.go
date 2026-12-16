@@ -48,9 +48,25 @@ func (r *FamilyMemberRepository) Update(member *model.FamilyMember) error {
 }
 
 func (r *FamilyMemberRepository) ClearDefault(userID uint, exceptID string) error {
-	query := r.db.Model(&model.FamilyMember{}).Where("user_id = ?", userID)
+	query := r.db.Model(&model.FamilyMember{}).Where("user_id = ? AND is_default = ?", userID, true)
 	if exceptID != "" {
 		query = query.Where("id <> ?", exceptID)
 	}
 	return query.Update("is_default", false).Error
+}
+
+// WriteForUser serializes changes to the default flag, including first-member
+// creation, even when the requests target different member rows.
+func (r *FamilyMemberRepository) WriteForUser(userID uint, write func(*FamilyMemberRepository) error) error {
+	locked := func(tx *gorm.DB) error {
+		if _, err := NewUserRepository(tx).GetByIDForUpdate(userID); err != nil {
+			return err
+		}
+		return write(NewFamilyMemberRepository(tx))
+	}
+	if _, nested := r.db.Statement.ConnPool.(gorm.TxCommitter); nested {
+		// A savepoint keeps a failed switch atomic without retaking SQLite's writer lock.
+		return r.db.Transaction(locked)
+	}
+	return FinanceWriteTransaction(r.db, locked)
 }
