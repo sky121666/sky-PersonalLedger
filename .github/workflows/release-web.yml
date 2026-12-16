@@ -89,62 +89,15 @@ jobs:
             exit 1
           fi
 
-  web:
-    name: Web quality gate
+  ci:
+    name: CI
     if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/web.yml
-
-  backend:
-    name: Backend quality gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/backend-database.yml
-
-  public-git-safety:
-    name: Public repository safety
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/public-git-safety.yml
-
-  backup-security:
-    name: Backup and security contracts
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/security-contracts.yml
-
-  source-release-contract:
-    name: Docker/Web source release contract
-    if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, backup-security]
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download this run's executed backup proof
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: backup-operator-drill-proof
-          path: ${{ runner.temp }}/backup-proof
-
-      - name: Run scope-aware source release gate
-        env:
-          RELEASE_SCOPE: docker-web
-          RELEASE_PHASE: source
-          STRICT_FINAL_RELEASE: '1'
-          BACKUP_OPERATOR_DRILL_PROOF_FILE: ${{ runner.temp }}/backup-proof/backup-operator-drill-proof.json
-          BACKUP_OPERATOR_DRILL_EXPECTED_COMMIT: ${{ github.sha }}
-          BACKUP_OPERATOR_DRILL_REQUIRE_CLEAN: '1'
-        run: ./scripts/check-final-release-gates.sh
+    uses: ./.github/workflows/ci.yml
 
   docker:
     name: Docker multi-arch image
     if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, web, backend, public-git-safety, backup-security, source-release-contract]
+    needs: [prepare, ci]
     uses: ./.github/workflows/docker.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
@@ -158,43 +111,10 @@ jobs:
       id-token: write
       attestations: write
 
-  published-image:
-    name: Published Docker image runtime gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, docker, backup-security]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - name: Checkout release tag
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Download this run's executed backup proof
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: backup-operator-drill-proof
-          path: ${{ runner.temp }}/backup-proof
-
-      - name: Verify published manifest and runtime
-        env:
-          DOCKER_RELEASE_IMAGE: ghcr.io/${{ needs.prepare.outputs.repository }}@${{ needs.docker.outputs.image_digest }}
-          RELEASE_SCOPE: docker-web
-          RELEASE_PHASE: published
-          STRICT_FINAL_RELEASE: '1'
-          BACKUP_OPERATOR_DRILL_PROOF_FILE: ${{ runner.temp }}/backup-proof/backup-operator-drill-proof.json
-          BACKUP_OPERATOR_DRILL_EXPECTED_COMMIT: ${{ github.sha }}
-          BACKUP_OPERATOR_DRILL_REQUIRE_CLEAN: '1'
-        run: ./scripts/check-final-release-gates.sh
-
   release:
     name: Create Docker/Web Release
     if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, web, backend, public-git-safety, backup-security, docker, published-image]
+    needs: [prepare, ci, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

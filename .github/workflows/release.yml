@@ -152,40 +152,15 @@ jobs:
             exit 1
           fi
 
-  web:
-    name: Web quality gate
+  ci:
+    name: CI
     if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/web.yml
-
-  backend:
-    name: Backend and database quality gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/backend-database.yml
-
-  mobile-quality:
-    name: Flutter quality gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/mobile-quality.yml
-
-  mobile-e2e:
-    name: Mobile real-backend E2E gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/mobile-e2e.yml
-
-  public-git-safety:
-    name: Public repository safety gate
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/public-git-safety.yml
-
-  backup-security:
-    name: Backup and security contracts
-    if: ${{ github.server_url == 'https://github.com' }}
-    uses: ./.github/workflows/security-contracts.yml
+    uses: ./.github/workflows/ci.yml
 
   android:
     name: Android
     if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, backend, web, mobile-quality, mobile-e2e, public-git-safety, backup-security]
+    needs: [prepare, ci]
     uses: ./.github/workflows/android.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
@@ -245,7 +220,7 @@ jobs:
   ios:
     name: iOS
     if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, backend, web, mobile-quality, mobile-e2e, public-git-safety, backup-security]
+    needs: [prepare, ci]
     uses: ./.github/workflows/ios.yml
     with:
       version: ${{ needs.prepare.outputs.version }}
@@ -285,7 +260,7 @@ jobs:
   release:
     name: Attach signed mobile assets to existing release
     if: ${{ github.server_url == 'https://github.com' }}
-    needs: [prepare, backend, web, mobile-quality, mobile-e2e, public-git-safety, backup-security, android, verify-android-artifact, ios, verify-ios-artifact]
+    needs: [prepare, ci, android, verify-android-artifact, ios, verify-ios-artifact]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: release

@@ -29,7 +29,7 @@ docker_go_version="$(sed -nE 's/^FROM golang:([0-9]+\.[0-9]+\.[0-9]+)-.*/\1/p' "
 [[ -n "$go_version" && "$go_version" == "$docker_go_version" ]] ||
   fail "Go version $go_version does not match Docker $docker_go_version"
 
-if ! grep -Fq "node-version-file: '.node-version'" "$ROOT_DIR/.github/workflows/web.yml"; then
+if ! grep -Fq "node-version-file: '.node-version'" "$ROOT_DIR/.github/workflows/ci.yml"; then
   fail "Web CI must read Node from .node-version"
 fi
 
@@ -52,7 +52,7 @@ if (process.argv[3] === 'true') {
   assert.equal(actual, pnpm, `Active pnpm must match packageManager (${pnpm})`)
 }
 assert.ok(read('Dockerfile').includes(`npm install --global pnpm@${pnpm} && pnpm install --frozen-lockfile`), 'Docker must install the manifest pnpm version')
-assert.ok(read('.github/workflows/web.yml').includes(`version: ${pnpm}\n`), 'Web CI must use the manifest pnpm version')
+assert.ok(read('.github/workflows/ci.yml').includes(`version: ${pnpm}\n`), 'Web CI must use the manifest pnpm version')
 console.log(`Package manager consistency checks passed: pnpm ${pnpm}`)
 JS
 
