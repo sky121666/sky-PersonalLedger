@@ -28,7 +28,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        protection?.foreground(true)
+        protection?.onResume()
         shortcuts?.foreground(true)
         preferHighestRefreshRate()
     }
@@ -38,13 +38,19 @@ class MainActivity : FlutterActivity() {
         shortcuts?.accept(this, intent)
     }
 
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        protection?.onUserLeaveHint()
+    }
+
     override fun onPause() {
-        protection?.foreground(false)
+        protection?.onPause()
         shortcuts?.foreground(false)
         super.onPause()
     }
 
     override fun onStop() {
+        protection?.onStop()
         shortcuts?.reset()
         super.onStop()
     }

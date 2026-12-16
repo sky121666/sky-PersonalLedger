@@ -20,7 +20,7 @@ internal class DeviceProtection(private val activity: Activity, messenger: Binar
 
     private val channel = MethodChannel(messenger, "personal_ledger/device_protection")
     private val handler = Handler(Looper.getMainLooper())
-    private var resumed = false
+    private val lifecycle = DeviceProtectionLifecycle(Build.VERSION.SDK_INT)
     private var active: CancellationSignal? = null
     private var reply: MethodChannel.Result? = null
     private val timeout = Runnable { cancel() }
@@ -35,17 +35,30 @@ internal class DeviceProtection(private val activity: Activity, messenger: Binar
         }
     }
 
-    fun foreground(value: Boolean) {
-        resumed = value
-        if (!value) cancel()
+    fun onResume() {
+        apply(lifecycle.onResume(SystemClock.elapsedRealtime(), activityUnavailable()))
+    }
+
+    fun onUserLeaveHint() {
+        apply(lifecycle.onUserLeaveHint())
+    }
+
+    fun onPause() {
+        apply(lifecycle.onPause(activityUnavailable()))
+    }
+
+    fun onStop() {
+        apply(lifecycle.onStop())
     }
 
     fun dispose() {
-        foreground(false)
+        apply(lifecycle.abort())
         channel.setMethodCallHandler(null)
     }
 
-    private fun foreground() = resumed && !activity.isFinishing && !activity.isDestroyed
+    private fun activityUnavailable() = activity.isFinishing || activity.isDestroyed
+
+    private fun foreground() = lifecycle.isResumed && !activityUnavailable()
 
     @Suppress("DEPRECATION")
     private fun available(): Boolean {
@@ -75,6 +88,10 @@ internal class DeviceProtection(private val activity: Activity, messenger: Binar
         }
         val signal = CancellationSignal()
         val deadline = SystemClock.elapsedRealtime() + 60_000
+        if (!lifecycle.beginAuth(deadline)) {
+            result.success(false)
+            return
+        }
         promptInUse = true
         active = signal
         reply = result
@@ -87,11 +104,18 @@ internal class DeviceProtection(private val activity: Activity, messenger: Binar
                 signal, activity.mainExecutor,
                 object : BiometricPrompt.AuthenticationCallback() {
                     override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                        if (active === signal) finish(foreground() && SystemClock.elapsedRealtime() < deadline)
+                        if (active === signal) {
+                            apply(
+                                lifecycle.onAuthSucceeded(
+                                    SystemClock.elapsedRealtime(),
+                                    activityUnavailable(),
+                                ),
+                            )
+                        }
                     }
 
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                        if (active === signal) finish(false)
+                        if (active === signal) cancel()
                     }
 
                     override fun onAuthenticationFailed() {
@@ -105,9 +129,20 @@ internal class DeviceProtection(private val activity: Activity, messenger: Binar
     }
 
     private fun cancel() {
-        val signal = active ?: return
-        finish(false)
-        runCatching { signal.cancel() }
+        apply(lifecycle.abort())
+    }
+
+    private fun apply(transition: DeviceProtectionTransition) {
+        transition.credentialPause?.let { allowed ->
+            channel.invokeMethod("credentialPause", allowed)
+        }
+        val signal = active
+        if (transition.finishWith != null) {
+            finish(transition.finishWith)
+        }
+        if (transition.cancelPrompt && signal != null) {
+            runCatching { signal.cancel() }
+        }
     }
 
     private fun finish(success: Boolean) {

@@ -5,6 +5,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:personal_ledger/app/personal_ledger_app.dart';
 import 'package:personal_ledger/core/providers/core_providers.dart';
 import 'package:personal_ledger/core/storage/secure_storage_service.dart';
+import 'package:personal_ledger/features/security/data/device_protection_store.dart';
 
 const _serverUrl = String.fromEnvironment('LEDGER_E2E_SERVER_URL');
 const _password = String.fromEnvironment('LEDGER_E2E_PASSWORD');
@@ -29,7 +30,12 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [secureStorageServiceProvider.overrideWithValue(storage)],
+          overrides: [
+            secureStorageServiceProvider.overrideWithValue(storage),
+            deviceProtectionStoreProvider.overrideWithValue(
+              _MemoryDeviceProtectionStore(),
+            ),
+          ],
           child: const PersonalLedgerApp(),
         ),
       );
@@ -265,4 +271,22 @@ class _MemorySecureStorageService extends SecureStorageService {
   Future<void> clearAll() async {
     _values.clear();
   }
+}
+
+class _MemoryDeviceProtectionStore implements DeviceProtectionStore {
+  bool _enabled = false;
+
+  @override
+  Future<bool> read() async => _enabled;
+
+  @override
+  Future<void> write(bool enabled) async {
+    _enabled = enabled;
+  }
+
+  @override
+  Future<bool> available() async => false;
+
+  @override
+  Future<bool> authenticate() async => false;
 }

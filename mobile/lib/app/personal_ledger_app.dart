@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/security/data/device_protection_store.dart';
 import '../features/security/presentation/device_protection.dart';
 import 'router/app_router.dart';
 import 'shortcuts/ledger_shortcuts.dart';
@@ -37,6 +38,7 @@ class PersonalLedgerApp extends ConsumerWidget {
       },
       routerConfig: ref.watch(appRouterProvider),
       builder: (context, child) => DeviceProtectionGate(
+        store: ref.watch(deviceProtectionStoreProvider),
         child: LedgerShortcuts(
           child: SecureStorageUpgradeBanner(child: child!),
         ),

@@ -633,7 +633,7 @@ void main() {
         _expectTextOrScaffold('企业微信', findsWidgets);
         _expectTextOrScaffold('其他通道', findsOneWidget);
         _expectTextOrScaffold('提醒规则', findsOneWidget);
-        _expectTextOrScaffold('4 项开启 · 提前 3 天', findsOneWidget);
+        _expectTextOrScaffold('5 项开启 · 提前 3 天', findsOneWidget);
         _expectByKey(const ValueKey('notification-reminder-settings'));
         await tester.tap(
           find.byKey(const ValueKey('notification-reminder-settings')),

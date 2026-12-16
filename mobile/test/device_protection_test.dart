@@ -218,4 +218,66 @@ void main() {
     expect(await store.authenticate(), isFalse);
     expect(calls, ['available', 'authenticate']);
   });
+
+  testWidgets('系统凭据校验引起的后台暂停在确认放行时保留解锁与开启能力', (tester) async {
+    Future<void> emitCredentialPause(bool allowed) async {
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final data = const StandardMethodCodec().encodeMethodCall(
+        MethodCall('credentialPause', allowed),
+      );
+      await messenger.handlePlatformMessage(
+        DeviceProtectionStore.channel.name,
+        data,
+        (_) {},
+      );
+    }
+
+    final store = _Fake();
+    await _pump(tester, store);
+    store.prompt = Completer<bool>();
+    await tester.tap(find.text('本机应用锁'));
+    await tester.pump();
+
+    await emitCredentialPause(true);
+    await _background(tester);
+    store.prompt!.complete(true);
+    await tester.pumpAndSettle();
+    expect(store.enabled, isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    await _pump(tester, store);
+    expect(deviceProtectionLocked, isTrue);
+
+    store.prompt = Completer<bool>();
+    await tester.tap(find.text('解锁'));
+    await tester.pump();
+    await emitCredentialPause(true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    store.prompt!.complete(true);
+    await tester.pump();
+    expect(deviceProtectionLocked, isTrue);
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(deviceProtectionLocked, isFalse);
+
+    await tester.pumpWidget(const SizedBox());
+    await _pump(tester, store);
+    store.prompt = Completer<bool>();
+    await tester.tap(find.text('解锁'));
+    await tester.pump();
+    await emitCredentialPause(true);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await emitCredentialPause(false);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    store.prompt!.complete(true);
+    await tester.pumpAndSettle();
+    expect(deviceProtectionLocked, isTrue);
+  });
 }

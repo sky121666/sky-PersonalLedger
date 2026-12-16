@@ -38,6 +38,8 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
   bool _busy = false;
   String? _message;
   int _generation = 0;
+  bool _authenticating = false;
+  bool _credentialPauseAllowed = false;
   late bool _active;
   Completer<void>? _resume;
 
@@ -52,7 +54,19 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
     final binding = WidgetsBinding.instance;
     _active = binding.lifecycleState == AppLifecycleState.resumed;
     binding.addObserver(this);
+    DeviceProtectionStore.channel.setMethodCallHandler(_handleChannelCall);
     unawaited(_load());
+  }
+
+  Future<void> _handleChannelCall(MethodCall call) async {
+    if (call.method != 'credentialPause') return;
+    final allowed = call.arguments == true && _authenticating;
+    _credentialPauseAllowed = allowed;
+    if (!allowed && !_active) {
+      _generation++;
+      _resume?.complete();
+      _resume = null;
+    }
   }
 
   Future<void> _load() async {
@@ -75,7 +89,10 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
 
   @override
   void dispose() {
-    if (identical(_gate, this)) _gate = null;
+    if (identical(_gate, this)) {
+      _gate = null;
+      DeviceProtectionStore.channel.setMethodCallHandler(null);
+    }
     WidgetsBinding.instance.removeObserver(this);
     _resume?.complete();
     super.dispose();
@@ -91,14 +108,24 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final wasBlocked = _blocked;
     _active = state == AppLifecycleState.resumed;
+    final allowCredentialPause =
+        _authenticating &&
+        _credentialPauseAllowed &&
+        state != AppLifecycleState.detached;
     if (state == AppLifecycleState.hidden ||
         state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      _generation++;
+      if (!allowCredentialPause) {
+        _generation++;
+      }
       if (_enabled == true) _locked = true;
       _message = null;
     }
-    if (_active || state != AppLifecycleState.inactive) {
+    if (_active) {
+      _credentialPauseAllowed = false;
+    }
+    if (_active ||
+        (!allowCredentialPause && state != AppLifecycleState.inactive)) {
       _resume?.complete();
       _resume = null;
     }
@@ -130,6 +157,8 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
         return;
       }
       if (!current() || !_active) return;
+      _authenticating = true;
+      _credentialPauseAllowed = false;
       final success = await widget.store.authenticate().timeout(
         const Duration(seconds: 90),
       );
@@ -159,6 +188,8 @@ class _DeviceProtectionGateState extends State<DeviceProtectionGate>
     } catch (_) {
       if (current()) _message = '系统验证不可用。$_setup';
     } finally {
+      _authenticating = false;
+      _credentialPauseAllowed = false;
       if (mounted) setState(() => _busy = false);
     }
   }

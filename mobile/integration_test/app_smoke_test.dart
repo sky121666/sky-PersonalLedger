@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:personal_ledger/app/personal_ledger_app.dart';
 import 'package:personal_ledger/features/auth/application/auth_controller.dart';
+import 'package:personal_ledger/features/security/data/device_protection_store.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,9 @@ void main() {
       ProviderScope(
         overrides: [
           authControllerProvider.overrideWith(_TestAuthController.new),
+          deviceProtectionStoreProvider.overrideWithValue(
+            _DisabledDeviceProtectionStore(),
+          ),
         ],
         child: const PersonalLedgerApp(),
       ),
@@ -50,6 +54,9 @@ void main() {
             controller = _TestAuthController(captureLogin: true);
             return controller;
           }),
+          deviceProtectionStoreProvider.overrideWithValue(
+            _DisabledDeviceProtectionStore(),
+          ),
         ],
         child: const PersonalLedgerApp(),
       ),
@@ -133,4 +140,18 @@ class _TestAuthController extends AuthController {
       errorMessage: null,
     );
   }
+}
+
+class _DisabledDeviceProtectionStore implements DeviceProtectionStore {
+  @override
+  Future<bool> read() async => false;
+
+  @override
+  Future<void> write(bool enabled) async {}
+
+  @override
+  Future<bool> available() async => false;
+
+  @override
+  Future<bool> authenticate() async => false;
 }
