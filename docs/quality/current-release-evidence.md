@@ -11,7 +11,7 @@ python3 scripts/release_evidence.py inventory --file docs/quality/release-change
 STRICT_RELEASE_SCOPE=1 ./scripts/check-release-change-inventory.sh
 ```
 
-检查集合为基线到候选 HEAD 的已提交差异、候选 HEAD 到本地索引/工作区差异、未忽略的未跟踪文件。Git 用 NUL 分隔路径，重命名拆成旧/新路径；不存在目录前缀、文本子串或空 `git status` 的豁免。每个实际路径均在清单内以 JSON 字符串保存；默认输出仅包含基线、候选和数量，`--list-paths` 可显式列出全部路径。最终编辑完成后再生成一次清单。
+默认库存以发布基线与最终工作区的差异为准，包括未忽略的新文件。已撤销的变更仍检查禁入路径。指定其他候选时同时核对候选差异与工作区改动。
 
 HTTP 演练只使用临时目录内两个 SQLite 实例和本地假 AI。Go 编译一次，直接管理服务器进程并回收；不会用 `go run` 子进程或命令替换取得 PID。所有 `LEDGER_` 环境变量先清除再设置隔离路径；仅这两个临时实例开启 `LEDGER_SECURITY_ALLOW_PRIVATE_OUTBOUND=true`，供 loopback 假 AI 调用。真实账号、数据库、上传目录和外部 AI 不参与。
 

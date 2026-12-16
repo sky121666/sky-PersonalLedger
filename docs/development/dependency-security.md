@@ -19,7 +19,7 @@
 
 ## pnpm 12 安装策略
 
-Node、pnpm 和直接依赖使用明确版本，锁文件由 pnpm 12.11.2 生成。
+Node、pnpm 和直接依赖使用明确版本，锁文件由 pnpm 12.29.0 生成。
 `pnpm-workspace.yaml` 的 `minimumReleaseAgeExclude` 仅列出本次选择、尚处于 pnpm
 默认发布时间等待期的精确版本，不按包通配符豁免，不全局关闭等待期。后续升级应重新
 审查该列表，不能把这些例外扩展到未来版本。
@@ -51,7 +51,6 @@ pnpm --dir web test
 pnpm --dir web build
 pnpm --dir web verify:loading
 pnpm --dir web verify:attachments
-./scripts/verify-web-e2e.sh
 ```
 
 其中真实后端 E2E 脚本会启动临时实例，适用于 CI 或明确批准的独立演练；

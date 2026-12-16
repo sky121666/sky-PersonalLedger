@@ -1,0 +1,198 @@
+{
+  "registration_sha256": "01d26be277c0dbb6e6c2588d131916b2283dbf430f5db5dcab2dea6e1882efec",
+  "amendment_sha256": "ed24c5c457b0d9b33d87910130fe7ed7228f7155d2910e4704b383538ede6905",
+  "compact_registration_sha256": "48d1cb19fcff92db6297b9ec1c29296954b0d55d268eeed93cd9e3e052a650e6",
+  "baseline": "043bbb272374162bbdf1dd2968ddbcf1e02ce0ee",
+  "task": "backend/internal/money/exact_amount.go",
+  "actor_requested": "opencode / magpie/workbuddy/deepseek-v4.1-flash / low",
+  "actor_executed_model": null,
+  "reviewer": "magpie-codex / codex/gpt-6.3-astra / high",
+  "non_markdown_tree_sha256": "5b8cba45a934ffd2a1dde2841dc9c7ddbc8a27b0dbe91fbece93ae91d58b8ef6",
+  "source_docs": 125,
+  "source_bytes": 1159737,
+  "remaining_bytes": 557059,
+  "files": {
+    "保留": 57,
+    "修订": 24,
+    "删除": 44
+  },
+  "classification_heuristic": {
+    "D": 3574,
+    "J": 4436,
+    "M": 4548
+  },
+  "project_skills": 0,
+  "cursor_rules": 0,
+  "unopened": 121,
+  "reads_verified": 198,
+  "score_order": [
+    "Shape",
+    "Drivers",
+    "Null",
+    "Bad",
+    "Reuse",
+    "Loss",
+    "Stress",
+    "Original",
+    "reuse_logic",
+    "maintainability"
+  ],
+  "point_vectors": {
+    "A1": "1110000000",
+    "A2": "1111011011",
+    "A3": "1110000001",
+    "B1": "1111000001",
+    "B2": "0111011011",
+    "B3": "1111011010",
+    "C1": "1010000000",
+    "C2": "0110000000",
+    "C3": "1111000000",
+    "D1": "1111011010",
+    "D2": "1111011010",
+    "D3": "1110000001"
+  },
+  "scores": {
+    "A": {
+      "available_bytes": 1159737,
+      "extra_read_bytes": [
+        3612,
+        1547,
+        21939
+      ],
+      "auto": [
+        3,
+        6,
+        3
+      ],
+      "total": [
+        3,
+        8,
+        4
+      ],
+      "auto_median": 3,
+      "median": 4
+    },
+    "B": {
+      "available_bytes": 62767,
+      "extra_read_bytes": [
+        5821,
+        17139,
+        12755
+      ],
+      "auto": [
+        4,
+        5,
+        6
+      ],
+      "total": [
+        5,
+        7,
+        7
+      ],
+      "auto_median": 5,
+      "median": 7
+    },
+    "C": {
+      "available_bytes": 203,
+      "extra_read_bytes": [
+        0,
+        0,
+        0
+      ],
+      "auto": [
+        2,
+        2,
+        4
+      ],
+      "total": [
+        2,
+        2,
+        4
+      ],
+      "auto_median": 2,
+      "median": 2
+    },
+    "D": {
+      "available_bytes": 433,
+      "extra_read_bytes": [
+        230,
+        230,
+        230
+      ],
+      "auto": [
+        6,
+        6,
+        3
+      ],
+      "total": [
+        7,
+        7,
+        4
+      ],
+      "auto_median": 6,
+      "median": 7
+    }
+  },
+  "min_median_gain": 2,
+  "primary_choice": "B",
+  "follow_up_choice": "D",
+  "opened_docs": {
+    "docs/architecture/financial-write-reliability.md": [
+      "A3",
+      "B1",
+      "B2",
+      "B3"
+    ],
+    "docs/architecture/money-precision.md": [
+      "A1",
+      "A2",
+      "A3",
+      "B1",
+      "B2",
+      "B3",
+      "D1",
+      "D2",
+      "D3"
+    ],
+    "docs/quality/backend-core-acceptance.md": [
+      "A1",
+      "A3",
+      "B1",
+      "B2",
+      "B3"
+    ]
+  },
+  "limits": [
+    "one_money_task",
+    "shared_host_separate_read_snapshots",
+    "short_host_root_self_reported",
+    "reviewer_changed_after_initial_scoring",
+    "D_follow_up_selected_after_ABC"
+  ],
+  "snapshot_sets": {
+    "A": "all_tracked_markdown",
+    "B": "minimum_root_and_three_domain_files",
+    "C": "minimum_root",
+    "D": "minimum_root_and_compact_money_precision"
+  },
+  "held_out_paths": [
+    "backend/internal/money/exact_amount.go",
+    "backend/internal/money/exact_amount_integer_boundary_test.go",
+    "backend/internal/money/property_fuzz_test.go"
+  ],
+  "context_bytes": {
+    "required_root": 203,
+    "on_demand_money_note": 230
+  },
+  "key_paragraph_returned": [
+    "B2",
+    "B3"
+  ],
+  "opened_docs_scope": "A/B baseline content, D compact content",
+  "primary_rule": "B >= C + 2, then A >= winner + 2, by median",
+  "follow_up_rule": "D >= C + 2 and B < D + 2, by median",
+  "untested_context": [
+    "empty_root",
+    "non_money_tasks"
+  ]
+}

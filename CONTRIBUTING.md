@@ -9,21 +9,9 @@
 3. 涉及数据库迁移、认证、备份恢复、公共 API 或发布流程时，在 PR 中说明兼容性和回滚方式；
 4. UI 变更需同时覆盖桌面与移动视口，Flutter 变更需说明验证平台。
 
-## 本地验证
+## 验证
 
-    ./scripts/check-public-git-safety.sh
-    ./scripts/check-version-consistency.sh
-    ./scripts/check-toolchain-consistency.sh
-    git diff --check
-
-    cd backend && go test ./... && go vet ./...
-    cd ../web && pnpm install --frozen-lockfile && pnpm test && pnpm build && pnpm verify:bundle
-    cd ../mobile && flutter pub get && flutter analyze && flutter test
-
-Web 和移动端真实后端验证：
-
-    ./scripts/verify-web-e2e.sh
-    ./scripts/verify-mobile-e2e.sh
+[质量门禁](.github/workflows/quality-gate.yml) 列出各端检查。本地使用[已有 Demo](docs/development/dev-preview.md)。[完整 E2E](docs/development/clients.md) 会启动单独的后端。
 
 ## Pull Request
 

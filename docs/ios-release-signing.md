@@ -14,6 +14,21 @@ publishes Docker/Web only.
 | Team ID in Xcode project | `WV9H55K7S3` |
 | Minimum release artifact | signed `.ipa` |
 
+### Embedded extensions
+
+Use the same team for Runner, `com.skyapp.personalLedger.LedgerWidgets` and
+`com.skyapp.personalLedger.ReceiptShare`. Each target needs a matching provisioning
+profile. Enable the App Group `group.com.skyapp.personalLedger` for Runner and
+ReceiptShare so the app can receive the image selected in the share sheet.
+LedgerWidgets only opens shortcuts and does not need the group.
+
+With the iOS 27 SDK, the minimum deployment target for Runner and ReceiptShare
+is iOS 15. The existing iOS 13 setting is retained for earlier SDKs.
+LedgerWidgets and App Shortcuts require iOS 16. Before release, verify both
+quick actions, the home and lock screen widgets, system authentication and
+the image handoff on a signed device. An unsigned build verifies compilation
+and packaging only.
+
 ## Local Release Build
 
 Prepare signing in Xcode first, then run from the repository root:

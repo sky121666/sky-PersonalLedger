@@ -119,21 +119,7 @@ data/backups/
 
 ## 客户端与开发
 
-Web 由正式 Docker 镜像一并提供。当前本地 Demo 开发只使用一套环境：
-浏览器入口 `http://127.0.0.1:30550`（Vite 热更新），配套 Go API 使用30551。
-已运行时直接复用，不另开预览副本；启动步骤见 [开发预览](docs/development/dev-preview.md)。
-
-Web 模块、组件、Query、契约与兼容规则见 [Web 界面与模块约定](docs/development/web-ui-architecture.md)，本次重构的分阶段证据与验证边界见 [架构迁移记录](docs/plans/web-architecture-migration.md)。
-
-仅当前端未运行时执行：
-
-```bash
-cd web
-pnpm install --frozen-lockfile
-pnpm dev
-```
-
-端口被占用时启动会失败，不会自动换端口。后端统一由 `scripts/dev-api.py` 启动，使用 `backend/data/development/` 的当前模拟数据与已有配置；编译、启动及目录职责见[开发预览](docs/development/dev-preview.md)。
+本地 Web 启动与更新见[开发预览](docs/development/dev-preview.md)。模块边界、生成客户端与主题由 [Web CI](.github/workflows/web.yml) 检查。
 
 Flutter 客户端输入账本服务器根地址，例如 `https://ledger.example.com`；客户端会自动
 使用 `/api/v1`。本地开发：
@@ -161,7 +147,6 @@ git diff --check
 cd backend && go test ./... && go vet ./...
 cd ../web && pnpm install --frozen-lockfile && pnpm test && pnpm build && pnpm verify:loading
 cd ../mobile && flutter analyze && flutter test
-cd .. && ./scripts/verify-mobile-e2e.sh
 ```
 
 本地 Web 浏览器回归复用 `30550`，按[加载与缓存检查](docs/development/web-loading.md)
@@ -193,8 +178,8 @@ BACKUP_OPERATOR_DRILL_PROOF_FILE=/tmp/ledger-drill-proof.json BACKUP_OPERATOR_DR
 ## 数据安全
 
 - 不要提交 `.env`、数据库、上传目录、备份、keystore、证书或 API Key。
-- 备份格式 2.4 保留删除与禁用状态，不导出 AI Provider 或通知凭据；附件内容仍是敏感明文数据的 Base64 表示。
-- 停止写入后保留 `data/` 与受限本机 `.env` 的一致性副本和旧镜像 digest；回滚到 v1.0.9 使用升级前副本，旧版不能读取新 2.4 备份。
+- 完整 JSON 备份保留删除与禁用状态，不导出 AI Provider 或通知凭据；附件内容仍是敏感明文数据的 Base64 表示。
+- 停止写入后保留 `data/` 与受限本机 `.env` 的一致性副本和旧镜像 digest；回滚到 v1.0.9 使用升级前副本，旧版可能无法读取新版备份。
 - AI、Webhook、SMTP 私网出站默认阻止；确有内网网关需求时再显式开启并限制范围。
 
 ## 文档导航
@@ -203,7 +188,7 @@ BACKUP_OPERATOR_DRILL_PROOF_FILE=/tmp/ledger-drill-proof.json BACKUP_OPERATOR_DR
 | --- | --- |
 | [docs/features](docs/features/README.md) | 用户功能与接口边界 |
 | [docs/development](docs/development) | 部署、客户端、测试、签名与发布治理 |
-| [docs/architecture](docs/architecture) | 家庭、AI、备份与存储合同 |
+| [API](web/contracts/openapi.json) | 业务接口和数据类型 |
 | [docs/release](docs/release) | 正式版本及未发布候选的范围、变更和限制 |
 | [docs/screenshots](docs/screenshots/README.md) | 脱敏运行截图与采集证据 |
 | [docs/quality](docs/quality) | 门禁、演练和验收边界 |

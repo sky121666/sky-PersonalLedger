@@ -2,9 +2,9 @@
 
 This project uses `scripts/verify-mobile-e2e.sh` to validate the mobile app against a real local Go backend. The script starts an isolated SQLite backend on a random local port, sets the first access password, creates an account, creates/edits/deletes a transaction, and verifies the visible ledger state.
 
-## Default local check
+## Isolated rehearsal
 
-Run from the repository root:
+CI runs these suites directly. For an explicitly approved isolated rehearsal, prefix each command with `LEDGER_ALLOW_ISOLATED_E2E=1` in the repository root.
 
 ```bash
 ./scripts/verify-mobile-e2e.sh

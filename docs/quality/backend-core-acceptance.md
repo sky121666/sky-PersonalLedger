@@ -190,60 +190,6 @@
 
 更新：2026-11-06。范围依据：本会话用户批准的“固化账务不变量 → 收紧金额与模块边界 → 性能验证 → 按部署需求决定数据库 → 可选桌面验证”。前两步的核心写入切片已实施并完成下列验证；不等同全后端模块迁移完成，也不代表覆盖率门禁全部通过。
 
-## 范围与兼容
-
-- 保留 Go、Gin、GORM、现有数据库、附件、草稿、配置和 HTTP/Flutter 格式。不新增 schema、恢复代际或认证规则，不安装 mygo。
-- 先引入封装整数分的计算核心和明确错误，将公共余额写入接入；现有 `money.Amount` 作为兼容类型暂留，不能据此宣称全项目金额已摆脱浮点表示。
-- 把共享财务事务/锁从业务文件和仓储实现中分离，所有调用仍共用同一 SQLite 锁，原幂等、条件版本、账户所有者和日志事务保持不变。
-- 真实 Demo 不用于故障或溢出试验；使用已有临时数据库单元/集成测试。主环境验收只读，不 seed、不清理或重写用户数据。
-- 不提交 Git，不覆盖已有 WIP。恢复本批实现时只撤回本批代码，不回滚数据库。
-
-## 任务前态与证据
-
-证据目录：`/Users/sky/.codex/visualizations/2026/11/06/backend-core-governance/`。`baseline.json` 与 `before/` 保存任务开始时343个源码/契约文件的哈希和字节；不包含配置密钥或真实数据库。`status-before.txt` 保存原有未提交工作。方案来源为本会话批准的下一步，无外部计划文件。
-
-本轮开始时 `30550`、`30551` 均未监听。已有历史 UI 验收不能当作本次后端验收。基础测试、最终检查、独立复审和真实读取分别记录，不将缺少数据库 DSN 导致的 Skip 记为通过。
-
-## 执行状态
-
-| 项目 | 状态 | 验收 |
-| --- | --- | --- |
-| B01 账务不变量与兼容矩阵 | 完成本批 | 12项不变量、具体测试函数与剩余保证边界 |
-| B02 整数计算核心与显式错误 | 完成本批 | 非法值/溢出拒绝；兼容正负大额旧编码，旧 Amount 仍待逐模块退役 |
-| B03 公共财务写入边界 | 完成本批 | 所有者、最后1分、并发拒绝、业务原子性及原 key/revision 回归；非全部余额路径 |
-| B04 工程检查和独立复审 | 有明确限制 | 最终全量测试、构建、vet、定向race及独立复审通过；仓储历史覆盖率门禁未通过，PG/MySQL未执行 |
-| B05 主环境只读验收 | 通过 | 最终同一 `30550` / `30551` 首页、明细、账户、预算读取；原记录与配置保全 |
-| 后续：全部模块迁移/恢复代际/大规模性能与桌面验证 | 未实施 | 按具体契约和需求分批推进，不以本批通过代替 |
-
-## 账务不变量矩阵
-
-函数名对应 `backend/internal/` 的真实测试；“有测试”不等于涵盖所有数据库或故障组合。
-
-| ID | 不变量 | 测试证据 | 未包含的保证 |
-| --- | --- | --- | --- |
-| F01 | JSON 十进制数字、SQL 整数分；非法值不能成为有效零 | `money/money_test.go`：`TestAmountJSONPreservesDecimalNumberContract`、`TestAmountSQLValueAndScanUseIntegerCents`；新增 `invalid_test.go`、`minor_test.go` | 旧 Amount 全范围无损浮点往返；全部模块迁入 Minor |
-| F02 | 交易、余额、日志、标签/模板计数原子提交 | `service/transaction_test.go`：`TestCreateTransactionRollsBackWhenTagUsageUpdateFails`；`template_test.go`：`TestApplyTemplateRollsBackWhenUsageUpdateFails` | 多实例文件和任务协调 |
-| F03 | 编辑撤销旧效果再应用新效果，过期 revision 不写入 | `transaction_edit_test.go`：`TestTransactionEditRejectsOutdatedRequest`；`handler/transaction_edit_test.go`：`TestTransactionEditHTTPConcurrentWriters` | 恢复备份后旧版本必然失效 |
-| F04 | 条件删除、批量删除失败整体回滚 | `transaction_delete_revision_test.go`：`TestTransactionDeleteRevisionBatchPreflightsBeforeAnyWrite`、`TestTransactionDeleteRevisionLostDeleteComparisonRollsBackReversal` | 全部业务组合的极值累计 |
-| F05 | 转账按资产/负债各自方向处理，两侧净值效果守恒 | `transaction_test.go`：`TestTransfersBetweenAssetAndDebtAccountsUseRepaymentDirection`、`TestDeleteTransferRecordsDirectionalRollbackBalances` | 多数据库反向转账并发吞吐 |
-| F06 | 原 key/payload 重试不重复，失败释放 claim，删除后不复活 | `transaction_idempotency_test.go`：`TestManualTransactionRequestRetry`、`TestManualTransactionConcurrentRetry`、`TestManualTransactionRetryDoesNotResurrectDeleted`；`transaction_edit_test.go`：`TestTransactionEditPreservesLegacyCreateReplay` | 无 key 的旧调用自动获得幂等保护 |
-| F07 | 导入批次与交易共同提交，撤销不留下部分效果 | `transaction_import_test.go`：`TestTransactionImportPreviewCommitIdempotencyAndRollback`；`debt_review_regression_test.go`：`TestDebtMixedImportRollbackReversesAllocationsAndIsAtomic` | 任意大文件的峰值内存保证 |
-| F08 | 本金、利息、现金付款与分配分别处理，不二次扣款 | `reminder_reliability_test.go`：`TestReminderUndoPreservesPrincipalAndSplitCompatibility`；`debt_test.go`：`TestDebtOrdinaryTransferCanBeAllocatedWithoutSecondDebit`、`TestDebtLogWriteFailureRollsBackPlansCashAndProjections` | 受管债务分项与 total_paid 全部迁入公共增量函数 |
-| F09 | 消费贡献不同于现金流，额度版本不冻结实际消费，按本地自然月 | `payment_spending_integration_test.go`：`TestNewPaymentStatisticsBudgetAndReversalKeepCashSeparate`；`budget_test.go`：`TestBudgetListUsesLocalCalendarMonthBoundaries`；`budget_revision_test.go`：`TestBudgetRevisionAllowanceDoesNotFreezeActualUsage` | 超大金额聚合的完整边界 |
-| F10 | 备份来自同一账务快照，附件捕获与写入协调 | `backup_snapshot_test.go`：`TestCreateBackupUsesOneSnapshotAcrossConcurrentLedgerWrites`、`TestCreateBackupWaitsForConcurrentUploadUntilSnapshotFinishes` | 多进程共享附件目录 |
-| F11 | 恢复预检失败不替换数据，提交后附件待恢复不得重复换账 | `backup_codec_test.go`：`TestRestoreBackupRejectsPartialEnvelopeWithoutMutation`；`backup_restore_outcome_test.go`：`TestRestoreOperationPendingAttachmentRecoversWithoutReplayingLedger` | 真实断电演练、服务端恢复代际 |
-| F12 | 附件编辑不改账，共享 revision，历史软删除引用阻止清理 | `transaction_test.go`：`TestUpdateAttachmentsChangesOnlyAttachmentMetadata`；`backup_attachment_lifecycle_test.go`：`TestSoftDeletedAttachmentSurvivesGCAndBackupRestore` | 所有 GC/恢复/上传竞争组合 |
-
-## 本批模块边界
-
-`money.Minor` 封装经过范围验证的 `int64` 分值，计算失败返回错误；零值有效，不允许包外直接构造越界值或使用裸算术运算。`money.Amount` 暂留为旧模型/DTO 兼容层，非法算术保持非法状态，SQL/JSON 边界拒绝；旧 `Cents()` 是待退役兼容接口，不能推广到新写入代码。
-
-`finance` 仅依赖金额、数据模型与 GORM，拥有财务事务锁和条件余额增量，不依赖 handler/service/repository。范围条件与加法位于同一条 SQL，避免先校验后竞争写入。service/repository 适配共享同一个 SQLite mutex；禁止在财务事务内嵌套调用非重入入口。
-
-`ApplyBalanceDelta` 不是完整记账入口：交易、日志、标签、幂等 claim 仍由外层应用事务协调，单语句原子不等于整个业务原子。
-
-以下路径保留各自业务语义，本批未强行改写：受管债务 effect/CAS、提醒债务侧本金及累计已还、撤销还款、账户期初创建、全量备份恢复。期初和恢复不能通过重放普通记账再次计入余额。后续逐条接入 checked 金额时，须补各自回滚与兼容证据。
-
 ## 中间执行证据（最终结果见下节）
 
 - `baseline-tests.log`：任务前 money、service、repository 通过。
@@ -262,7 +208,7 @@
 - `adapter-red.log` / `adapter-green.log`：roundMoney 保留非法状态，累计已还 SQL 参数使用 checked Valuer。累计已还结果的范围与受管债务计算尚未全量迁移。
 - 覆盖率门禁 **未通过**：`coverage-final.log` 中后端总覆盖率74.5%超过66%，但 repository为72.5%，低于90%。任务前源码对照 `repository-coverage-before.log` 同为72.5%，故为已有欠项，不降低门槛、不当成本轮全部工程门禁通过。74.5%是兼容修复前样本，最终全量结果另记。
 
-## 最终验证与下一批
+## 当批最终验证
 
 - `full-test-final.jsonl` / `test-summary.json`：最终全量 Go 测试退出0，928个顶层测试通过；含子测试2707个通过事件、13个跳过事件（7个顶层跳过），无失败。跳过的是无 DSN 的 PostgreSQL/MySQL 集成场景，不能算跨数据库通过。
 - `final.cover` 最终总覆盖率74.5%；仓储72.5%历史欠项仍在。未降低90%门槛，未以新增浅表测试凑覆盖率。
