@@ -162,3 +162,58 @@ it('labels rolling asset dates independently when a different report year is sel
   expect(trend.text()).not.toContain('2025-')
   expect(statisticsApi.getAssetTrend).toHaveBeenCalledTimes(1)
 })
+
+it('shows the same-period expense comparison and per-category count without using expense_change', async () => {
+  vi.mocked(statisticsApi.getOverview).mockResolvedValue({
+    income: 0, expense: 999, balance: -999, income_change: 0, expense_change: -0.9, daily_average: 0, transaction_count: 0,
+  })
+  vi.mocked(statisticsApi.getTrend).mockImplementation(async month => ({
+    items: month === '2026-10'
+      ? [{ date: '2026-10-05', income: 0, expense: 200, balance: -200 }]
+      : [{ date: '2026-11-05', income: 0, expense: 100, balance: -100 }],
+    total_income: 0, total_expense: 0,
+  }))
+  vi.mocked(statisticsApi.getCategoryStats).mockResolvedValue({
+    total: 100, items: [{ category_id: 'food', category_name: '餐饮', icon: 'utensils', color: '#007aff', amount: 100, count: 3, percentage: 100 }],
+  })
+  const { view } = await page('/statistics?month=2026-11')
+  expect(view.get('.statistics-compare').text()).toContain('截至 30 日支出 ¥100.00')
+  expect(view.get('.statistics-compare').text()).toContain('上月同期 ¥200.00')
+  expect(view.get('.statistics-compare-delta').text()).toContain('50%')
+  expect(view.get('.statistics-summary').text()).toContain('¥999.00')
+  expect(view.get('.statistics-category-count').text()).toContain('3 笔')
+})
+
+it('hides the comparison when the previous month has no trend data', async () => {
+  vi.mocked(statisticsApi.getTrend).mockImplementation(async month => ({
+    items: month === '2026-11' ? [{ date: '2026-11-05', income: 0, expense: 100, balance: -100 }] : [],
+    total_income: 0, total_expense: 0,
+  }))
+  const { view } = await page('/statistics?month=2026-11')
+  expect(view.find('.statistics-compare').exists()).toBe(false)
+})
+
+it('shows a neutral zero change instead of a red up arrow', async () => {
+  vi.mocked(statisticsApi.getTrend).mockImplementation(async month => ({
+    items: [{ date: `${month}-05`, income: 0, expense: 100, balance: -100 }],
+    total_income: 0, total_expense: 0,
+  }))
+  const { view } = await page('/statistics?month=2026-11')
+  const delta = view.get('.statistics-compare-delta')
+  expect(delta.text()).toContain('0%')
+  expect(delta.attributes('aria-label')).toBe('较上月同期持平')
+  expect(delta.classes()).not.toContain('is-up')
+  expect(delta.classes()).toContain('is-flat')
+})
+
+it('hides the expense comparison when the income series is selected', async () => {
+  vi.mocked(statisticsApi.getTrend).mockImplementation(async month => ({
+    items: [{ date: `${month}-05`, income: 0, expense: month === '2026-10' ? 200 : 100, balance: -100 }],
+    total_income: 0, total_expense: 0,
+  }))
+  const { view } = await page('/statistics?month=2026-11')
+  expect(view.find('.statistics-compare').exists()).toBe(true)
+  await view.get('[aria-label="趋势系列"]').findAll('button')[1]!.trigger('click')
+  await flushPromises()
+  expect(view.find('.statistics-compare').exists()).toBe(false)
+})

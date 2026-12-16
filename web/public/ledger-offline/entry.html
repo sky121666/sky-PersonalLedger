@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>离线记账 · Personal Ledger</title>
+  <link rel="stylesheet" href="./entry.css">
+  <script defer src="./entry.js"></script>
+</head>
+<body>
+  <main>
+    <header><h1>离线记账</h1><a href="/#/transactions">回主站核对</a></header>
+    <p id="status" role="status">请先在主站开启离线记账。</p>
+    <form hidden autocomplete="off">
+      <fieldset>
+        <label>收支<select id="kind"><option value="expense">支出</option><option value="income">收入</option></select></label>
+        <label>金额（元）<input id="amount" inputmode="decimal" maxlength="17" required placeholder="0.00"></label>
+        <label>账户<select id="account" required></select></label>
+        <label>分类<select id="category" required></select></label>
+        <label>备注（选填）<input id="remark" maxlength="200"></label>
+        <button type="submit">暂存这一笔</button>
+      </fieldset>
+      <p>按暂存时间记录，仅保存在此浏览器。联网后请在主站逐笔核对并补传。</p>
+    </form>
+  </main>
+</body>
+</html>

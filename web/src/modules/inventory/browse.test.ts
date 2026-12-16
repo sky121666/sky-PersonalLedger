@@ -4,8 +4,8 @@ import { activeCategories, browseItems, categoryPath, categoryScope } from './br
 import { expiryState, stockSummary } from './domain'
 const c = (id: string, parent_id: string|null = null, archived = false): ItemCategory => ({id,name:id,parent_id,archived,kind:'food',appearance:null,sort_order:0,version:1})
 const categories = [c('食品'),c('蔬菜','食品'),c('水果','食品'),c('已归档','食品',true),c('旧分类',null,true),c('旧子类','旧分类')]
-const b = (location: string, status: StockBatch['status'], expires_on: string): StockBatch => ({id:location,item_id:'tomato',location,status,expires_on,confirmed_on:'',version:1})
-const item = (id: string, category_id: string|null): InventoryItem => ({id,category_id,name:id,spec:'',archived:false,appearance:null,version:1,created_at:'',updated_at:'',batches:[b('冷藏','none',''),b('冷冻','have','2020-01-01')]})
+const b = (location: string, status: StockBatch['status'], expires_on: string): StockBatch => ({id:location,item_id:'tomato',location,status,expires_on,quantity: null, unit: '', opened_on: '', confirmed_on:'',version:1})
+const item = (id: string, category_id: string|null): InventoryItem => ({id,category_id,name:id,spec:'',archived:false,appearance:null,version:1,barcode: '', need_restock: false, created_at:'',updated_at:'',batches:[b('冷藏','none',''),b('冷冻','have','2020-01-01')]})
 const items = [item('tomato','蔬菜'),item('apple','水果'),item('rice','食品'),item('old','已归档'),item('unclassified',null)]
 const options = {category:'',location:'',query:'',archived:false,medicines:false}
 describe('物品浏览范围',()=>{
@@ -32,8 +32,20 @@ describe('物品浏览范围',()=>{
     expect(categoryPath(categories,'旧子类')).toBe('旧分类 / 旧子类')
     expect(categoryPath(categories,null)).toBe('未分类')
   })
-  it('旧药箱视图覆盖多个药品根，未分类不会被误认作药品',()=>{
+  it('待买清单跨分类，排除已归档，可与药箱筛选组合',()=>{
+    const meds = [{ ...c('药品'), kind: 'medicine' as const }]
+    const list = [item('a','药品'), item('b',null), item('c','药品'), item('d','药品')]
+      .map(i => ({ ...i, need_restock: i.id !== 'c', archived: i.id === 'd' }))
+    expect(browseItems(list,meds,{...options,restock:true}).map(i=>i.id)).toEqual(['a','b'])
+    expect(browseItems(list,meds,{...options,restock:true,medicines:true}).map(i=>i.id)).toEqual(['a'])
+  })
+  it('药箱视图覆盖多个药品根，未分类不会被误认作药品',()=>{
     const meds=[{...c('药箱'),kind:'medicine' as const},{...c('旅行药品'),kind:'medicine' as const}]
     expect(browseItems([item('a','药箱'),item('b','旅行药品'),item('c',null)],meds,{...options,medicines:true}).map(i=>i.id)).toEqual(['a','b'])
   })
+})
+
+it('按条码片段搜索，保留前导零', () => {
+  const milk = { ...item('milk', null), barcode: '0012345' }
+  expect(browseItems([...items, milk], categories, { ...options, query: ' 0012 ' })).toEqual([milk])
 })

@@ -9,4 +9,8 @@ export interface BackupInventoryBatch {
   confirmed_on: string;
   /** @minimum 0 */
   version: number;
+  /** @nullable */
+  quantity?: number | null;
+  unit?: string;
+  opened_on?: string;
 }

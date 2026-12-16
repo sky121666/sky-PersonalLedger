@@ -1,0 +1,18 @@
+:root { color-scheme: light dark; font: 100%/1.5 system-ui, sans-serif; background: #f6f8fc; color: #172135; }
+body { margin: 0; }
+main { max-width: 28rem; margin: auto; padding: 1.25rem; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+h1 { font-size: 1.4rem; margin: 0; }
+a { display: inline-block; padding: .75rem 0; color: #1556b8; }
+p { font-size: .925rem; color: #475569; }
+fieldset { border: 0; min-width: 0; padding: 0; margin: 0; }
+label { display: block; margin-bottom: .85rem; }
+select, input, button { box-sizing: border-box; display: block; width: 100%; min-height: 3rem; margin-top: .25rem; font: inherit; padding: .625rem; border: 1px solid #8493ab; border-radius: .8rem; }
+button { background: #175acc; color: white; border: 0; font-weight: bold; cursor: pointer; }
+:disabled { opacity: .65; }
+:focus-visible { outline: .2rem solid #4085ed; outline-offset: .15rem; }
+@media (prefers-color-scheme: dark) {
+  :root { background: #111827; color: #f1f5f9; }
+  p { color: #cbd5e1; }
+  a { color: #93c5fd; }
+}

@@ -5,4 +5,6 @@ export type TransactionImportPreviewFormat = typeof TransactionImportPreviewForm
 export const TransactionImportPreviewFormat = {
   csv: 'csv',
   json: 'json',
+  wechat: 'wechat',
+  alipay: 'alipay',
 } as const;

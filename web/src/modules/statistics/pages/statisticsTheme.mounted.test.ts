@@ -47,6 +47,43 @@ async function page() {
   return view
 }
 
+it('hits amount-weighted sectors, navigates small categories and clears inspection across types', async () => {
+  const first = categories.items[0]!
+  vi.mocked(statisticsApi.getCategoryStats).mockReset().mockResolvedValue({ total: 100, items: [
+    { ...first, amount: 75, percentage: 50 },
+    { ...first, amount: 25, percentage: 50, count: 3, category_id: '', category_name: '未分类', color: '#007AFF' },
+  ] })
+  const view = await page()
+  const ring = view.get('.statistics-ring')
+  const details = view.get('.statistics-ring-details')
+  details.element.setAttribute('open', '')
+  await view.get('button[aria-label="下一分类"]').trigger('click')
+  expect(ring.text()).toContain('¥25.00')
+  await view.get('button[aria-label="上一分类"]').trigger('click')
+  expect(ring.text()).toContain('¥75.00')
+  await details.trigger('keydown', { key: 'Escape' })
+  vi.spyOn(ring.element, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 204, 204))
+  await ring.trigger('click', { clientX: 40, clientY: 164 })
+  expect(ring.text()).toContain('¥75.00')
+  expect(view.get('[aria-current="true"].statistics-category-row').attributes('data-category-id')).toBe('food')
+  await details.trigger('keydown', { key: 'ArrowRight' })
+  expect(details.text()).toContain('未分类 · 3 笔')
+  expect(view.get('.ring-actions a').attributes('href')).toBe(view.get('[data-category-id=""]').attributes('href'))
+  await view.vm.$router.replace('/statistics?month=2026-09&type=expense')
+  await flushPromises()
+  expect(view.find('.ring-actions').exists()).toBe(false)
+  expect(view.get('.statistics-ring').text()).toContain('¥100.00')
+})
+
+it('keeps negative amounts available as rows without painting a misleading pie', async () => {
+  vi.mocked(statisticsApi.getCategoryStats).mockReset().mockResolvedValue({ total: 100, items: [
+    categories.items[0]!, { ...categories.items[0]!, category_id: 'refund', amount: -25 },
+  ] })
+  const view = await page()
+  expect(view.find('.statistics-ring').exists()).toBe(false)
+  expect(view.findAll('.statistics-category-row')).toHaveLength(2)
+})
+
 it('keeps retry available but busy during a refresh, rejects repeat activation and restores focus to results', async () => {
   const view = await page()
   const pending = deferred<typeof categories>()

@@ -1,3 +1,4 @@
+import { changeWorkspaceScheme } from './fixtures/navigationDisplay'
 import { expect, test, type Page } from '@playwright/test'
 import { installBuiltAssets } from './builtAssets'
 import { guardThemeRequests, probeUnknownThemeRequests, themeRequestAudit } from './fixtures/themeNetwork'
@@ -14,7 +15,7 @@ test.afterEach(async ({ page }, info) => {
 })
 
 async function fixture(page: Page, profileReady: Promise<void> = Promise.resolve()) {
-  await installBuiltAssets(page)
+  await installBuiltAssets(page.context())
   await page.addInitScript(({ key }) => {
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
       version: 1, revision: 'theme-fixture',
@@ -39,14 +40,15 @@ async function fixture(page: Page, profileReady: Promise<void> = Promise.resolve
       ],
       items: [{
         id: 'tomato', name: '番茄', spec: '', category_id: 'vegetable', appearance: null,
-        archived: false, version: 1, created_at: '', updated_at: '',
-        batches: [{ id: 'batch', item_id: 'tomato', location: '冰箱冷藏', status: 'have', expires_on: '', confirmed_on: '2026-10-27', version: 1 }],
+        archived: false, version: 1, barcode: '', need_restock: false, created_at: '', updated_at: '',
+        batches: [{ id: 'batch', item_id: 'tomato', location: '冰箱冷藏', status: 'have', expires_on: '', quantity: null, unit: '', opened_on: '', confirmed_on: '2026-10-27', version: 1 }],
       }],
     }
+    else if (['/accounts', '/categories'].includes(path)) data = { list: [] }
     else { await route.abort('blockedbyclient'); throw new Error(`Missing read fixture: ${path}`) }
     await route.fulfill({ json: { code: 0, data } })
   })
-  await guardThemeRequests(page, ['/api/v1/auth/status', '/api/v1/auth/profile', '/api/v1/inventory'])
+  await guardThemeRequests(page, ['/api/v1/auth/status', '/api/v1/auth/profile', '/api/v1/accounts', '/api/v1/categories', '/api/v1/inventory'])
 }
 
 test('首帧 fixture 拒绝未知业务读取', async ({ page }) => {
@@ -73,7 +75,7 @@ for (const sample of [
   { themeId: 'pearl-lilac', mode: 'dark', resolved: 'pearl-lilac', scheme: 'dark', background: 'rgb(23, 21, 29)' },
   { themeId: 'mist-blue', mode: 'system', resolved: 'mist-blue', scheme: 'dark', background: 'rgb(20, 25, 34)' },
   { themeId: 'smoky-rose', mode: 'light', resolved: 'smoky-rose', scheme: 'light', background: 'rgb(246, 242, 240)' },
-  { themeId: 'future-theme', mode: 'dark', resolved: 'classic', scheme: 'dark', background: 'rgb(0, 0, 0)' },
+  { themeId: 'future-theme', mode: 'dark', resolved: 'classic', scheme: 'dark', background: 'rgb(16, 24, 23)' },
 ]) {
   test(`new appearance cold frame ${sample.themeId} ${sample.mode}`, async ({ page }, info) => {
     await page.emulateMedia({ colorScheme: 'dark' })
@@ -102,6 +104,8 @@ for (const sample of [
       await expect(page.locator('html')).toHaveAttribute('data-ledger-theme', sample.resolved)
       await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', sample.scheme)
       await expect(page.locator('html')).toHaveCSS('background-color', sample.background)
+      const canvas = await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--ledger-canvas').trim())
+      await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', canvas)
       expect(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme)).toBe(sample.scheme)
       expect(await page.evaluate(() => document.querySelector('.ledger-workspace'))).toBeNull()
       await info.attach('new-first-frame', {
@@ -156,7 +160,7 @@ for (const preference of ['dark', 'light', 'system', 'invalid', 'blocked']) {
       if (dark) await expect(page.locator('html')).toHaveClass(/dark/, { timeout: 1500 })
       else await expect(page.locator('html')).not.toHaveClass(/dark/, { timeout: 1500 })
       expect(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme)).toBe(dark ? 'dark' : 'light')
-      expect(await page.locator('html').evaluate(el => getComputedStyle(el).backgroundColor)).toBe(dark ? 'rgb(0, 0, 0)' : 'rgb(242, 242, 247)')
+      expect(await page.locator('html').evaluate(el => getComputedStyle(el).backgroundColor)).toBe(dark ? 'rgb(16, 24, 23)' : 'rgb(245, 245, 240)')
       // Screenshots wait for fonts/load in Firefox and WebKit; retain pre-script
       // computed styles without waiting for the deliberately blocked module.
       await info.attach('first-frame', { contentType: 'application/json', body: JSON.stringify(await page.locator('html').evaluate(el => ({
@@ -235,8 +239,8 @@ for (const width of [320, 390, 768, 1440]) {
     const frame = page.locator('.finance-frame')
     const initial = await frame.boundingBox()
     expect(initial).not.toBeNull()
-    for (const target of ['dark', 'light', 'dark']) {
-      await page.getByRole('button', { name: target === 'dark' ? '切换到深色模式' : '切换到浅色模式', exact: true }).click()
+    for (const target of ['dark', 'light', 'dark'] as const) {
+      await changeWorkspaceScheme(page, target)
       await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', target)
       await page.waitForFunction(() => !document.documentElement.classList.contains('theme-switching'))
       expect(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme)).toBe(target)
@@ -288,14 +292,14 @@ for (const reducedMotion of ['reduce', 'no-preference'] as const) {
     await page.locator('.inventory-search').evaluate(el => {
       el.addEventListener('transitionrun', () => el.setAttribute('data-transition-ran', 'true'))
     })
-    for (const target of ['dark', 'light']) {
-      await page.getByRole('button', { name: target === 'dark' ? '切换到深色模式' : '切换到浅色模式', exact: true }).click()
+    for (const target of ['dark', 'light'] as const) {
+      await changeWorkspaceScheme(page, target)
       await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', target)
       await expect(page.locator('html')).not.toHaveClass(/theme-switching/)
       expect(await page.locator('.inventory-search').evaluate(el => ({
         background: getComputedStyle(el).backgroundColor,
         transitioning: el.getAnimations().length > 0,
-      }))).toEqual({ background: target === 'dark' ? 'rgb(36, 49, 69)' : 'rgb(234, 240, 247)', transitioning: false })
+      }))).toEqual({ background: target === 'dark' ? 'rgb(37, 51, 48)' : 'rgb(237, 241, 236)', transitioning: false })
     }
     await expect(page.locator('.inventory-search')).not.toHaveAttribute('data-transition-ran', 'true')
   })

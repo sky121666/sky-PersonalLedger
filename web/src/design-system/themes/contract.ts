@@ -1,9 +1,13 @@
+export const colorRoles = ['primary', 'card', 'income', 'expense'] as const
+export type ColorRole = (typeof colorRoles)[number]
+export type CustomPalette = Record<ColorRole, string> & { version: 1; enabled: boolean }
+
 export const THEME_IDS = ['classic', 'pearl-lilac', 'mist-blue', 'smoky-rose'] as const
 
 export type ThemeId = (typeof THEME_IDS)[number]
 export type ThemeMode = 'light' | 'dark' | 'system'
 export type ResolvedScheme = 'light' | 'dark'
-export type AppearancePreference = { themeId: string; mode: ThemeMode }
+export type AppearancePreference = { themeId: string; mode: ThemeMode; custom?: CustomPalette }
 export type ResolvedAppearance = {
   themeId: ThemeId
   scheme: ResolvedScheme
@@ -54,6 +58,11 @@ export const REQUIRED_THEME_TOKENS = [
   '--ledger-info-text',
   '--ledger-info-surface',
   '--ledger-info-line',
+  '--ledger-flow-start',
+  '--ledger-flow-end',
+  '--ledger-flow-highlight',
+  '--ledger-flow-income',
+  '--ledger-flow-expense',
   '--ledger-income',
   '--ledger-expense',
   '--ledger-transfer',

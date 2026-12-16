@@ -9,7 +9,7 @@ async function fixture(page: Page) {
   await installBuiltAssets(page)
   const category = (id: string, name: string, rest: Partial<ItemCategory> = {}): ItemCategory =>
     ({id,name,parent_id:null,kind:'food',appearance:null,sort_order:0,version:1,archived:false,...rest})
-  const state: Inventory = { categories: [category('parent','食品'),category('child','奶制品',{parent_id:'parent'}),category('unused','旅行用品',{kind:'other'}),category('used','旧用品',{kind:'daily'})], items: [{id:'item',name:'旧毛巾',spec:'',category_id:'used',appearance:null,archived:true,version:1,batches:[],created_at:'2026-10-27T00:00:00Z',updated_at:'2026-10-27T00:00:00Z'}] }
+  const state: Inventory = { categories: [category('parent','食品'),category('child','奶制品',{parent_id:'parent'}),category('unused','旅行用品',{kind:'other'}),category('used','旧用品',{kind:'daily'})], items: [{id:'item',name:'旧毛巾',spec:'',category_id:'used',appearance:null,archived:true,version:1,batches:[],barcode: '', need_restock: false, created_at:'2026-10-27T00:00:00Z',updated_at:'2026-10-27T00:00:00Z'}] }
   const controls = { failDelete: false, failUpdate: false, deletes: 0, errors: [] as string[] }
   page.on('pageerror', error => controls.errors.push(error.message))
   await page.route('https://api.iconify.design/**',route=>route.abort())
@@ -72,6 +72,7 @@ for(const width of [320,390,1440]) {
     await expect(dialog).toContainText('跟随分类')
     await dialog.getByLabel('分类名称').fill('修理工具')
     await dialog.getByRole('button',{name:'保存',exact:true}).click()
+    await expect(dialog).toHaveCount(0)
     await page.reload()
     const edit=page.getByRole('button',{name:'编辑分类 修理工具',exact:true})
     await expect(edit).toBeVisible()

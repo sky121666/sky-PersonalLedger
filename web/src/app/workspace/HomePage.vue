@@ -15,6 +15,7 @@ import { createHomeReadModels, getTransactionPresentation } from './home/readMod
 import { getColumnCount } from './home/layout'
 import WidgetGrid from './home/WidgetGrid.vue'
 import { useWorkspacePreferencesStore } from './workspacePreferences'
+import type { SpendingView } from './home/spending'
 import { useHomeOverview } from './useHomeOverview'
 import { useHomeDateTransactions } from './useHomeDateTransactions'
 import { type WidgetKind, type WidgetSize } from './home/model'
@@ -40,12 +41,20 @@ const optionalSources = computed(() => {
   const widgets = homeLayout.value.widgets
   const enabled = (kind: WidgetKind) => widgets.some(widget => widget.kind === kind)
   return {
-    lending: enabled('lending'), family: enabled('family'), ai: enabled('ai'),
+    inventory: enabled('inventory'), lending: enabled('lending'), family: enabled('family'), ai: enabled('ai'),
     budgetDetails: widgets.some(widget => widget.kind === 'budget' && widget.sizes[preferences.viewport] === 'large'),
     accountIds: widgets.filter(widget => widget.kind === 'account' && widget.sizes[preferences.viewport] === 'medium').map(widget => widget.config.accountId),
   }
 })
-const homeData = useHomeOverview({ optional: () => optionalSources.value })
+const preferredSpendingView = computed<SpendingView>(() =>
+  !preferences.usesCustomHome && preferences.homePreset === 'transactions' ? 'week' : 'categories',
+)
+const spendingView = ref<SpendingView>(preferredSpendingView.value)
+watch(preferredSpendingView, view => { spendingView.value = view }, { flush: 'sync' })
+const homeData = useHomeOverview({
+  optional: () => optionalSources.value,
+  spendingView: () => showAmount.value && homeLayout.value.widgets.some(w => w.kind === 'spending') ? spendingView.value : undefined,
+})
 const loading = homeData.loading
 const loadFailures = homeData.failures
 const accountData = computed(() => homeData.accounts.value.data)
@@ -67,6 +76,7 @@ const loadDateTransactions = dateData.load
 const loadMoreDateTransactions = dateData.loadMore
 watch(identity, () => {
   refreshRequests.begin()
+  spendingView.value = preferredSpendingView.value
   showDialog.value = false; showGallery.value = false; showDisplayEditor.value = false
 }, { flush: 'sync' })
 const showGallery = ref(false)
@@ -188,7 +198,7 @@ const homeReadModels = computed(() => createHomeReadModels({
   resources: {
     accounts: homeData.accounts.value, overview: homeData.overview.value, budget: homeData.budget.value,
     debt: homeData.debt.value, recentTransactions: homeData.recentTransactions.value,
-    lending: homeData.lending.value, family: homeData.family.value, ai: homeData.ai.value,
+    inventory: homeData.inventory.value, lending: homeData.lending.value, family: homeData.family.value, ai: homeData.ai.value,
   },
 }))
 const transactionTypes = { income: '收入', expense: '支出', transfer: '转账' }
@@ -281,10 +291,10 @@ function setCalendarRef(kind: WidgetKind, instance: unknown) { if (kind === 'cal
 
 async function handleWidgetNavigate(kind: string, accountId?: string, widgetId?: string) {
   const routes: Record<string, string | { path: string; query?: Record<string, string> }> = {
-    netAssets: '/accounts', monthlyFlow: '/statistics', budget: '/budgets',
+    netAssets: '/accounts', monthlyFlow: '/statistics', spending: '/statistics', budget: '/budgets',
     reminders: { path: '/reminders', query: { view: 'reminders' } }, transactions: '/transactions',
     accounts: '/accounts', account: accountId ? `/account-logs/${accountId}` : '/accounts',
-    calendar: '/transactions', lending: '/lendings', family: '/family', ai: '/ai',
+    inventory: '/inventory', calendar: '/transactions', lending: '/lendings', family: '/family', ai: '/ai',
   }
   const destination = routes[kind] ?? '/'
   if (!widgetId) {
@@ -373,11 +383,11 @@ defineExpose({ formatMoney, handleDateSelect, loadMoreDateTransactions, addTrans
 
 <template>
   <div class="home-page min-h-full pb-24 md:pb-8">
-    <div ref="homeContent" tabindex="-1" role="region" aria-label="首页概况" class="home-content max-w-3xl mx-auto px-4 md:px-8">
+    <div ref="homeContent" tabindex="-1" role="region" aria-label="首页概况" class="home-content max-w-5xl mx-auto px-4 md:px-8">
       <div class="home-heading">
-        <div class="home-heading-title"><h1>首页</h1><span>{{ currentMonth }}</span></div>
+        <h1 class="home-heading-title"><span class="sr-only">首页 · </span><time :datetime="homeData.month.value">{{ currentMonth }}</time></h1>
         <div class="home-heading-actions">
-          <button v-show="!preferences.editing" type="button" class="home-edit-trigger" aria-label="首页卡片" :disabled="!preferences.ready" @click="startEditing"><SlidersHorizontal :size="17" aria-hidden="true" /><span>首页卡片</span></button>
+          <button v-show="!preferences.editing" type="button" class="home-edit-trigger" aria-label="首页卡片" title="首页卡片" :disabled="!preferences.ready" @click="startEditing"><SlidersHorizontal :size="17" aria-hidden="true" /><span>首页卡片</span></button>
           <button type="button" class="home-icon-action" :aria-label="showAmount ? '隐藏首页金额' : '显示首页金额'" :title="showAmount ? '隐藏金额' : '显示金额'" @click="showAmount = !showAmount"><component :is="showAmount ? Eye : EyeOff" :size="19" aria-hidden="true" /></button>
           <button type="button" class="home-icon-action" aria-label="刷新首页数据" title="刷新" :disabled="loading" :aria-busy="loading" @click="refresh"><RefreshCw :size="18" aria-hidden="true" :class="{ 'ledger-loading-spinner': loading }" /></button>
         </div>
@@ -399,7 +409,7 @@ defineExpose({ formatMoney, handleDateSelect, loadMoreDateTransactions, addTrans
       <div v-if="editingError && !showDisplayEditor" role="alert" class="finance-notice is-error p-4">{{ editingError }}<button type="button" class="finance-button is-subtle" @click="reloadLatestHome">载入最新布局（放弃当前草稿）</button><button type="button" class="finance-button is-subtle" @click="finishEditing">重试保存</button></div>
       <p v-if="!homeLayout.widgets.length" class="widget-empty">首页还没有小组件。{{ preferences.editing ? '添加小组件，或从更多恢复默认布局。' : '点击“首页卡片”开始添加。' }}</p>
       <WidgetGrid :account-names="Object.fromEntries((accountData?.list ?? []).map(account => [account.id, account.name]))" ref="widgetGrid" :layout="homeLayout" :viewport="widgetViewport" :columns="widgetColumns" :editing="preferences.editing && !showDisplayEditor" :content-revision="homeReadModels" @move="preferences.moveWidget" @resize="preferences.resizeWidget" @remove="hideDisplayWidget" @configure="openGallery">
-        <template #default="{ widget }"><HomeWidget :ref="component => setCalendarRef(widget.kind, component)" :show-amounts="showAmount" :instance="widget" :read-models="homeReadModels" :viewport="widgetViewport" :active-transition="transitionWidgetId === widget.id" :transition-transaction-id="transitionSource === 'widget' ? transitionRowId ?? undefined : undefined" @navigate="handleWidgetNavigate" @select-transaction="editTransaction($event, 'widget')" @select-date="handleDateSelect" /></template>
+        <template #default="{ widget }"><HomeWidget :ref="component => setCalendarRef(widget.kind, component)" :show-amounts="showAmount" :instance="widget" :month="homeData.month.value" :read-models="homeReadModels" :spending="homeData.spending.value" @spending-view="spendingView = $event" :viewport="widgetViewport" :active-transition="transitionWidgetId === widget.id" :transition-transaction-id="transitionSource === 'widget' ? transitionRowId ?? undefined : undefined" @navigate="handleWidgetNavigate" @select-transaction="editTransaction($event, 'widget')" @select-date="handleDateSelect" /></template>
       </WidgetGrid>
       <section v-if="homeLayout.widgets.some(w => w.kind === 'calendar') && viewMode === 'calendar'" ref="dateContent" tabindex="-1" :inert="preferences.editing || undefined" aria-label="所选日期交易" class="home-widget">
         <h3>{{ selectedDate }} · {{ dateTransactionsTotal }} 笔</h3>

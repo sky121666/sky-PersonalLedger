@@ -16,13 +16,19 @@ export function useInventoryBrowse(data: Ref<Inventory>) {
   const query = queryField('q'), categoryFilter = queryField('category_id'), locationFilter = queryField('location')
   const showArchived = computed({ get: () => route.query.archived === '1', set: (value: boolean) => { void router.replace({ query: { ...route.query, archived: value ? '1' : undefined } }) } })
   const dateFilter = queryField('expiry', 'soon'), today = ref(formatLocalDate())
-  const tab = computed(() => typeof route.query.view === 'string' && ['medicines','expiry','categories'].includes(route.query.view) ? route.query.view : 'all')
-  const title = computed(() => ({ all: '物品', medicines: '药箱', expiry: '到期清单', categories: '物品分类' })[tab.value] || '物品')
+  const titles = { all: '物品', medicines: '药箱', restock: '待买清单', expiry: '到期清单', categories: '物品分类' }
+  const tab = computed(() => {
+    const view = route.query.view
+    return typeof view === 'string' && Object.keys(titles).includes(view) ? view as keyof typeof titles : 'all'
+  })
+  const title = computed(() => titles[tab.value])
   const activeCategories = computed(() => selectableCategories(data.value.categories))
+  const medicineCount = computed(() => data.value.items.filter(i => !i.archived && lookup(i.category_id)?.kind === 'medicine').length)
+  const restockCount = computed(() => data.value.items.filter(i => !i.archived && i.need_restock).length)
   const locations = computed(() => [...new Set(data.value.items.flatMap(i => i.batches.map(b => b.location)).filter(Boolean))].sort())
   const lookup = (id: string | null) => data.value.categories.find(c => c.id === id)
   const scope = computed(() => categoryScope(data.value.categories,categoryFilter.value))
-  const visibleItems = computed(() => browseItems(data.value.items,data.value.categories,{ category:categoryFilter.value,location:locationFilter.value,query:query.value,archived:showArchived.value,medicines:tab.value==='medicines' }))
+  const visibleItems = computed(() => browseItems(data.value.items,data.value.categories,{ category:categoryFilter.value,location:locationFilter.value,query:query.value,archived:showArchived.value,medicines:tab.value==='medicines',restock:tab.value==='restock' }))
   const expiryRows = computed(() => selectExpiryRows(visibleItems.value, today.value, dateFilter.value))
   const displayRows = computed(() => tab.value==='expiry' ? expiryRows.value : visibleItems.value.map(item => ({item,batch:null,state:''})))
   // Browsing scope stays in the URL; mobile filter changes are only a local draft.
@@ -35,7 +41,7 @@ export function useInventoryBrowse(data: Ref<Inventory>) {
   const filterOpen = ref(false), filterTrigger = ref<HTMLElement|null>(null), addTrigger = ref<HTMLElement|null>(null)
   const filterDraft = reactive({category:'',location:''})
   const draftCount = computed(() => {
-    const items=browseItems(data.value.items,data.value.categories,{...filterDraft,query:query.value,archived:showArchived.value,medicines:tab.value==='medicines'})
+    const items=browseItems(data.value.items,data.value.categories,{...filterDraft,query:query.value,archived:showArchived.value,medicines:tab.value==='medicines',restock:tab.value==='restock'})
     return tab.value==='expiry' ? selectExpiryRows(items, today.value, dateFilter.value).length : items.length
   })
   function openFilters(event: MouseEvent) {
@@ -51,7 +57,7 @@ export function useInventoryBrowse(data: Ref<Inventory>) {
   const rowExpiry = (item: InventoryItem) => itemExpiry(item, today.value)
 
   return {
-    query, categoryFilter, locationFilter, showArchived, dateFilter, today, tab, title,
+    medicineCount, restockCount, query, categoryFilter, locationFilter, showArchived, dateFilter, today, tab, title,
     activeCategories, locations, lookup, scope, visibleItems, expiryRows, displayRows, currentCategory,
     rootCategory, baseCategory, filterCategories, hasFilters, filterCount, filterOpen,
     filterTrigger, addTrigger, filterDraft, draftCount, openFilters, resetFilterDraft,

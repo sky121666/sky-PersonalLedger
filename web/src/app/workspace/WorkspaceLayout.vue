@@ -21,6 +21,14 @@ const theme = useThemeStore()
 const preferences = useWorkspacePreferencesStore()
 const clearReadingPosition = provideStatisticsReadingPosition()
 const showQuickAdd = ref(false)
+const showSmartEntry = ref(false)
+const QuickEntryDialog = defineAsyncComponent(() => import('@/modules/ai').then(module => module.QuickEntryDialog))
+
+function openSmartEntry() {
+  showQuickAdd.value = false
+  showSmartEntry.value = true
+}
+
 const quickEditId = ref<string | null>(null)
 const content = ref<HTMLElement | null>(null)
 const isMobile = ref(window.innerWidth < 768)
@@ -90,6 +98,7 @@ watch(() => auth.sessionGeneration, () => {
   preferences.invalidateOwner()
   closeMenu(false)
   showQuickAdd.value = false
+  showSmartEntry.value = false
   if (auth.isLoggedIn) void loadPreferences()
 })
 
@@ -138,7 +147,7 @@ async function handleFocus(event: FocusEvent) {
   const navBounds = nav.getBoundingClientRect()
   if (!navBounds.height || navBounds.top <= 0) return
   const limit = navBounds.top - 12
-  // Native focus scrolling knows the viewport, but not the floating navigation.
+  // Keep focused controls clear of the bottom edge of the scrolling region.
   if (bounds.bottom > limit) {
     content.value.scrollBy({ top: bounds.bottom - limit, behavior: 'instant' })
   }
@@ -153,6 +162,11 @@ function handleMenuKey(event: KeyboardEvent) {
 function navigate(id: NavigationId) {
   const item = getNavigationItem(id)
   const changingPage = !!item.path && route.path !== item.path
+  if (!changingPage && isMobile.value && !menuOpen.value && activeId.value === id) {
+    // Reselect the active tab without replacing its query, filters or focus.
+    content.value?.scrollTo({ top: 0, behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+    return
+  }
   closeMenu(!changingPage)
   if (changingPage) void router.push(item.path!)
 }
@@ -210,8 +224,8 @@ onUnmounted(() => {
 <template>
   <div class="ledger-workspace" :aria-busy="!preferences.ready && !preferenceFailed" :inert="!preferences.ready && !preferenceFailed" :data-mode="isMobile ? 'mobile' : preferences.navigation.mode">
     <WorkspaceHeader
-      v-if="isMobile || preferences.navigation.mode === 'top'"
-      :mobile="isMobile" :pinned="preferences.navigation.pinned" :active-id="activeId" :dark="theme.isDark" :menu-open="menuOpen" :can-customize="canCustomize"
+      v-if="!isMobile && preferences.navigation.mode === 'top'"
+      :pinned="preferences.navigation.pinned" :active-id="activeId" :dark="theme.isDark" :menu-open="menuOpen" :can-customize="canCustomize"
       :theme-busy="theme.saving" @navigate="navigate" @more="openMenu" @mode="changeMode" @quick-add="openQuickAdd()" @theme="changeTheme"
     />
     <div class="workspace-body">
@@ -234,13 +248,14 @@ onUnmounted(() => {
       </main>
     </div>
     <MobileNavigation
-      ref="mobileNavigation"
-      v-if="isMobile" v-show="!menuOpen" :pinned="preferences.navigation.pinned" :active-id="activeId" :menu-open="menuOpen"
+      ref="mobileNavigation" @quick-add="openQuickAdd()"
+      v-if="isMobile" :inert="menuOpen" :pinned="preferences.navigation.pinned" :active-id="activeId" :menu-open="menuOpen"
       @navigate="navigate" @more="openMenu"
     />
-    <FunctionMenu v-if="menuOpen" :active-id="activeId" :can-customize="canCustomize" @navigate="navigate" @customize="customizeNavigation" @close="closeMenu()" />
+    <FunctionMenu v-if="menuOpen" :mobile="isMobile" :dark="theme.isDark" :theme-busy="theme.saving" @theme="changeTheme" :active-id="activeId" :can-customize="canCustomize" @navigate="navigate" @customize="customizeNavigation" @close="closeMenu()" />
     <NavigationDisplayDialog v-if="showNavigationSettings" :projection="navigationProjection" :return-focus="navigationSettingsTrigger" @close="closeNavigationSettings" />
-    <TransactionDialog v-model:visible="showQuickAdd" :edit-id="quickEditId" @success="showQuickAdd = false" />
+    <TransactionDialog v-model:visible="showQuickAdd" :edit-id="quickEditId" @success="showQuickAdd = false" @smart="openSmartEntry" />
+    <QuickEntryDialog v-if="showSmartEntry" v-model:open="showSmartEntry" />
   </div>
   <p v-if="!preferences.ready && !preferenceFailed" class="workspace-loading" role="status">正在载入界面…</p>
 </template>

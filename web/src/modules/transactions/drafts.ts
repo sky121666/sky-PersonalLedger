@@ -1,3 +1,7 @@
+import dayjs from 'dayjs'
+import { parseTransactionTags } from '@/utils/tagValues'
+import type { QueryIdentity } from '@/platform/query'
+import { ledgerStamp, offlineQueue, type OfflineEntry } from './offlineQueue'
 import type { Transaction, CreateTransactionParams } from './api'
 import { createIdempotencyKey } from '@/utils/formSubmission'
 import { createTransactionJournal, readPendingTransactionWrite, type PendingTransactionWrite } from './transactionWriteJournal'
@@ -146,6 +150,40 @@ export function createDraftRepository(userId: number, database: DraftDatabase = 
         if (pending(intent)) throw Error('另一处正在确认这笔记账，当前输入仍在，请先核对原请求')
         const next = update(current)
         return { values: [next.value, intent], result: next.result }
+      })
+    },
+    enqueue(identity: QueryIdentity, revision: string | null, payload: CreateTransactionParams, stamp: string) {
+      if (identity.userId !== userId || identity.apiBase !== apiBase) throw Error('账本已变化，请重新打开')
+      const queue = offlineQueue(identity, database)
+      const entry = queue.prepare(payload, stamp)
+      return database.changeMany([draftKey(null), writeKey, queue.prefix + entry.key], ([snapshot, intent, existing]) => {
+        const saved = draft(snapshot)
+        if (!saved || saved.targetId !== null || saved.revision !== revision || pending(intent) || existing !== undefined
+          || ledgerStamp(identity) !== stamp) throw new DraftConflictError()
+        if (saved.files.length || saved.form.images) throw Error('含附件的记账仅保留草稿，请联网后保存')
+        return { values: [undefined, undefined, entry], result: undefined }
+      })
+    },
+    recoverRejected(identity: QueryIdentity, entry: OfflineEntry) {
+      if (identity.userId !== userId || identity.apiBase !== apiBase) throw Error('账本已变化，请重新打开')
+      const queue = offlineQueue(identity, database)
+      return database.changeMany([draftKey(null), writeKey, queue.prefix + entry.key], ([snapshot, intent, raw]) => {
+        if (snapshot !== undefined || pending(intent)) throw Error('请先处理现有的新记账草稿或待确认记账')
+        const stored = queue.checked(raw)
+        if (stored.key !== entry.key || stored.attempt !== entry.attempt || stored.state !== 'rejected'
+          || stored.stamp !== ledgerStamp(identity)) throw Error('同步状态已变化，请重新核对')
+        const p = stored.payload
+        const form: TransactionForm = {
+          type: p.type, amount: String(p.amount), account_id: p.account_id, to_account_id: p.to_account_id || '',
+          category_id: p.category_id || '', member_id: p.member_id || '', paid_by_member_id: p.paid_by_member_id || '',
+          transaction_date: dayjs(p.transaction_date).format('YYYY-MM-DDTHH:mm'), remark: p.remark || '',
+          tag_names: parseTransactionTags(p.tags), images: '',
+        }
+        const restored: TransactionDraft = {
+          version: 1, userId, apiBase, targetId: null, revision: createIdempotencyKey(), updatedAt: Date.now(),
+          form, initialForm: '{}', editVersion: '', originalImages: '', originalCategory: null, editConflict: '', files: [],
+        }
+        return { values: [restored, undefined, undefined], result: undefined }
       })
     },
     remove(targetId: string | null, revision: string | null) {

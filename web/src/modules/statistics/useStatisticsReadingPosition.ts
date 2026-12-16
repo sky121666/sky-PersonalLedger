@@ -6,6 +6,7 @@ interface ReadingPosition {
   query: string
   top: number
   categoryId: string
+  day: string
   offset: number
   historyEntry: number | null
   returning: boolean
@@ -26,6 +27,11 @@ function originQuery(route: RouteLocationNormalized) {
   const { from, from_month: month, from_type: type } = route.query
   return from === 'statistics' && validMonth(month) && (type === 'income' || type === 'expense')
     ? `${month}:${type}` : ''
+}
+
+function dayQuery(route: RouteLocationNormalized) {
+  const day = route.query.from_day
+  return typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : ''
 }
 
 // One navigation bookmark per mounted workspace, never persisted or shared
@@ -74,6 +80,11 @@ export function useStatisticsReadingPosition(query: Ref<string>, dataQuery: Ref<
       .find(row => row.dataset.categoryId === id)
   }
 
+  function dayTarget(element: HTMLElement, day: string) {
+    return [...element.querySelectorAll<HTMLElement>('[data-drilldown-day]')]
+      .find(link => link.dataset.drilldownDay === day) ?? null
+  }
+
   function cancelRestore() {
     if (pending && position.value === pending) position.value = null
     cancelAnimationFrame(frame)
@@ -103,9 +114,10 @@ export function useStatisticsReadingPosition(query: Ref<string>, dataQuery: Ref<
     const element = container()
     if (element && to.path === '/transactions' && originQuery(to) === query.value) {
       const categoryId = typeof to.query.category_id === 'string' ? to.query.category_id : ''
-      const row = categoryRow(element, categoryId)
+      const day = dayQuery(to)
+      const row = day ? dayTarget(element, day) : categoryRow(element, categoryId)
       position.value = {
-        query: query.value, top: element.scrollTop, categoryId,
+        query: query.value, top: element.scrollTop, categoryId, day,
         offset: row ? row.getBoundingClientRect().top - element.getBoundingClientRect().top : 0,
         historyEntry: typeof currentEntry === 'number' ? currentEntry : null,
         returning: false,
@@ -125,7 +137,7 @@ export function useStatisticsReadingPosition(query: Ref<string>, dataQuery: Ref<
         || query.value !== pending.query || loading.value || failed.value) return
       const element = container()
       if (!element) return
-      const row = categoryRow(element, pending.categoryId)
+      const row = pending.day ? dayTarget(element, pending.day) : categoryRow(element, pending.categoryId)
       const offset = Math.max(0, Math.min(pending.offset, element.clientHeight - 120))
       const top = row ? element.scrollTop + row.getBoundingClientRect().top - element.getBoundingClientRect().top - offset : pending.top
       position.value = null

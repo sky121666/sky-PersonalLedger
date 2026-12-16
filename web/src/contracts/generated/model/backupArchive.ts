@@ -16,6 +16,7 @@ import type { BackupLendingRecord } from './backupLendingRecord.ts';
 import type { BackupNetWorthDecision } from './backupNetWorthDecision.ts';
 import type { BackupNotificationLog } from './backupNotificationLog.ts';
 import type { BackupNotificationSettings } from './backupNotificationSettings.ts';
+import type { BackupRecurringTransaction } from './backupRecurringTransaction.ts';
 import type { BackupReminder } from './backupReminder.ts';
 import type { BackupRepaymentRequest } from './backupRepaymentRequest.ts';
 import type { BackupTag } from './backupTag.ts';
@@ -46,6 +47,7 @@ export interface BackupArchive {
   reminders: BackupReminder[] | null;
   /** @nullable */
   lendings: BackupLending[] | null;
+  recurring_transactions?: BackupRecurringTransaction[];
   /** @nullable */
   lending_records: BackupLendingRecord[] | null;
   /** @nullable */

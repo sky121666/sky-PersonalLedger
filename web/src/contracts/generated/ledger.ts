@@ -6,6 +6,8 @@ import type {
   AIReportResponse,
   AIReportScheduleResponse,
   AIReportScheduleRunResponse,
+  AccountAdjustmentRequest,
+  AccountAdjustmentResponse,
   AccountListResponse,
   AccountLogListResponse,
   AccountResponse,
@@ -22,6 +24,7 @@ import type {
   BackupFileListResponse,
   BackupUploadRequest,
   BatchDeleteTransactionsRequest,
+  BatchUpdateTransactionsRequest,
   BudgetListResponse,
   BudgetRecordResponse,
   BudgetRevisionResponse,
@@ -39,6 +42,7 @@ import type {
   CreateInventoryCategoryRequest,
   CreateInventoryItemRequest,
   CreateLendingRequest,
+  CreateRecurringRequest,
   CreateReminderRequest,
   CreateTemplateRequest,
   CreateTransactionRequest,
@@ -65,6 +69,8 @@ import type {
   ExportYearsResponse,
   FamilyMemberListResponse,
   FamilyMemberResponse,
+  FamilyReportPassResponse,
+  FamilyReportRevocationResponse,
   FamilyStatisticsResponse,
   FamilySummaryResponse,
   GenerateAIReportRequest,
@@ -74,6 +80,7 @@ import type {
   GetCategoryStatisticsParams,
   GetFamilyStatisticsParams,
   GetFamilySummaryParams,
+  GetImportReconciliationParams,
   GetStatisticsOverviewParams,
   GetStatisticsTrendParams,
   GetYearlyReportParams,
@@ -85,7 +92,9 @@ import type {
   InitializeInventoryBody,
   InventoryCategoryResponse,
   InventoryItemResponse,
+  InventoryRecognizeResponse,
   InventoryResponse,
+  IssueFamilyReportPassRequest,
   LendingListResponse,
   LendingRecordsResponse,
   LendingResponse,
@@ -105,6 +114,8 @@ import type {
   LoginHeaders,
   LoginRequest,
   LogoutHeaders,
+  MerchantPreferenceRequest,
+  MerchantPreferenceResponse,
   MessageResponse,
   NetWorthDecisionRequest,
   NetWorthResponse,
@@ -113,9 +124,18 @@ import type {
   PatchLendingRequest,
   PatchReminderRequest,
   ProfileResponse,
+  QuickEntryCandidateResponse,
+  QuickEntryProbeRequest,
+  QuickEntryProbeResponse,
+  QuickEntryRecognitionRequest,
+  ReadSharedFamilyReportRequest,
   RecentImportResponse,
+  RecognizeInventoryRequest,
   RecordLendingRepaymentRequest,
   RecordReminderPaymentRequest,
+  RecurringActionRequest,
+  RecurringRuleResponse,
+  RecurringScheduleResponse,
   RefreshAuthHeaders,
   RefreshAuthRequest,
   ReminderDebtSummaryResponse,
@@ -131,6 +151,7 @@ import type {
   SetEntryPathRequest,
   SetupAppliedResponse,
   SetupStatusResponse,
+  SharedFamilyReportResponse,
   SortAccountsRequest,
   StatisticsOverviewResponse,
   StatisticsTrendResponse,
@@ -144,7 +165,10 @@ import type {
   TestSetupDatabaseHeaders,
   TestWebhookNotificationRequest,
   TestWecomNotificationRequest,
+  TransactionBatchUpdateResponse,
   TransactionDetailResponse,
+  TransactionImportReconciliationRequest,
+  TransactionImportReconciliationResponse,
   TransactionImportUploadRequest,
   TransactionListResponse,
   TransactionResponse,
@@ -153,6 +177,7 @@ import type {
   UpdateAutoBackupSettingsRequest,
   UpdateCategoryRequest,
   UpdateFamilyMemberRequest,
+  UpdateHomePresetRequest,
   UpdateInventoryBatchRequest,
   UpdateInventoryCategoryRequest,
   UpdateInventoryItemRequest,
@@ -173,7 +198,22 @@ import { generatedRequest } from '@/platform/http/generatedRequest';
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
-  export const listAccounts = (
+  /**
+ * Requires the current balance. Records the adjustment in account history without changing income or expense statistics.
+ */
+export const adjustAccountBalance = (
+    id: string,
+    accountAdjustmentRequest: AccountAdjustmentRequest,
+ options?: SecondParameter<typeof generatedRequest<AccountAdjustmentResponse>>,) => {
+      return generatedRequest<AccountAdjustmentResponse>(
+      {url: `/accounts/${encodeURIComponent(String(id))}/adjustments`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: accountAdjustmentRequest
+    },
+      options);
+    }
+
+export const listAccounts = (
     params?: ListAccountsParams,
  options?: SecondParameter<typeof generatedRequest<AccountListResponse>>,) => {
       return generatedRequest<AccountListResponse>(
@@ -436,6 +476,20 @@ export const updateTransactionAttachments = (
     }
 
 /**
+ * Atomically replace exactly one of category, account or tags for ordinary income and expense rows. Empty tags clears the list.
+ */
+export const batchUpdateTransactions = (
+    batchUpdateTransactionsRequest: BatchUpdateTransactionsRequest,
+ options?: SecondParameter<typeof generatedRequest<TransactionBatchUpdateResponse>>,) => {
+      return generatedRequest<TransactionBatchUpdateResponse>(
+      {url: `/transactions/batch-update`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: batchUpdateTransactionsRequest
+    },
+      options);
+    }
+
+/**
  * expected_revisions must contain exactly the selected transaction IDs. Any mismatch or stale revision rejects the whole batch.
  */
 export const batchDeleteTransactions = (
@@ -445,6 +499,41 @@ export const batchDeleteTransactions = (
       {url: `/transactions/batch-delete`, method: 'POST',
       headers: {'Content-Type': 'application/json', },
       data: batchDeleteTransactionsRequest
+    },
+      options);
+    }
+
+export const listRecurring = (
+
+ options?: SecondParameter<typeof generatedRequest<RecurringScheduleResponse>>,) => {
+      return generatedRequest<RecurringScheduleResponse>(
+      {url: `/recurring`, method: 'GET'
+    },
+      options);
+    }
+
+export const createRecurring = (
+    createRecurringRequest: CreateRecurringRequest,
+ options?: SecondParameter<typeof generatedRequest<RecurringRuleResponse>>,) => {
+      return generatedRequest<RecurringRuleResponse>(
+      {url: `/recurring`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: createRecurringRequest
+    },
+      options);
+    }
+
+/**
+ * Confirm or skip the earliest due occurrence, pause or resume. The revision protects against double confirmation.
+ */
+export const actRecurring = (
+    id: string,
+    recurringActionRequest: RecurringActionRequest,
+ options?: SecondParameter<typeof generatedRequest<RecurringRuleResponse>>,) => {
+      return generatedRequest<RecurringRuleResponse>(
+      {url: `/recurring/${encodeURIComponent(String(id))}/act`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: recurringActionRequest
     },
       options);
     }
@@ -604,6 +693,47 @@ export const deleteFamilyMember = (
       options);
     }
 
+/**
+ * Owner JWT required. Replaces a previous pass for this member. A single-use pass is valid for ten minutes, only on this instance.
+ */
+export const issueFamilyReportPass = (
+    id: string,
+    issueFamilyReportPassRequest: IssueFamilyReportPassRequest,
+ options?: SecondParameter<typeof generatedRequest<FamilyReportPassResponse>>,) => {
+      return generatedRequest<FamilyReportPassResponse>(
+      {url: `/family/members/${encodeURIComponent(String(id))}/report-pass`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: issueFamilyReportPassRequest
+    },
+      options);
+    }
+
+/**
+ * Revoke the current one-time report pass for this member. Requires the owner JWT.
+ */
+export const revokeFamilyReportPass = (
+    id: string,
+ options?: SecondParameter<typeof generatedRequest<FamilyReportRevocationResponse>>,) => {
+      return generatedRequest<FamilyReportRevocationResponse>(
+      {url: `/family/members/${encodeURIComponent(String(id))}/report-pass`, method: 'DELETE'
+    },
+      options);
+    }
+
+/**
+ * Consumes the pass. Returns only the authorized member’s expense summary for one month. Never creates a login session.
+ */
+export const readSharedFamilyReport = (
+    readSharedFamilyReportRequest: ReadSharedFamilyReportRequest,
+ options?: SecondParameter<typeof generatedRequest<SharedFamilyReportResponse>>,) => {
+      return generatedRequest<SharedFamilyReportResponse>(
+      {url: `/family/shared-report`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: readSharedFamilyReportRequest
+    },
+      options);
+    }
+
 export const getFamilySummary = (
     params?: GetFamilySummaryParams,
  options?: SecondParameter<typeof generatedRequest<FamilySummaryResponse>>,) => {
@@ -646,6 +776,18 @@ export const getRestoreStatus = (
  options?: SecondParameter<typeof generatedRequest<RestoreStatusResponse>>,) => {
       return generatedRequest<RestoreStatusResponse>(
       {url: `/restore/${encodeURIComponent(String(operationID))}`, method: 'GET'
+    },
+      options);
+    }
+
+/**
+ * Reserve an unknown restore ID so a delayed upload cannot commit. Return any existing outcome without rolling it back.
+ */
+export const cancelRestoreOperation = (
+    operationID: string,
+ options?: SecondParameter<typeof generatedRequest<RestoreStatusResponse>>,) => {
+      return generatedRequest<RestoreStatusResponse>(
+      {url: `/restore/${encodeURIComponent(String(operationID))}/cancel`, method: 'POST'
     },
       options);
     }
@@ -825,6 +967,9 @@ export const listTransactionImports = (
 export const previewTransactionImport = (
     transactionImportUploadRequest: TransactionImportUploadRequest,
  options?: SecondParameter<typeof generatedRequest<ImportPreviewResponse>>,) => {const formData = new FormData();
+if(transactionImportUploadRequest.account_id !== undefined) {
+ formData.append(`account_id`, transactionImportUploadRequest.account_id);
+ }
 formData.append(`file`, transactionImportUploadRequest.file);
 
       return generatedRequest<ImportPreviewResponse>(
@@ -858,6 +1003,35 @@ export const validateTransactionImport = (
  options?: SecondParameter<typeof generatedRequest<ImportPreviewResponse>>,) => {
       return generatedRequest<ImportPreviewResponse>(
       {url: `/imports/transactions/${encodeURIComponent(String(id))}/validate`, method: 'POST'
+    },
+      options);
+    }
+
+/**
+ * Review possible overlaps in a WeChat Pay or Alipay preview. The revision covers all rows and candidates across pages.
+ */
+export const getImportReconciliation = (
+    id: string,
+    params?: GetImportReconciliationParams,
+ options?: SecondParameter<typeof generatedRequest<TransactionImportReconciliationResponse>>,) => {
+      return generatedRequest<TransactionImportReconciliationResponse>(
+      {url: `/imports/transactions/${encodeURIComponent(String(id))}/reconciliation`, method: 'GET',
+        params
+    },
+      options);
+    }
+
+/**
+ * Resolve all ambiguous rows and commit the reviewed batch atomically. Linking an original transaction changes no balance.
+ */
+export const commitImportReconciliation = (
+    id: string,
+    transactionImportReconciliationRequest: TransactionImportReconciliationRequest,
+ options?: SecondParameter<typeof generatedRequest<ImportPreviewResponse>>,) => {
+      return generatedRequest<ImportPreviewResponse>(
+      {url: `/imports/transactions/${encodeURIComponent(String(id))}/reconciliation`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: transactionImportReconciliationRequest
     },
       options);
     }
@@ -1075,6 +1249,20 @@ export const updateProfile = (
       {url: `/auth/profile`, method: 'PUT',
       headers: {'Content-Type': 'application/json', },
       data: updateProfileRequest
+    },
+      options);
+    }
+
+/**
+ * Changes only the signed-in user's home preset. Local custom widget arrangements remain on the device.
+ */
+export const updateHomePreset = (
+    updateHomePresetRequest: UpdateHomePresetRequest,
+ options?: SecondParameter<typeof generatedRequest<ProfileResponse>>,) => {
+      return generatedRequest<ProfileResponse>(
+      {url: `/auth/home-preset`, method: 'PUT',
+      headers: {'Content-Type': 'application/json', },
+      data: updateHomePresetRequest
     },
       options);
     }
@@ -1719,6 +1907,48 @@ export const deleteApiToken = (
     }
 
 /**
+ * JWT only. Sends a synthetic sample to the selected provider. The provider may bill for this request.
+ */
+export const probeQuickEntry = (
+    quickEntryProbeRequest: QuickEntryProbeRequest,
+ options?: SecondParameter<typeof generatedRequest<QuickEntryProbeResponse>>,) => {
+      return generatedRequest<QuickEntryProbeResponse>(
+      {url: `/ai/quick-entry/probe`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: quickEntryProbeRequest
+    },
+      options);
+    }
+
+/**
+ * Remember a confirmed category and account, or suppress future suggestions for the merchant and direction.
+ */
+export const setMerchantPreference = (
+    merchantPreferenceRequest: MerchantPreferenceRequest,
+ options?: SecondParameter<typeof generatedRequest<MerchantPreferenceResponse>>,) => {
+      return generatedRequest<MerchantPreferenceResponse>(
+      {url: `/ai/quick-entry/merchant`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: merchantPreferenceRequest
+    },
+      options);
+    }
+
+/**
+ * JWT only. Sends either text or a single JPEG/PNG up to 4 MiB to the selected provider. Never writes a transaction. Use entry_key as the idempotency_key for an authorized create.
+ */
+export const recognizeQuickEntry = (
+    quickEntryRecognitionRequest: QuickEntryRecognitionRequest,
+ options?: SecondParameter<typeof generatedRequest<QuickEntryCandidateResponse>>,) => {
+      return generatedRequest<QuickEntryCandidateResponse>(
+      {url: `/ai/quick-entry/recognize`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: quickEntryRecognitionRequest
+    },
+      options);
+    }
+
+/**
  * Returns provider metadata without a usable API key.
  */
 export const listAIProviders = (
@@ -1871,6 +2101,21 @@ export const triggerAIReportSchedule = (
       options);
     }
 
+/**
+ * JWT only. Sends only the supplied text or cleaned JPEG/PNG to the selected model. Category and item matching is local. Never writes inventory.
+ */
+export const recognizeInventoryItem = (
+    recognizeInventoryRequest: RecognizeInventoryRequest,
+ options?: SecondParameter<typeof generatedRequest<InventoryRecognizeResponse>>,) => {
+      return generatedRequest<InventoryRecognizeResponse>(
+      {url: `/ai/inventory/recognize`, method: 'POST',
+      headers: {'Content-Type': 'application/json', },
+      data: recognizeInventoryRequest
+    },
+      options);
+    }
+
+export type AdjustAccountBalanceResult = NonNullable<Awaited<ReturnType<typeof adjustAccountBalance>>>
 export type ListAccountsResult = NonNullable<Awaited<ReturnType<typeof listAccounts>>>
 export type CreateAccountResult = NonNullable<Awaited<ReturnType<typeof createAccount>>>
 export type GetAccountResult = NonNullable<Awaited<ReturnType<typeof getAccount>>>
@@ -1895,7 +2140,11 @@ export type GetTransactionResult = NonNullable<Awaited<ReturnType<typeof getTran
 export type UpdateTransactionResult = NonNullable<Awaited<ReturnType<typeof updateTransaction>>>
 export type DeleteTransactionResult = NonNullable<Awaited<ReturnType<typeof deleteTransaction>>>
 export type UpdateTransactionAttachmentsResult = NonNullable<Awaited<ReturnType<typeof updateTransactionAttachments>>>
+export type BatchUpdateTransactionsResult = NonNullable<Awaited<ReturnType<typeof batchUpdateTransactions>>>
 export type BatchDeleteTransactionsResult = NonNullable<Awaited<ReturnType<typeof batchDeleteTransactions>>>
+export type ListRecurringResult = NonNullable<Awaited<ReturnType<typeof listRecurring>>>
+export type CreateRecurringResult = NonNullable<Awaited<ReturnType<typeof createRecurring>>>
+export type ActRecurringResult = NonNullable<Awaited<ReturnType<typeof actRecurring>>>
 export type ListTemplatesResult = NonNullable<Awaited<ReturnType<typeof listTemplates>>>
 export type CreateTemplateResult = NonNullable<Awaited<ReturnType<typeof createTemplate>>>
 export type DeleteTemplateResult = NonNullable<Awaited<ReturnType<typeof deleteTemplate>>>
@@ -1910,10 +2159,14 @@ export type ListFamilyMembersResult = NonNullable<Awaited<ReturnType<typeof list
 export type CreateFamilyMemberResult = NonNullable<Awaited<ReturnType<typeof createFamilyMember>>>
 export type UpdateFamilyMemberResult = NonNullable<Awaited<ReturnType<typeof updateFamilyMember>>>
 export type DeleteFamilyMemberResult = NonNullable<Awaited<ReturnType<typeof deleteFamilyMember>>>
+export type IssueFamilyReportPassResult = NonNullable<Awaited<ReturnType<typeof issueFamilyReportPass>>>
+export type RevokeFamilyReportPassResult = NonNullable<Awaited<ReturnType<typeof revokeFamilyReportPass>>>
+export type ReadSharedFamilyReportResult = NonNullable<Awaited<ReturnType<typeof readSharedFamilyReport>>>
 export type GetFamilySummaryResult = NonNullable<Awaited<ReturnType<typeof getFamilySummary>>>
 export type GetFamilyStatisticsResult = NonNullable<Awaited<ReturnType<typeof getFamilyStatistics>>>
 export type RestoreBackupResult = NonNullable<Awaited<ReturnType<typeof restoreBackup>>>
 export type GetRestoreStatusResult = NonNullable<Awaited<ReturnType<typeof getRestoreStatus>>>
+export type CancelRestoreOperationResult = NonNullable<Awaited<ReturnType<typeof cancelRestoreOperation>>>
 export type UploadFileResult = NonNullable<Awaited<ReturnType<typeof uploadFile>>>
 export type DeleteFileResult = NonNullable<Awaited<ReturnType<typeof deleteFile>>>
 export type UploadAvatarResult = NonNullable<Awaited<ReturnType<typeof uploadAvatar>>>
@@ -1933,6 +2186,8 @@ export type PreviewTransactionImportResult = NonNullable<Awaited<ReturnType<type
 export type GetRecentTransactionImportResult = NonNullable<Awaited<ReturnType<typeof getRecentTransactionImport>>>
 export type GetTransactionImportResult = NonNullable<Awaited<ReturnType<typeof getTransactionImport>>>
 export type ValidateTransactionImportResult = NonNullable<Awaited<ReturnType<typeof validateTransactionImport>>>
+export type GetImportReconciliationResult = NonNullable<Awaited<ReturnType<typeof getImportReconciliation>>>
+export type CommitImportReconciliationResult = NonNullable<Awaited<ReturnType<typeof commitImportReconciliation>>>
 export type CommitTransactionImportResult = NonNullable<Awaited<ReturnType<typeof commitTransactionImport>>>
 export type RollbackTransactionImportResult = NonNullable<Awaited<ReturnType<typeof rollbackTransactionImport>>>
 export type ExportTransactionsCsvResult = NonNullable<Awaited<ReturnType<typeof exportTransactionsCsv>>>
@@ -1952,6 +2207,7 @@ export type VerifyApiTokenResult = NonNullable<Awaited<ReturnType<typeof verifyA
 export type ChangePasswordResult = NonNullable<Awaited<ReturnType<typeof changePassword>>>
 export type GetProfileResult = NonNullable<Awaited<ReturnType<typeof getProfile>>>
 export type UpdateProfileResult = NonNullable<Awaited<ReturnType<typeof updateProfile>>>
+export type UpdateHomePresetResult = NonNullable<Awaited<ReturnType<typeof updateHomePreset>>>
 export type GetSetupStatusResult = NonNullable<Awaited<ReturnType<typeof getSetupStatus>>>
 export type TestSetupDatabaseResult = NonNullable<Awaited<ReturnType<typeof testSetupDatabase>>>
 export type ApplySetupDatabaseResult = NonNullable<Awaited<ReturnType<typeof applySetupDatabase>>>
@@ -2005,6 +2261,9 @@ export type ListAccountLogsByAccountResult = NonNullable<Awaited<ReturnType<type
 export type ListApiTokensResult = NonNullable<Awaited<ReturnType<typeof listApiTokens>>>
 export type CreateApiTokenResult = NonNullable<Awaited<ReturnType<typeof createApiToken>>>
 export type DeleteApiTokenResult = NonNullable<Awaited<ReturnType<typeof deleteApiToken>>>
+export type ProbeQuickEntryResult = NonNullable<Awaited<ReturnType<typeof probeQuickEntry>>>
+export type SetMerchantPreferenceResult = NonNullable<Awaited<ReturnType<typeof setMerchantPreference>>>
+export type RecognizeQuickEntryResult = NonNullable<Awaited<ReturnType<typeof recognizeQuickEntry>>>
 export type ListAIProvidersResult = NonNullable<Awaited<ReturnType<typeof listAIProviders>>>
 export type CreateAIProviderResult = NonNullable<Awaited<ReturnType<typeof createAIProvider>>>
 export type ListAIProviderPresetsResult = NonNullable<Awaited<ReturnType<typeof listAIProviderPresets>>>
@@ -2018,3 +2277,4 @@ export type DeleteAIReportResult = NonNullable<Awaited<ReturnType<typeof deleteA
 export type GetAIReportScheduleResult = NonNullable<Awaited<ReturnType<typeof getAIReportSchedule>>>
 export type UpdateAIReportScheduleResult = NonNullable<Awaited<ReturnType<typeof updateAIReportSchedule>>>
 export type TriggerAIReportScheduleResult = NonNullable<Awaited<ReturnType<typeof triggerAIReportSchedule>>>
+export type RecognizeInventoryItemResult = NonNullable<Awaited<ReturnType<typeof recognizeInventoryItem>>>

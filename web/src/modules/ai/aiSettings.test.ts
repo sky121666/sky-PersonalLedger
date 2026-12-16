@@ -190,9 +190,18 @@ describe('AI settings saving', () => {
     expect(s.entry.notice.value).toBe('')
   })
 
-  it('preserves a typed key and enabled state when applying a preset', async () => {
+  it('requires a new key when switching service and keeps it for the same service', async () => {
     const s = await ready()
     await s.entry.editProvider(provider)
+    s.entry.form.api_key = 'fixture-before-change'
+    s.entry.selectedPresetId.value = preset.id
+    s.entry.applyPreset()
+    expect(s.entry.form.api_key).toBe('')
+    s.api.updateProvider.mockRejectedValueOnce(Object.assign(new Error('ai provider origin changed; supply a new key'), { status: 400 }))
+    await s.entry.saveProvider()
+    expect(s.entry.formError.value).toContain('请填写新服务的密钥')
+    expect(s.entry.editorOpen.value).toBe(true)
+    s.api.updateProvider.mockClear()
     s.entry.form.api_key = 'synthetic-test-key'
     s.entry.form.enabled = false
     s.entry.selectedPresetId.value = preset.id

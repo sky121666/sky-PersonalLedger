@@ -58,6 +58,7 @@ test.each([
   ['model/models.go', 'Budget', 'BudgetRecord'],
   ['model/family_member.go', 'FamilyMember', 'FamilyMember'],
   ['model/budget_revision.go', 'BudgetRevision', 'BudgetRevision'],
+  ['service/ai_inventory.go', 'InventoryRecognizeCandidate', 'InventoryRecognizeCandidate'],
   ['model/inventory.go', 'InventoryAppearance', 'InventoryAppearance'],
   ['model/inventory.go', 'InventoryCategory', 'InventoryCategory'],
   ['model/inventory.go', 'InventoryItem', 'InventoryItem'],

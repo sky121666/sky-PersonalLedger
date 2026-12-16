@@ -17,10 +17,18 @@ for (const size of sizes) for (const theme of ['light', 'dark'] as const) {
     const errors = await financeFixture(page, 'top', { clock: false })
     await page.goto('/#/accounts')
     const trigger = more(page), bottom = page.locator('.workspace-mobile-nav')
+    const content = page.locator('main.workspace-content')
+    const before = await content.boundingBox()
+    if (size.width < 768) {
+      const nav = await bottom.boundingBox()
+      expect(before!.y + before!.height).toBeLessThanOrEqual(nav!.y + 1)
+      expect(nav!.y + nav!.height).toBeCloseTo(size.height - 10, 0)
+    }
     await trigger.click()
     await expect(menu(page)).toBeVisible()
     if (size.width < 768) {
       await expect(bottom).toBeHidden()
+      expect(await content.boundingBox()).toEqual(before)
       const bounds = await menu(page).boundingBox()
       expect(Math.abs(bounds!.y + bounds!.height - size.height)).toBeLessThanOrEqual(1)
     } else await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
@@ -77,10 +85,18 @@ if (process.env.LEDGER_NATIVE_SAFE_AREA === '1') test('menu respects a nonzero d
   await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 24, bottom: 34 } })
   await financeFixture(page, 'top', { clock: false })
   await page.goto('/#/accounts')
+  const dock = page.locator('.workspace-mobile-nav')
+  await expect(dock).toBeVisible()
+  const bounds = (await dock.boundingBox())!
+  expect(bounds.y + bounds.height).toBeCloseTo(844 - 34, 0)
   await more(page).click()
   await expect(menu(page)).toHaveCSS('padding-bottom', '34px')
+  const list = menu(page).locator('.workspace-function-scroll')
+  // A standard phone can show the first group and the last action together.
+  expect(await list.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
   const settings = menu(page).getByRole('link', { name: '设置', exact: true })
   await settings.scrollIntoViewIfNeeded()
+  await expect(list.getByRole('heading').first()).toBeInViewport({ ratio: 1 })
   const box = await settings.boundingBox()
   expect(box!.y + box!.height).toBeLessThanOrEqual(844 - 34)
   await page.screenshot({ path: info.outputPath('safe-area-34.png') })

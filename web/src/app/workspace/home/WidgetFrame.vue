@@ -25,6 +25,7 @@ const resolvedContinuityName = computed(() => props.continuityName ?? inheritedC
   >
     <header class="home-widget-header">
       <h3 :style="continuityStyle(resolvedContinuityName)"><slot name="icon" />{{ title }}</h3>
+      <slot name="controls" />
       <button v-if="interactive" type="button" class="widget-link" aria-label="查看详情" @click.stop="emit('activate')">
         <slot name="badge"><ChevronRight :size="16" aria-hidden="true" /></slot>
       </button>

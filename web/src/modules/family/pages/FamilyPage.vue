@@ -13,13 +13,14 @@ import {
   uiFinanceDangerButton
 } from '@/design-system/uiClasses'
 import { computed, nextTick, ref, watch } from 'vue'
-import { CheckCircle2, ChevronDown, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp, Users } from '@lucide/vue'
+import { CheckCircle2, ChevronDown, ChevronRight, Pencil, Plus, RefreshCw, ShieldCheck, Trash2, TrendingUp, Users } from '@lucide/vue'
+import ReportEntry from '../ReportEntry.vue'
 import FinancePage from '@/design-system/components/FinancePage.vue'
 import ContinuityLink from '@/platform/router/ContinuityLink.vue'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import ColorPicker from '@/design-system/components/ColorPicker.vue'
 import { retryWithFocus } from '@/design-system/retryFocus'
-import { familyToneStyle } from '../presentation'
+import { familyAttribution, familyToneStyle } from '../presentation'
 import { activeBudgetMonitors, budgetAllowanceKnown, memberBudgetCoverage, useBudgetList } from '@/modules/budgets'
 import { useFamilyData, useFamilyEditor, type FamilyMember, type FamilyStatisticsCategory, type FamilyStatisticsMember } from '@/modules/family'
 import { useRoute } from 'vue-router'
@@ -59,11 +60,12 @@ const memberDataUnavailable = computed(() => membersLoading.value || membersLoad
 const editorColors = computed(() => [...new Set([...memberColors, form.color].filter(color => /^#[\da-f]{6}$/i.test(color)))])
 
 const enabledMembers = computed(() => members.value.filter(member => member.is_enabled))
+// Fold the count into the page title so it is not repeated in the overview and panel headings.
+const memberCountContext = computed(() => memberDataUnavailable.value ? '' : `${enabledMembers.value.length} 位成员`)
 const rankedMembers = computed(() => [...(statistics.value?.members || [])].sort((a, b) => b.expense_total - a.expense_total))
 const attribution = computed(() => {
   if (!summary.value || !Array.isArray(summary.value.members)) return null
-  const assigned = summary.value.members.reduce((sum, member) => sum + Math.round(member.expense_total * 100), 0)
-  return { assigned: assigned / 100, unassigned: (Math.round(summary.value.total_expense * 100) - assigned) / 100 }
+  return familyAttribution(summary.value.total_expense, summary.value.members.map(member => Number(member.expense_total ?? 0)))
 })
 const displayMembers = computed<FamilyStatisticsMember[]>(() => {
   if (!statistics.value) return []
@@ -141,30 +143,33 @@ function categoryShare(member: FamilyStatisticsMember, category: FamilyStatistic
 </script>
 
 <template>
-  <FinancePage title="家庭" :continuity-name="continuityName('page', 'family')">
+  <FinancePage title="家庭" :context="memberCountContext" :continuity-name="continuityName('page', 'family')">
     <template #actions><button ref="memberTrigger" :class="uiFinanceButton" aria-label="管理成员" :disabled="memberDataUnavailable" @click="openMemberManager"><Users :size="17" /><span>管理成员</span></button><button :class="uiFinanceIconButton" aria-label="刷新家庭数据" :disabled="loading" :aria-busy="loading" @click="loadData"><RefreshCw :size="17" /></button></template>
     <div v-if="displayedLoadError" role="alert" :class="uiWarningCard"><p>{{ month }} 部分家庭数据加载失败：{{ displayedLoadError }}</p><p v-if="summary" class="mt-1">以下为各项最近成功结果，失败部分尚未更新。</p><button class="finance-button is-subtle mt-3" :disabled="loading || retrying" :aria-busy="loading || retrying" @click="retryData">{{ loading || retrying ? '重新加载中…' : '重新加载' }}</button></div>
     <p v-else-if="loading" role="status" :class="uiFinanceMuted">正在加载 {{ month }} 家庭数据…</p>
     <section class="family-overview">
-      <div class="finance-card family-count"><p :class="uiFinanceMuted">启用成员</p><strong>{{ !memberDataUnavailable ? enabledMembers.length : '—' }}<span>位</span></strong></div>
-      <div class="finance-card family-total"><div class="family-total-top"><div><p :class="uiFinanceMuted">所选月份家庭支出</p><strong class="font-nums">{{ summary ? formatMoney(summary.total_expense) : '—' }}</strong></div><input v-model="month" @change="restoreAnalysisMonth($event, month)" @blur="restoreAnalysisMonth($event, month)" aria-label="家庭统计月份" type="month" class="finance-input family-month" /></div><div v-if="attribution" class="family-attribution"><span>已归属 <strong class="font-nums">{{ formatMoney(attribution.assigned) }}</strong></span><RouterLink class="family-detail-link" aria-label="查看未归属支出明细" :to="transactionDrilldown({ source: 'family', month, memberId: null })">未归属 <strong class="font-nums">{{ formatMoney(attribution.unassigned) }}</strong><span aria-hidden="true"> ›</span></RouterLink></div></div>
+      <div class="finance-card family-total"><div class="family-total-top"><div><p :class="uiFinanceMuted">所选月份家庭支出</p><strong class="font-nums">{{ summary ? formatMoney(summary.total_expense) : '—' }}</strong></div><input v-model="month" @change="restoreAnalysisMonth($event, month)" @blur="restoreAnalysisMonth($event, month)" aria-label="家庭统计月份" type="month" class="finance-input family-month" /></div>
+      </div>
     </section>
     <section ref="memberPanel" class="finance-card family-member-panel" aria-label="成员支出" tabindex="-1" :aria-busy="loading">
-      <div :class="uiFinanceCardHeading"><h2>成员支出 <span :class="uiFinanceMuted">{{ membersLoadFailed ? '成员资料读取失败' : membersLoading ? '成员资料加载中…' : `${enabledMembers.length} 位启用成员` }}</span></h2><span :class="uiFinanceMuted">{{ statistics?.month || month }}</span></div>
+      <div :class="uiFinanceCardHeading"><h2>成员支出 <span v-if="membersLoadFailed || membersLoading" :class="uiFinanceMuted">{{ membersLoadFailed ? '成员资料读取失败' : '成员资料加载中…' }}</span></h2><span :class="uiFinanceMuted">{{ statistics?.month || month }}</span></div>
+      <p v-if="attribution?.anomaly" role="status" class="family-anomaly">{{ attribution.anomaly }}，已按原金额展示。</p>
       <div v-if="statistics">
         <article v-for="member in displayMembers" :key="member.member_id" class="family-member-row family-tone" :style="familyToneStyle('member', member.member_id, member.color)">
           <button class="family-member-button" :aria-expanded="expandedMember === member.member_id" @click="expandedMember = expandedMember === member.member_id ? null : member.member_id">
-            <span class="family-avatar">{{ (member.name || '历史成员').slice(0,1) }}</span><span class="family-member-name"><strong>{{ member.name || '历史成员' }}</strong><small>{{ memberDescription(member.member_id) || member.relationship || '成员' }}</small></span><span class="family-member-track"><i :style="{ width: `${Math.max(0, Math.min(memberShare(member),100))}%` }"></i></span><strong class="family-member-amount font-nums">{{ formatMoney(member.expense_total) }}</strong><span class="family-member-share">{{ memberShare(member) }}%</span><ChevronDown :size="16" class="family-chevron" :class="{ 'is-open': expandedMember === member.member_id }" />
+            <span class="family-avatar">{{ (member.name || '历史成员').slice(0,1) }}</span><span class="family-member-name"><strong>{{ member.name || '历史成员' }}</strong><small>{{ memberDescription(member.member_id) || member.relationship || '成员' }}</small></span><span v-if="attribution?.consistent" class="family-member-track"><i :style="{ width: `${Math.max(0, Math.min(memberShare(member),100))}%` }"></i></span><strong class="family-member-amount font-nums">{{ formatMoney(member.expense_total) }}</strong><span v-if="attribution?.consistent" class="family-member-share">{{ memberShare(member) }}%</span><ChevronDown :size="16" class="family-chevron" :class="{ 'is-open': expandedMember === member.member_id }" />
           </button>
-          <div v-if="expandedMember === member.member_id" class="family-member-details"><ContinuityLink v-for="category in member.categories" :key="category.category_id || category.name" :continuity-name="continuityName('drilldown', `${member.member_id}-${category.category_id || 'uncategorized'}`)" class="family-category-row family-tone" :style="familyToneStyle('category', category.category_id || category.name, category.color || member.color)" :aria-label="`查看${member.name || '历史成员'}${category.name || '未分类'}明细`" :to="transactionDrilldown({ source: 'family', month, memberId: member.member_id, categoryId: category.category_id })"><span>{{ category.name || '未分类' }}</span><strong class="font-nums">{{ formatMoney(category.amount) }}</strong><i :style="{ width: `${categoryShare(member,category)}%` }"></i></ContinuityLink><ContinuityLink :continuity-name="continuityName('drilldown', member.member_id)" class="finance-button is-subtle" :aria-label="`查看${member.name || '历史成员'}全部支出明细`" :to="transactionDrilldown({ source: 'family', month, memberId: member.member_id })">全部支出明细 <span aria-hidden="true">›</span></ContinuityLink><p v-if="!member.categories.length" :class="uiFinanceMuted">本月暂无分类支出</p><button v-if="memberState(member.member_id)" :class="uiFinanceSubtleButton" :aria-label="`编辑成员 ${member.name}`" :disabled="memberDataUnavailable" @click="editMember(memberState(member.member_id)!, $event)"><Pencil :size="15" />编辑成员</button></div>
+          <div v-if="expandedMember === member.member_id" class="family-member-details"><ContinuityLink v-for="category in member.categories" :key="category.category_id || category.name" :continuity-name="continuityName('drilldown', `${member.member_id}-${category.category_id || 'uncategorized'}`)" class="family-category-row family-tone" :style="familyToneStyle('category', category.category_id || category.name, category.color || member.color)" :aria-label="`查看${member.name || '历史成员'}${category.name || '未分类'}明细`" :to="transactionDrilldown({ source: 'family', month, memberId: member.member_id, categoryId: category.category_id })"><span>{{ category.name || '未分类' }}</span><strong class="font-nums">{{ formatMoney(category.amount) }}</strong><i :style="{ width: `${categoryShare(member,category)}%` }"></i></ContinuityLink><ContinuityLink :continuity-name="continuityName('drilldown', member.member_id)" class="finance-button is-subtle" :aria-label="`查看${member.name || '历史成员'}全部支出明细`" :to="transactionDrilldown({ source: 'family', month, memberId: member.member_id })">全部支出明细 <span aria-hidden="true">›</span></ContinuityLink><p v-if="!member.categories.length" :class="uiFinanceMuted">本月暂无分类支出</p><button v-if="memberState(member.member_id)" :class="uiFinanceSubtleButton" :aria-label="`编辑成员 ${member.name}`" :disabled="memberDataUnavailable" @click="editMember(memberState(member.member_id)!, $event)"><Pencil :size="15" />编辑成员</button>
+            <ReportEntry v-if="memberState(member.member_id)?.is_enabled && !memberDataUnavailable && statistics.month === month && (!statistics.period || statistics.period === 'month')"
+              :target="{ id: member.member_id, name: memberState(member.member_id)?.name || member.name, month }" />
+          </div>
         </article>
-        <article v-if="attribution && attribution.unassigned !== 0" class="family-member-row"><RouterLink class="family-member-button is-unassigned" aria-label="查看未归属全部支出明细" :to="transactionDrilldown({ source: 'family', month, memberId: null })"><span class="family-avatar is-unassigned"><Users :size="18" /></span><span class="family-member-name"><strong>未归属</strong><small>尚未指定成员</small></span><strong class="family-member-amount font-nums">{{ formatMoney(attribution.unassigned) }}</strong></RouterLink></article>
+        <article v-if="attribution && attribution.unassignedCents > 0" class="family-member-row"><RouterLink class="family-member-button is-unassigned" aria-label="查看未归属支出明细" :to="transactionDrilldown({ source: 'family', month, memberId: null })"><span class="family-avatar is-unassigned"><Users :size="18" /></span><span class="family-member-name"><strong>未归属</strong><small>尚未指定成员</small></span><span class="family-member-track"><i :style="{ width: attribution.unassignedRatio * 100 + '%' }"></i></span><strong class="family-member-amount font-nums">{{ formatMoney(attribution.unassigned) }}</strong><span class="family-member-share">{{ Math.round(attribution.unassignedRatio * 100) }}%</span><ChevronRight :size="16" class="family-chevron" aria-hidden="true" /></RouterLink></article>
         <div v-if="!displayMembers.length && !memberDataUnavailable" class="finance-empty"><h2>暂无家庭成员</h2><p>成员用于标记支出归属，未归属的支出仍计入家庭总额。</p><button class="finance-button is-primary mt-4" @click="addMember($event)"><Plus :size="17" />新增成员</button></div>
         <div v-else-if="!displayMembers.length" class="finance-empty"><p>{{ membersLoading ? '正在加载成员资料…' : '成员资料读取失败，请重新加载。' }}</p></div>
       </div>
       <div v-else class="finance-empty"><p>{{ loading ? '正在加载所选月份支出结构…' : '尚未获取所选月份支出结构，请重新加载。' }}</p></div>
     </section>
-    <p v-if="displayMembers.length" :class="uiFinanceMuted">成员用于支出归属。未归属的支出仍计入家庭总额。</p>
       <section
         v-if="topMemberBudgets.length"
         class="family-budget-panel"
@@ -256,30 +261,25 @@ function categoryShare(member: FamilyStatisticsMember, category: FamilyStatistic
 <style scoped>
 .family-tone { --family-display: var(--family-raw, var(--ledger-text-secondary)); }
 :root[data-ledger-theme]:not([data-ledger-theme="classic"]) .family-tone { --family-display: var(--family-series, var(--ledger-series-1)); }
-.family-detail-link { color: var(--ledger-link); display: inline-flex; align-items: center; gap: 5px; min-height: 44px; border-radius: 8px; }
-.family-category-row:focus-visible,.family-detail-link:focus-visible,.family-member-panel:focus-visible,.family-management-edit:focus-visible,.family-switch:focus-visible { outline: 2px solid var(--ledger-focus-ring); outline-offset: 2px; }
+.family-category-row:focus-visible,.family-member-panel:focus-visible,.family-management-edit:focus-visible,.family-switch:focus-visible { outline: 2px solid var(--ledger-focus-ring); outline-offset: 2px; }
 .family-member-button:focus-visible { outline: 2px solid var(--ledger-focus-ring); outline-offset: -3px; }
 .family-wrap,.family-budget-panel { overflow-wrap: anywhere; }
 .family-budget-panel { min-width: 0; }
 .family-budget-list { display: grid; min-width: 0; flex: 1.2; grid-template-columns: repeat(auto-fit,minmax(min(100%,220px),1fr)); gap: 12px; }
 .family-disable { color: var(--ledger-error-text); }
 .family-category-row:hover { background: var(--ledger-surface-subtle); }
-.family-overview { display: grid; grid-template-columns: 160px minmax(0,1fr); gap: 16px; }
-.family-count,.family-total { min-width: 0; padding: 22px; }
+.family-overview { min-width: 0; }
+.family-total { min-width: 0; padding: 22px; }
 .family-total-top > div { min-width: 0; max-width: 100%; }
-.family-count > strong { display: flex; align-items: baseline; gap: 8px; margin-top: 12px; font-size: 30px; font-weight: 550; }
-.family-count > strong > span { font-size: 12px; color: var(--ledger-text-secondary); font-weight: 400; }
 .family-total-top { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
 .family-total-top strong { display: block; margin-top: 9px; font-size: 28px; font-weight: 600; overflow-wrap: anywhere; }
 .family-month { width: 154px; min-height: 38px; font-size: 12px; }
-.family-attribution { display: flex; flex-wrap: wrap; gap: 6px 24px; padding-top: 12px; margin-top: 16px; border-top: 1px solid var(--ledger-line); color: var(--ledger-text-secondary); font-size: 12px; }
-.family-attribution strong { margin-left: 4px; color: var(--ledger-text); font-weight: 500; }
-.family-attribution > * { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
-.family-detail-link { flex-wrap: wrap; }
 .family-member-panel { overflow: hidden; }
+.family-anomaly { margin: 0; padding: 10px 20px; color: var(--ledger-warning-text); font-size: 12px; overflow-wrap: anywhere; }
 .family-member-panel > .finance-card-heading { padding: 18px 20px 14px; margin-bottom: 0; }
 .family-member-button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 72px; padding: 14px 20px; text-align: left; border-top: 1px solid var(--ledger-line); }
 .family-avatar { display: grid; place-items: center; flex: none; width: 38px; height: 38px; border-radius: 12px; background: color-mix(in srgb, var(--family-display) 16%, var(--ledger-surface)); color: var(--ledger-text); font-size: 13px; font-weight: 600; }
+.family-member-button.is-unassigned .family-member-track i { background: var(--ledger-text-secondary); }
 .family-avatar.is-unassigned { background: var(--ledger-surface-subtle); color: var(--ledger-text-secondary); }
 .family-member-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .family-member-name strong { display: block; font-size: 14px; font-weight: 550; }
@@ -316,13 +316,11 @@ function categoryShare(member: FamilyStatisticsMember, category: FamilyStatistic
 .family-management-edit small { display: block; margin-top: 3px; color: var(--ledger-text-secondary); font-size: 12px; }
 @media (hover:hover) and (pointer:fine) { .family-member-button:not(.is-unassigned):hover { background: var(--ledger-action-subtle); } }
 @media (max-width:767px) {
-  .family-overview { grid-template-columns: 94px minmax(0,1fr); gap: 10px; }
-  .family-count,.family-total { padding: 17px 14px; }
+  .family-total { padding: 17px 14px; }
   .family-total-top strong { font-size: 24px; }
-  .family-count > strong { font-size: 28px; }
-  .family-month { width: 100%; max-width: 220px; }
-  .family-attribution { gap: 6px 12px; }
+  .family-month { width: min(168px,100%); }
   .family-member-panel > .finance-card-heading { padding: 17px 16px 13px; }
+  .family-anomaly { padding: 10px 16px; }
   .family-member-button { display: grid; grid-template-columns: 38px minmax(0,1fr) 16px; padding: 13px 16px; gap: 8px 9px; }
   .family-member-button > .family-avatar { grid-column: 1; grid-row: 1; }
   .family-member-name { grid-column: 2; grid-row: 1; }
@@ -330,14 +328,13 @@ function categoryShare(member: FamilyStatisticsMember, category: FamilyStatistic
   .family-chevron { grid-column: 3; grid-row: 1; }
   .family-category-row { flex-direction: column; gap: 6px; }
   .family-month { font-size: 16px; }
-  .family-member-track,.family-member-share { display: none; }
+  .family-member-track { grid-column: 2 / -1; grid-row: 3; width: 100%; }
+  .family-member-share { grid-column: 2 / -1; grid-row: 2; justify-self: end; }
+  .family-member-amount { padding-right: 50px; }
   .family-member-name strong,.family-member-amount { font-size: 13px; }
   .family-member-details { padding: 0 16px 18px; }
 }
 @media (max-width:479px) {
-  .family-overview { grid-template-columns: minmax(0,1fr); }
-  .family-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-  .family-count > strong { margin-top: 0; font-size: 24px; }
   .family-total-top strong { font-size: 22px; }
   .family-member-panel > .finance-card-heading { flex-wrap: wrap; gap: 6px; }
 }

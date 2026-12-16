@@ -208,7 +208,7 @@ for (const width of [320, 390, 768, 1440]) {
     const saved = JSON.parse((await savedHome(page))!).value
     expect(saved.widgets.find((widget: { id: string }) => widget.id === 'budget').sizes).toEqual(width < 768
       ? { desktop: 'small', mobile: 'large' } : { desktop: 'large', mobile: 'small' })
-    expect(saved.orders.desktop).toEqual(['net-assets', 'accounts', 'monthly-flow', 'reminders', 'transactions', 'budget'])
+    expect(saved.orders.desktop).toEqual(['monthly-flow', 'spending', 'transactions', 'net-assets', 'accounts', 'reminders', 'budget'])
     expect(saved.orders.mobile).toEqual(saved.orders.desktop)
     await page.reload()
     await openEditor(page)
@@ -249,7 +249,7 @@ for (const path of ['route return', 'restore and undo'] as const) {
     await dialog.getByRole('button', { name: '完成', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     const saved = JSON.parse((await savedHome(page))!).value
-    expect(saved.orders.mobile).toEqual(['net-assets', 'accounts', 'monthly-flow', 'reminders', 'transactions', 'budget'])
+    expect(saved.orders.mobile).toEqual(['monthly-flow', 'spending', 'transactions', 'net-assets', 'accounts', 'reminders', 'budget'])
     expect(saved.orders.desktop).toEqual(saved.orders.mobile)
     expect(saved.widgets.find((widget: { id: string }) => widget.id === 'budget').sizes).toEqual({ desktop: 'small', mobile: 'large' })
     expect(errors).toEqual([])

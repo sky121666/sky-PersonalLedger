@@ -68,7 +68,6 @@ export function useTransactionFilterOptions(filters: ComputedRef<TransactionList
     }
     if (f.unassigned_member) parts.push('未归属')
     if (f.uncategorized) parts.push('未分类')
-    if (f.keyword) parts.push(`搜索：${f.keyword}`)
     if (f.min_amount || f.max_amount) parts.push(`金额 ${f.min_amount || 0}–${f.max_amount || '不限'}`)
     if (f.include_system) parts.push('含系统流水')
     return parts.join(' · ')

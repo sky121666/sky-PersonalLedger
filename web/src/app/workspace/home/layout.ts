@@ -55,13 +55,28 @@ export function packWidgets(
     }
   }
 
+  // Keep complementary cards together on wide grids without rewriting saved sizes.
+  const paired = new Set<string>()
+  if (columns === 4 && _viewport === 'desktop') {
+    for (let i = 1; i < order.length; i++) {
+      const left = byId.get(order[i - 1]!)!
+      const right = byId.get(order[i]!)!
+      if (options.fullWidthIds?.has(left.id) || options.fullWidthIds?.has(right.id)) continue
+      if (left.sizes.desktop === 'large' || right.sizes.desktop === 'large') continue
+      const pair = [left.kind, right.kind].sort().join('/')
+      if (['budget/monthlyFlow', 'spending/transactions', 'accounts/netAssets'].includes(pair)) {
+        paired.add(left.id)
+        paired.add(right.id)
+      }
+    }
+  }
   let cursor = 0
   return order.map(id => {
     const widget = byId.get(id)!
     const size = widget.sizes[_viewport]
     const base = spanFor(size, columns)
-    const columnSpan = options.fullWidthIds?.has(id) || (_viewport === 'mobile' && ['reminders', 'lending', 'ai', 'family'].includes(widget.kind))
-      ? columns : base.columnSpan
+    const columnSpan = options.fullWidthIds?.has(id) || (_viewport === 'mobile' && ['reminders', 'lending', 'ai', 'family', 'inventory'].includes(widget.kind))
+      ? columns : paired.has(id) ? columns / 2 : base.columnSpan
     let row = Math.floor(cursor / columns)
     let column = cursor % columns
     while (!canPlace(row, column, base.rowSpan, columnSpan)) {

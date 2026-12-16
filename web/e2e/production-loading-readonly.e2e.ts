@@ -14,7 +14,7 @@ const screens = [
   { path: '/', source: 'src/app/workspace/HomePage.vue', title: '首页', ready: '.widget-grid' },
   { path: '/inventory', source: 'src/modules/inventory/pages/InventoryPage.vue', title: '物品', ready: '.inventory-row-button' },
   { path: '/transactions', source: 'src/modules/transactions/TransactionsPage.vue', title: '账单明细', ready: '.transaction-row' },
-  { path: '/statistics', source: 'src/modules/statistics/pages/StatisticsPage.vue', title: '统计分析', ready: '[data-trend-day]' },
+  { path: '/statistics', source: 'src/modules/statistics/pages/StatisticsPage.vue', title: '统计分析', ready: '[data-drilldown-day]' },
   { path: '/budgets', source: 'src/modules/budgets/pages/BudgetPage.vue', title: '预算管理', ready: '.budget-edit-button:enabled' },
 ]
 const fileFor = (source: string) => manifest[source]!.file

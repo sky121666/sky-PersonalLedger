@@ -3,7 +3,7 @@ import {
   uiWidgetMuted
 } from '@/design-system/uiClasses'
 import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue'
-import { Search, X, Plus, Check, Wallet, ChartColumn, Bell, CalendarDays, Users, Sparkles, List, Target, CreditCard, ArrowLeftRight } from '@lucide/vue'
+import { Search, X, Plus, Check, Wallet, ChartColumn, ChartPie, Bell, CalendarDays, Users, Package, Sparkles, List, Target, CreditCard, ArrowLeftRight } from '@lucide/vue'
 import { getWidgetDefinitions, type HomeLayout, type WidgetKind, type WidgetSize, type ViewportKind } from './model'
 import HomeWidget from './HomeWidget.vue'
 import { getWidgetUnit, packWidgets, type ColumnCount } from './layout'
@@ -23,15 +23,27 @@ const filtered = computed(() => definitions.filter(item => (category.value === '
 const definition = computed(() => filtered.value.find(item => item.kind === selected.value))
 const accountAvailable = computed(() => !props.accountsFailed && props.accounts.some(account => account.id === accountId.value && !account.is_archived))
 const already = computed(() => props.layout.widgets.find(w => w.kind === selected.value && (w.kind !== 'account' || w.config.accountId === accountId.value)))
-const icons = { netAssets: Wallet, monthlyFlow: ChartColumn, budget: Target, reminders: Bell, transactions: List, accounts: Wallet, account: CreditCard, calendar: CalendarDays, lending: ArrowLeftRight, family: Users, ai: Sparkles }
+const icons = { netAssets: Wallet, monthlyFlow: ChartColumn, spending: ChartPie, budget: Target, reminders: Bell, transactions: List, accounts: Wallet, account: CreditCard, calendar: CalendarDays, lending: ArrowLeftRight, family: Users, ai: Sparkles, inventory: Package }
 function isAdded(kind: WidgetKind) { return props.layout.widgets.some(widget => widget.kind === kind) }
 const instance = computed(() => ({ id: 'gallery-preview', kind: selected.value, config: selected.value === 'account' ? { accountId: 'preview' } : {}, sizes: { desktop: size.value, mobile: size.value } }) as HomeLayout['widgets'][number])
 const footprint = computed(() => {
-  const placement = packWidgets([instance.value], [instance.value.id], props.columns, props.viewport)[0]!
+  const current = already.value
+  const id = current?.id ?? instance.value.id
+  const order = props.layout.orders[props.viewport]
+  const widgets = props.layout.widgets.map(widget => widget.id === id ? { ...widget, sizes: instance.value.sizes } : widget)
+  if (!current) widgets.push(instance.value)
+  const placement = packWidgets(widgets, current ? order : [...order, id], props.columns, props.viewport).find(item => item.id === id)!
   const cell = getWidgetUnit(props.availableWidth, props.columns)
   return { width: `${cell * placement.columnSpan + 16 * (placement.columnSpan - 1)}px` }
 })
 const preview = createGalleryPreview()
+const previewSpending = {
+  month: '2026-10', view: 'categories' as const, phase: 'ready' as const, days: [],
+  categories: ['餐饮', '交通', '日用'].map((name, i) => ({
+    category_id: 'example-' + i, category_name: name, amount: [600, 360, 240][i]!, percentage: [50, 30, 20][i]!,
+    count: 4, icon: ['utensils', 'car', 'shopping-bag'][i]!, color: '',
+  })),
+}
 let scroller: HTMLElement | null = null; let oldOverflow = ''
 const closing = ref(false)
 let closeTimer: ReturnType<typeof setTimeout> | null = null
@@ -85,7 +97,7 @@ onBeforeUnmount(() => { if (closeTimer !== null) clearTimeout(closeTimer); dialo
       <section aria-label="组件尺寸预览" class="widget-gallery-preview">
         <template v-if="definition">
           <div class="gallery-preview-heading"><h3>{{ definition.title }}</h3><p :class="uiWidgetMuted">示例数据 · {{ viewport === 'desktop' ? '桌面' : '手机' }}</p></div>
-          <div class="widget-preview-canvas" role="region" aria-label="真实尺寸预览画布" tabindex="0"><div class="widget-preview-surface" :style="footprint" inert><HomeWidget :instance="instance" :read-models="preview" :viewport="viewport" preview /></div></div>
+          <div class="widget-preview-canvas" role="region" aria-label="真实尺寸预览画布" tabindex="0"><div class="widget-preview-surface" :style="footprint" inert><HomeWidget :instance="instance" :read-models="preview" :spending="previewSpending" :viewport="viewport" show-amounts preview /></div></div>
           <div v-if="!(initialAccountId && selected === 'account')" class="widget-size-options" aria-label="预览尺寸"><button v-for="supported in definition.supportedSizes" :key="supported" type="button" :aria-label="({small:'小',medium:'中',large:'大'})[supported]" :aria-pressed="size === supported" @click="size = supported"><span class="gallery-size-shape" :class="`gallery-size-${supported}`" aria-hidden="true" />{{ ({small:'小',medium:'中',large:'大'})[supported] }}</button></div>
           <AccountPicker v-if="definition.requiresAccount" v-model="accountId" :accounts="accounts" :disabled="accountsFailed" :show-amounts="showAmounts" @tab-forward="focusAfterAccount" />
           <p v-if="definition.requiresAccount && accountsFailed" role="status">账户加载失败，请返回首页刷新后重试。</p>

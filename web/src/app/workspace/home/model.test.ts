@@ -12,7 +12,7 @@ describe('home widget catalog', () => {
   it('defines the complete approved catalog with only real supported sizes', () => {
     expect(WIDGET_KINDS).toEqual([
       'netAssets', 'monthlyFlow', 'budget', 'reminders', 'transactions', 'accounts',
-      'account', 'calendar', 'lending', 'family', 'ai',
+      'account', 'calendar', 'lending', 'family', 'ai', 'spending', 'inventory',
     ])
     expect(getWidgetDefinition('netAssets').supportedSizes).toEqual(['medium'])
     expect(getWidgetDefinition('transactions').supportedSizes).toEqual(['medium', 'large'])
@@ -21,15 +21,16 @@ describe('home widget catalog', () => {
     expect(getWidgetDefinition('budget')).toMatchObject({ repeatable: false, requiresAccount: false })
   })
 
-  it('creates the approved six-card default without sharing mutable references', () => {
+  it('creates the approved seven-card default without sharing mutable references', () => {
     const first = createDefaultHomeLayout()
     expect(first.widgets.map(({ kind, sizes }) => [kind, sizes])).toEqual([
-      ['netAssets', { desktop: 'medium', mobile: 'medium' }],
-      ['accounts', { desktop: 'medium', mobile: 'medium' }],
       ['monthlyFlow', { desktop: 'medium', mobile: 'medium' }],
       ['budget', { desktop: 'small', mobile: 'small' }],
-      ['reminders', { desktop: 'small', mobile: 'medium' }],
-      ['transactions', { desktop: 'large', mobile: 'large' }],
+      ['spending', { desktop: 'medium', mobile: 'medium' }],
+      ['transactions', { desktop: 'medium', mobile: 'medium' }],
+      ['netAssets', { desktop: 'medium', mobile: 'medium' }],
+      ['accounts', { desktop: 'medium', mobile: 'medium' }],
+      ['reminders', { desktop: 'medium', mobile: 'medium' }],
     ])
     expect(first.orders.desktop).toEqual(first.widgets.map(widget => widget.id))
     expect(first.orders.mobile).toEqual(first.widgets.map(widget => widget.id))
@@ -43,7 +44,7 @@ describe('home widget catalog', () => {
 describe('home layout validation', () => {
   const valid = (): HomeLayout => createDefaultHomeLayout()
 
-  it.each(['lending', 'ai'] as const)('accepts small %s cards independently on each device while preserving saved medium cards', kind => {
+  it.each(['lending', 'ai', 'inventory'] as const)('accepts small %s cards independently on each device while preserving saved medium cards', kind => {
     const layout: HomeLayout = {
       widgets: [{ id: kind, kind, config: {}, sizes: { desktop: 'small', mobile: 'medium' } }],
       orders: { desktop: [kind], mobile: [kind] },
@@ -60,6 +61,7 @@ describe('home layout validation', () => {
 
   it('preserves legacy order and per-device sizes rather than applying the new defaults', () => {
     const legacy = valid()
+    legacy.widgets = legacy.widgets.filter(item => item.kind !== 'spending')
     const order = ['net-assets', 'monthly-flow', 'budget', 'reminders', 'transactions', 'accounts']
     legacy.orders = { desktop: [...order].reverse(), mobile: [...order] }
     legacy.widgets.find(widget => widget.id === 'reminders')!.sizes.mobile = 'small'

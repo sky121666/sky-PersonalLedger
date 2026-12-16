@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DOMWrapper, flushPromises, mount } from '@vue/test-utils'
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, reactive } from 'vue'
 import { createPinia } from 'pinia'
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
 import { VueQueryPlugin } from '@tanstack/vue-query'
@@ -11,13 +11,10 @@ import { bindSessionPort } from '@/platform/session/port'
 import { createLedgerQueryClient } from '@/platform/query'
 import { deferred } from '@/test/componentScript'
 import * as generated from '@/contracts/generated/ledger'
-import { profileApi } from '@/modules/identity/profileApi'
-import { apiTokenApi } from '@/modules/identity/tokenApi'
 import { accountApi } from '@/modules/accounts'
-import { backupApi } from '@/modules/data-tools/backupApi'
-import { transactionImportApi } from '@/modules/data-tools/importApi'
+import { backupApi, reconciliationApi, transactionImportApi } from '@/modules/data-tools'
 import { notificationApi } from './notificationApi'
-import { authApi } from '@/modules/identity'
+import { authApi, profileApi, apiTokenApi } from '@/modules/identity'
 import SettingsPage from './pages/SettingsPage.vue'
 import RestoreBackupDialog from './RestoreBackupDialog.vue'
 
@@ -29,7 +26,8 @@ const notificationSettings = {
   enabled: false, wecom_enabled: false, wecom_webhook: '', dingtalk_enabled: false, dingtalk_webhook: '',
   dingtalk_secret: '', email_enabled: false, smtp_host: '', smtp_port: 587, smtp_user: '', smtp_password: '',
   smtp_from: '', email_to: '', webhook_enabled: false, webhook_url: '', webhook_secret: '',
-  notify_payment_due: true, notify_budget_alert: true, notify_lending_due: true, notify_login: false,
+  notify_payment_due: true, notify_budget_alert: true, notify_lending_due: true,
+  notify_inventory_expiry: true, notify_login: false,
   notify_annual_report: true, advance_days: 3,
 }
 const token = { id: 1, name: '模拟设备', token_prefix: 'fixture', scopes: ['ledger:read' as const], last_used_at: null, expires_at: null, created_at: '' }
@@ -342,6 +340,17 @@ it('F02 provides the same file button for selecting another import file', async 
   expect(activation).toHaveBeenCalledTimes(1)
 })
 
+it('announces an all-duplicate import once inside the sheet and offers no rollback', async () => {
+  const skipped = { ...imported, duplicate_rows: 2, created_rows: 0,
+    expires_at: new Date(Date.now() + 60_000).toISOString() }
+  vi.spyOn(transactionImportApi, 'list').mockResolvedValue({ list: [skipped] })
+  vi.spyOn(transactionImportApi, 'get').mockResolvedValue(skipped)
+  const dialog = await open(await page(), '交易导入')
+  expect(dialog.get('[role=status]').text()).toBe('未新增交易，已跳过重复记录。')
+  expect(dialog.get('[aria-label="批次统计"]').text()).toContain('已导入0')
+  expect(dialog.text()).not.toContain('撤销本次导入')
+})
+
 it('F32 displays the exact import deadline and disables expired rollback', async () => {
   vi.spyOn(transactionImportApi, 'list').mockResolvedValue({ list: [imported] })
   vi.spyOn(transactionImportApi, 'get').mockResolvedValue(imported)
@@ -423,4 +432,102 @@ it('F33 summarizes only recognized file ranges and keeps restore risks visible w
   await input.trigger('change')
   await flushPromises()
   expect(view.body.find('[aria-label="本文件包含的数据"]').exists()).toBe(false)
+})
+
+it('requires an active bill target and shows warnings without writing on preview', async () => {
+  const account = { id: 'active', name: '日常', type: 'cash' as const, icon: '', color: '', initial_balance: 0, current_balance: 0, total_paid: 0, sort_order: 0, is_archived: false }
+  vi.mocked(accountApi.getList).mockResolvedValue({
+    list: [account, { ...account, id: 'archived', name: '归档账户', is_archived: true }],
+    total_assets: 0, total_liabilities: 0, net_assets: 0,
+  })
+  vi.spyOn(transactionImportApi, 'list').mockResolvedValue({ list: [] })
+  const preview = vi.spyOn(transactionImportApi, 'preview').mockRejectedValueOnce(Error('文件无效')).mockResolvedValue({
+    ...imported, status: 'previewed', format: 'alipay', created_rows: 0, duplicate_rows: 1,
+    rows: [{ row: 2, type: 'expense', amount: 1.23, transaction_date: '2026-11-01', account: '日常',
+      valid: true, duplicate: false, warnings: ['疑似重复，请核对'] }],
+  })
+  const commit = vi.spyOn(transactionImportApi, 'commit')
+  const dialog = await open(await page(), '交易导入')
+  const button = (label: string) => dialog.findAll('button').find(item => item.text() === label)!
+  await button('微信支付 / 支付宝').trigger('click')
+  await flushPromises()
+  expect(dialog.text()).not.toContain('归档账户')
+  const input = dialog.get('input[type=file]')
+  expect(input.attributes('accept')).toContain('.xlsx')
+  const file = new File(['synthetic'], 'bill.csv')
+  Object.defineProperty(input.element, 'files', { value: [file] })
+  await input.trigger('change')
+  expect(button('生成预览').attributes('disabled')).toBeDefined()
+  await dialog.get('select[name=bill-account]').setValue('active')
+  await button('生成预览').trigger('click')
+  await flushPromises()
+  expect(button('生成预览').attributes('disabled')).toBeUndefined()
+  await button('生成预览').trigger('click')
+  await flushPromises()
+  expect(preview).toHaveBeenCalledWith(file, expect.anything(), 'active')
+  expect(dialog.text()).toContain('支付宝 · 目标账户 日常')
+  expect(dialog.text()).toContain('疑似重复，请核对')
+  const read = vi.spyOn(reconciliationApi, 'page').mockResolvedValue({
+    id: imported.id, revision: 'v1', offset: 0, total: 2, review_rows: 1, duplicate_rows: 1, new_rows: 0, invalid_rows: 0,
+    rows: (['review', 'duplicate'] as const).map((state, index) => ({
+      row: index + 2, state, account: '日常', type: 'expense', amount: 1.23, transaction_date: '2026-11-01', remark: '早餐',
+      matches: state === 'duplicate' ? [] : [{ id: 'existing', account: '日常', amount: 1.23, transaction_date: '2026-11-01', remark: '早点', linkable: true }],
+    })),
+  })
+  const submit = vi.spyOn(reconciliationApi, 'commit').mockResolvedValue({
+    ...imported, format: 'alipay', created_rows: 0, duplicate_rows: 1, linked_rows: 1,
+  })
+  expect(button('确认导入 1 条')).toBeUndefined()
+  await button('逐笔对账').trigger('click')
+  await flushPromises()
+  expect(read).toHaveBeenCalledWith(imported.id, 0, expect.objectContaining({ _sessionGeneration: 1 }))
+  expect(button('确认提交')).toBeUndefined()
+  await dialog.get('input[type=radio]').setValue()
+  await button('核对提交明细').trigger('click')
+  await button('返回修改').trigger('click')
+  expect(submit).not.toHaveBeenCalled()
+  await button('核对提交明细').trigger('click')
+  await button('确认提交').trigger('click')
+  await flushPromises()
+  expect(submit).toHaveBeenCalledWith(imported.id, {
+    revision: 'v1', decisions: [{ row: 2, action: 'link', transaction_id: 'existing' }],
+  }, expect.objectContaining({ _sessionGeneration: 1 }))
+  expect(dialog.get('[aria-label="批次统计"]').text()).toContain('关联1')
+  expect(dialog.text()).toContain('对账完成，未新增交易')
+  expect(commit).not.toHaveBeenCalled()
+})
+
+it('closes the bill on identity change and ignores a late reconciliation commit', async () => {
+  const session = reactive({
+    accessToken: 'fixture', userId: 7, sessionGeneration: 1,
+    refresh: async () => false, clearSession() {}, onExpired() {},
+  })
+  bindSessionPort(session)
+  const batch = { ...imported, status: 'validated' as const, format: 'wechat' as const, total_rows: 1, valid_rows: 1, created_rows: 0,
+    rows: [{ row: 1, type: 'income', amount: 2, account: '零钱', valid: true, duplicate: false, transaction_date: '2026-11-01' }] }
+  vi.spyOn(transactionImportApi, 'list').mockResolvedValue({ list: [batch] })
+  vi.spyOn(transactionImportApi, 'get').mockResolvedValue(batch)
+  vi.spyOn(reconciliationApi, 'page').mockResolvedValue({
+    id: batch.id, revision: 'r', offset: 0, total: 1, review_rows: 0, duplicate_rows: 0, new_rows: 1, invalid_rows: 0,
+    rows: [{ ...batch.rows[0]!, state: 'new', remark: '模拟', matches: [] }],
+  })
+  const late = deferred()
+  const submit = vi.spyOn(reconciliationApi, 'commit').mockReturnValue(late.promise)
+  const view = await page()
+  const dialog = await open(view, '交易导入')
+  for (const label of ['逐笔对账', '核对提交明细', '确认提交']) {
+    await dialog.findAll('button').find(button => button.text() === label)!.trigger('click')
+    await flushPromises()
+  }
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit.mock.calls[0]![1]).toEqual({ revision: 'r', decisions: [] })
+  session.sessionGeneration++
+  session.userId = 8
+  await flushPromises()
+  late.resolve({ ...batch, status: 'committed', created_rows: 1 })
+  await flushPromises()
+  expect(view.body.find('[role=dialog]').exists()).toBe(false)
+  expect(view.body.text()).not.toContain(batch.filename)
+  expect(view.client.getQueryCache().getAll().some(query =>
+    (query.state.data as { status?: string })?.status === 'committed')).toBe(false)
 })

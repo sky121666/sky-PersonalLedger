@@ -11,7 +11,10 @@ export interface UpdateInventoryItemRequest {
   spec?: string;
   /** @nullable */
   category_id?: string | null;
+  need_restock?: boolean;
   appearance?: NullableInventoryAppearance | null;
   archived?: boolean;
   version: InventoryVersion;
+  /** @maxLength 64 */
+  barcode?: string;
 }

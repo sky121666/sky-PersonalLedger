@@ -9,6 +9,14 @@ export async function openFunctions(page: Page) {
   return page.getByRole('region', { name: '更多功能', exact: true })
 }
 
+export async function changeWorkspaceScheme(page: Page, scheme: 'dark' | 'light') {
+  const mobile = (page.viewportSize()?.width ?? 1280) < 768
+  if (mobile) await openFunctions(page)
+  await page.getByRole('button', { name: scheme === 'dark' ? '切换到深色模式' : '切换到浅色模式', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', scheme)
+  if (mobile) await page.getByRole('button', { name: '关闭更多导航', exact: true }).click()
+}
+
 export async function openNavigationDisplay(page: Page) {
   const menu = page.getByRole('region', { name: '更多功能', exact: true })
   if (!await menu.isVisible()) await openFunctions(page)

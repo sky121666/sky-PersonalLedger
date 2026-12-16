@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { uiWorkspaceIconButton } from '@/design-system/uiClasses'
 import { onMounted, ref } from 'vue'
-import { X } from '@lucide/vue'
+import { X, Moon, Sun } from '@lucide/vue'
 import { useRouter } from 'vue-router'
 import { getNavigationGroups, type NavigationId } from './catalog'
 import { navigationIcons } from './icons'
 
-const props = defineProps<{ activeId: NavigationId | null; canCustomize: boolean }>()
-const emit = defineEmits<{ navigate: [id: NavigationId]; customize: []; close: [] }>()
+const props = defineProps<{ activeId: NavigationId | null; canCustomize: boolean; mobile: boolean; dark: boolean; themeBusy: boolean }>()
+const emit = defineEmits<{ navigate: [id: NavigationId]; customize: []; close: []; theme: [] }>()
 const router = useRouter()
 const panel = ref<HTMLElement | null>(null)
 const groups = getNavigationGroups()
@@ -26,6 +26,10 @@ function handleLink(event: MouseEvent, id: NavigationId) {
       <div class="workspace-functions-heading">
         <h2>所有功能</h2>
         <button class="workspace-order-toggle" type="button" :disabled="!props.canCustomize" aria-label="常用导航" @click="emit('customize')">常用导航</button>
+        <button v-if="mobile" type="button" :class="uiWorkspaceIconButton" :disabled="themeBusy" :aria-busy="themeBusy"
+          :aria-label="dark ? '切换到浅色模式' : '切换到深色模式'" @click="emit('theme')">
+          <component :is="dark ? Sun : Moon" :size="19" aria-hidden="true" />
+        </button>
         <button type="button" :class="uiWorkspaceIconButton" aria-label="关闭更多导航" @click="emit('close')"><X :size="19" aria-hidden="true" /></button>
       </div>
       <div class="workspace-function-scroll">

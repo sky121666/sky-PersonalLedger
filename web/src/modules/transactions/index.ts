@@ -19,4 +19,6 @@ export const TransactionDialog = defineAsyncComponent(() => import('./Transactio
 export const TransactionCalendar = defineAsyncComponent(() => import('./TransactionCalendar.vue'))
 export const TransactionDraftShelf = defineAsyncComponent(() => import('./TransactionDraftShelf.vue'))
 export const FileUpload = defineAsyncComponent(() => import('./FileUpload.vue'))
+export const OfflineEntrySettings = defineAsyncComponent(() => import('./offlineEntrySettings.vue'))
+export { installOfflineAccess } from './offlineAccess'
 

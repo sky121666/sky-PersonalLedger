@@ -487,3 +487,25 @@ test('ESLint preserves anonymous Iconify resources, image rendering, local names
   const { status, report } = await runGate(directory, 'eslint')
   assert.equal(status, 0, `ESLint rejected supported UI resources: ${JSON.stringify(report.filter(entry => entry.errorCount > 0))}`)
 })
+
+test('core Vue views delegate browser storage to their module owners', async context => {
+  const cases = {
+    accounts: "localStorage.getItem('key')",
+    transactions: "window['sessionStorage'].clear()",
+    budgets: "const { indexedDB: db } = globalThis",
+    classification: "self.localStorage.removeItem('key')",
+  }
+  const view = code => '<script setup lang="ts">' + code + '</script><template><div /></template>'
+  const directory = await fixture(context, {
+    ...Object.fromEntries(Object.entries(cases).map(([name, code]) => [`src/modules/${name}/Page.vue`, view(code)])),
+    'src/modules/transactions/journal.ts': 'export const owner = () => sessionStorage',
+    'src/modules/accounts/Local.vue': view("const localStorage = 'label'; void localStorage"),
+  })
+  const { status, report } = await runGate(directory, 'eslint')
+  assert.equal(status, 1)
+  const rejected = report.filter(entry => entry.errorCount).map(entry => {
+    assert.ok(entry.messages.every(message => message.messageId === 'storage'))
+    return relative(directory, entry.filePath)
+  })
+  assert.deepEqual(rejected.sort(), Object.keys(cases).map(name => `src/modules/${name}/Page.vue`).sort())
+})

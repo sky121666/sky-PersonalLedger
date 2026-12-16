@@ -4,7 +4,7 @@ import {
   getAuthStatus, initializeAuth, login, refreshAuth, logout,
   changePassword, getProfile, updateProfile,
 } from '@/contracts/generated/ledger'
-import type { AuthTokens, AuthStatusResponseData } from '@/contracts/generated/model'
+import type { AuthTokens, AuthStatusResponseData, HomePreset } from '@/contracts/generated/model'
 import { setupAccessConfig } from '@/utils/setupAccess'
 import { browserAuthMutation } from '@/utils/browserAuthQueue'
 import { getSessionPort } from '@/platform/session/port'
@@ -20,6 +20,7 @@ export interface UserProfile {
   avatar: string
   bio: string
   created_at: string
+  home_preset?: HomePreset
   last_login_at?: string
 }
 

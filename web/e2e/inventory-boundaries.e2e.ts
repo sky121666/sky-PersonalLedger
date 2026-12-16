@@ -28,10 +28,10 @@ const initialSnapshot = (): Inventory => ({ categories: [{ ...category }], items
 const createdItem = (name: string, categoryId: string | null = null): InventoryItem => ({
   id: '20000000-0000-4000-8000-000000000001', name, spec: '', category_id: categoryId,
   appearance: null, archived: false, version: 1,
-  created_at: '2026-10-26T00:00:00Z', updated_at: '2026-10-26T00:00:00Z',
+  barcode: '', need_restock: false, created_at: '2026-10-26T00:00:00Z', updated_at: '2026-10-26T00:00:00Z',
   batches: [{ id: '30000000-0000-4000-8000-000000000001',
     item_id: '20000000-0000-4000-8000-000000000001', location: '', status: 'have',
-    expires_on: '', confirmed_on: '2026-10-26', version: 1 }],
+    expires_on: '', quantity: null, unit: '', opened_on: '', confirmed_on: '2026-10-26', version: 1 }],
 })
 
 // Real isolated authentication; every inventory endpoint is mocked. No restore,

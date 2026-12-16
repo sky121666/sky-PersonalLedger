@@ -3,6 +3,22 @@ import { transactionDrilldown, transactionOrigin, validAnalysisMonth } from './d
 import { parseTransactionFilters, buildTransactionListParams } from './transactionListParams'
 
 describe('read-only analysis drilldown', () => {
+  it('opens all categories for home totals, including a seven-day range across years', () => {
+    for (const type of ['income', 'expense'] as const) {
+      const route = transactionDrilldown({ source: 'home', type, month: '2024-02' })
+      expect(parseTransactionFilters(route.query)).toEqual({
+        type, start_date: '2024-02-01', end_date: '2024-02-29', scope: 'statistics', with_summary: true,
+      })
+      expect(transactionOrigin(route.query)?.label).toBe('返回首页')
+    }
+    const home = { source: 'home', type: 'expense', month: '2026-01' } as const
+    const range = { start: '2025-12-27', end: '2026-01-02' }
+    expect(parseTransactionFilters(transactionDrilldown({ ...home, range }).query)).toEqual({
+      type: 'expense', scope: 'statistics', with_summary: true, start_date: range.start, end_date: range.end,
+    })
+    expect(() => transactionDrilldown({ ...home, range: { ...range, start: '2026-01-03' } })).toThrow()
+    expect(() => transactionDrilldown({ ...home, range: { ...range, end: '2026-01-32' } })).toThrow()
+  })
   it('uses the complete leap month, the exact income category and statistics scope', () => {
     const route = transactionDrilldown({ source: 'statistics', month: '2024-02', type: 'income', categoryId: 'salary' })
     expect(parseTransactionFilters(route.query)).toEqual({ type: 'income', scope: 'statistics', start_date: '2024-02-01', end_date: '2024-02-29', category_id: 'salary', with_summary: true })

@@ -56,7 +56,8 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
     alertThreshold: budget?.alert_threshold || 80
   })
   const pendingRequest = ref<BudgetRevisionRequest | null>(null)
-  const conflicted = ref(false)
+  const conflictReason = ref<'stale' | 'existing' | null>(null)
+  const conflicted = computed(() => conflictReason.value !== null)
   const conflictDraft = ref<typeof form.value | null>(null)
   const latestBudget = ref<Budget | null>(null)
   const latestMetadata = ref<BudgetMonthMetadata>()
@@ -83,6 +84,15 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
   onScopeDispose(resetSubmissions)
   watch(identity, resetSubmissions, { flush: 'sync' })
 
+  function requireReview(reason: 'existing' | 'stale') {
+    conflictDraft.value = { ...form.value }
+    reviewedRevision.value = null
+    latestLoaded.value = false
+    latestBudget.value = null
+    conflictError.value = ''
+    conflictReason.value = reason
+  }
+
   async function reloadLatest() {
     if (!conflicted.value || !conflictDraft.value || saving.value || identity.value !== owner) return
     const current = reloadSubmission.begin()
@@ -97,6 +107,7 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
       if (!current.isCurrent()) return
       if (result.metadata?.contract_version !== 1) throw Error('最新预算暂不支持按生效月保存，请稍后重试。')
       const draft = conflictDraft.value
+      if (result.metadata.month !== draft.effectiveMonth) throw Error('返回的预算月份与生效月不符，请重新加载。')
       const latest = mode === 'total' ? result.total_budget
         : (mode === 'member' ? result.member_budgets : result.category_budgets)
           .find(row => (row.category_id || '') === draft.categoryId && (row.member_id || '') === draft.memberId)
@@ -116,7 +127,7 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
   function resumeEditing() {
     if (!conflicted.value || !latestLoaded.value || reloading.value || !latestBudget.value || identity.value !== owner) return
     reviewedRevision.value = latestBudget.value.latest_revision!
-    conflicted.value = false
+    conflictReason.value = null
   }
 
   async function submitForm() {
@@ -138,9 +149,17 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
       }
       const amount = stopping ? 0 : exactBudgetAmount(form.value.amount)!
       const threshold = Number(form.value.alertThreshold)
-      const existing = budget || (mode === 'member' ? options.memberBudgets || [] : options.categoryBudgets)
-        .find(row => (row.category_id || '') === form.value.categoryId && (row.member_id || '') === form.value.memberId)
-      const expected = reviewedRevision.value ?? existing?.latest_revision ?? 0
+      const scopes = mode === 'member' ? options.memberBudgets : options.categoryBudgets
+      // One revision can cover different allowances in different months.
+      const changedMonth = !budget && conflictDraft.value && conflictDraft.value.effectiveMonth !== form.value.effectiveMonth
+      const existingScope = !budget && reviewedRevision.value === null && scopes?.some(row =>
+        (row.category_id || '') === form.value.categoryId && (row.member_id || '') === form.value.memberId)
+      if (changedMonth || existingScope) {
+        requireReview('existing')
+        toast.warning(changedMonth ? '生效月份已更改，请重新核对该月额度。' : '该范围已有预算，请核对当前额度后再编辑。')
+        return
+      }
+      const expected = reviewedRevision.value ?? budget?.latest_revision ?? 0
       if (!Number.isSafeInteger(expected) || expected < 0) {
         toast.warning('预算版本无法安全读取，请重新加载')
         return
@@ -164,11 +183,7 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
       if (current.isCurrent()) {
         if (!(error instanceof SessionUnavailableError) && error.status === 409) {
           pendingRequest.value = null
-          conflictDraft.value = { ...form.value }
-          latestLoaded.value = false
-          latestBudget.value = null
-          conflictError.value = ''
-          conflicted.value = true
+          requireReview('stale')
           toast.error('预算规则已变更，原输入已保留，请加载最新版核对。')
         } else {
           if (!(error instanceof SessionUnavailableError) && error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status)) pendingRequest.value = null
@@ -181,7 +196,7 @@ export function useBudgetEditor(options: BudgetEditorOptions, onSaved: () => voi
   }
 
   return {
-    title, form, schema, saving, stopping, pendingRequest, conflicted, draftLocked, effectiveMonths,
+    title, form, schema, saving, stopping, pendingRequest, conflicted, conflictReason, draftLocked, effectiveMonths,
     conflictDraft, latestBudget, latestLoaded, conflictError, reloading, scopeLocked, editorMetadata, reloadLatest, resumeEditing,
     availableCategories, expenseCategories, enabledMembers, submitForm
   }

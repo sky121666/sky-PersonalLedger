@@ -245,3 +245,161 @@ it('ignores a latest-version read after the conflicting editor is closed', async
   expect(state.conflicted.value).toBe(true)
   expect(state.saved).not.toHaveBeenCalled()
 })
+
+it.each([0, 1, 7])('requires review before add overwrites an existing member at revision %s', async version => {
+  const e = editor('member')
+  const known: Budget = { id: 'existing', member_id: 'parent', category_id: null, amount: 500, alert_threshold: 80, latest_revision: version, is_active: true }
+  e.options.memberBudgets = [known]
+  e.form.value.amount = '650'
+  await e.submitForm()
+  expect(e.conflicted.value).toBe(true)
+  expect(e.conflictReason.value).toBe('existing')
+  expect(e.draftLocked.value).toBe(true)
+  expect(e.conflictDraft.value?.amount).toBe('650')
+  expect(toast.warning).toHaveBeenCalledWith('该范围已有预算，请核对当前额度后再编辑。')
+  expect(setRevision).not.toHaveBeenCalled()
+  getList.mockResolvedValue({ total_budget: null, category_budgets: [], member_budgets: [known], metadata: e.options.metadata })
+  await e.reloadLatest()
+  expect(e.latestBudget.value?.amount).toBe(500)
+  expect(e.form.value.amount).toBe('650')
+  await e.submitForm()
+  expect(setRevision).not.toHaveBeenCalled()
+  e.resumeEditing()
+  expect(e.conflictReason.value).toBeNull()
+  setRevision.mockResolvedValueOnce({})
+  await e.submitForm()
+  expect(setRevision).toHaveBeenCalledTimes(1)
+  expect(setRevision.mock.calls[0]?.[0]).toMatchObject({ expected_revision: version, member_id: 'parent', amount: 650 })
+  expect(e.saved).toHaveBeenCalledOnce()
+})
+
+it('leaves a new member-category scope available when the member total already exists', async () => {
+  const e = editor('member')
+  e.options.memberBudgets = [{ id: 'existing', member_id: 'parent', category_id: null, amount: 500, alert_threshold: 80, latest_revision: 1, is_active: true }]
+  e.form.value.categoryId = 'food'
+  e.form.value.amount = '650'
+  setRevision.mockResolvedValueOnce({})
+  await e.submitForm()
+  expect(e.conflicted.value).toBe(false)
+  expect(setRevision.mock.calls[0]?.[0]).toMatchObject({ expected_revision: 0, member_id: 'parent', category_id: 'food', amount: 650 })
+  expect(e.saved).toHaveBeenCalledOnce()
+})
+
+it('refuses to review an allowance from a different month and retains the draft', async () => {
+  const e = editor('member')
+  const known: Budget = { ...foodBudget, member_id: 'parent', latest_revision: 8 }
+  e.options.memberBudgets = [known]
+  Object.assign(e.form.value, { amount: '650', categoryId: 'food', effectiveMonth: '2026-12' })
+  await e.submitForm()
+  expect(setRevision).not.toHaveBeenCalled()
+  getList.mockResolvedValue({ total_budget: null, category_budgets: [], member_budgets: [known], metadata: e.options.metadata })
+  await e.reloadLatest()
+  expect(getList).toHaveBeenCalledWith('2026-12', expect.any(Object))
+  expect(e.conflictError.value).toContain('月份')
+  expect(e.latestLoaded.value).toBe(false)
+  e.resumeEditing()
+  await e.submitForm()
+  expect(e.form.value.amount).toBe('650')
+  expect(setRevision).not.toHaveBeenCalled()
+})
+
+it('reviews the selected month again if it changes after checking an existing allowance', async () => {
+  const e = editor('member')
+  const known: Budget = { ...foodBudget, member_id: 'parent', latest_revision: 8 }
+  e.options.memberBudgets = [known]
+  Object.assign(e.form.value, { amount: '650', categoryId: 'food' })
+  await e.submitForm()
+  const list = { total_budget: null, category_budgets: [], member_budgets: [known], metadata: e.options.metadata }
+  getList.mockResolvedValueOnce(list)
+  await e.reloadLatest()
+  e.resumeEditing()
+  expect(e.conflicted.value).toBe(false)
+
+  e.form.value.effectiveMonth = '2026-12'
+  await e.submitForm()
+  expect(setRevision).not.toHaveBeenCalled()
+  expect(e.latestLoaded.value).toBe(false)
+  expect(e.conflictDraft.value?.effectiveMonth).toBe('2026-12')
+  getList.mockResolvedValueOnce({
+    ...list, metadata: { ...list.metadata, month: '2026-12' },
+    member_budgets: [{ ...known, amount: 800, latest_revision: 9 }],
+  })
+  await e.reloadLatest()
+  expect(e.latestBudget.value?.amount).toBe(800)
+  e.resumeEditing()
+  await e.submitForm()
+  expect(setRevision).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    amount: 650, effective_month: '2026-12', expected_revision: 9,
+  }), expect.any(Object))
+})
+
+it('requires review for an inactive existing member budget before an add write', async () => {
+  const e = editor('member')
+  const known: Budget = { id: 'inactive', member_id: 'parent', category_id: null, amount: 500, alert_threshold: 80, latest_revision: 0, is_active: false }
+  e.options.memberBudgets = [known]
+  e.form.value.amount = '650'
+  await e.submitForm()
+  expect(e.conflicted.value).toBe(true)
+  expect(e.conflictReason.value).toBe('existing')
+  expect(setRevision).not.toHaveBeenCalled()
+  getList.mockResolvedValue({ total_budget: null, category_budgets: [], member_budgets: [known], metadata: e.options.metadata })
+  await e.reloadLatest()
+  expect(e.latestBudget.value?.amount).toBe(500)
+  expect(e.latestBudget.value?.is_active).toBe(false)
+  expect(e.form.value.amount).toBe('650')
+  e.resumeEditing()
+  setRevision.mockResolvedValueOnce({})
+  await e.submitForm()
+  expect(setRevision.mock.calls[0]?.[0]).toMatchObject({ expected_revision: 0, member_id: 'parent', amount: 650, is_active: true })
+})
+
+it('picks up a same-scope budget introduced by a list refresh before any write', async () => {
+  const e = editor('member')
+  e.form.value.amount = '650'
+  e.options.memberBudgets = []
+  await Promise.resolve()
+  expect(e.conflicted.value).toBe(false)
+  e.options.memberBudgets = [{ id: 'refreshed', member_id: 'parent', category_id: null, amount: 300, alert_threshold: 80, latest_revision: 4, is_active: true }]
+  await e.submitForm()
+  expect(setRevision).not.toHaveBeenCalled()
+  expect(e.conflicted.value).toBe(true)
+  expect(e.conflictReason.value).toBe('existing')
+  expect(e.conflictDraft.value?.amount).toBe('650')
+})
+
+it('retries the original add request without re-entering the scope conflict', async () => {
+  const e = editor('member')
+  e.form.value.amount = '650'
+  const request = { member_id: 'parent', amount: 650, alert_threshold: 80, effective_month: '2026-11', expected_revision: 0, is_active: true }
+  setRevision.mockRejectedValueOnce(Object.assign(Error('response lost'), { status: 408 })).mockResolvedValueOnce({})
+  await e.submitForm()
+  expect(e.pendingRequest.value).toEqual(request)
+  expect(e.conflicted.value).toBe(false)
+  e.options.memberBudgets = [{ id: 'late', member_id: 'parent', category_id: null, amount: 300, alert_threshold: 80, latest_revision: 4, is_active: true }]
+  e.form.value.amount = '999'
+  await e.submitForm()
+  expect(e.conflicted.value).toBe(false)
+  expect(setRevision).toHaveBeenCalledTimes(2)
+  expect(setRevision.mock.calls[1]?.[0]).toEqual(request)
+  expect(e.saved).toHaveBeenCalledOnce()
+})
+
+it('ignores a latest-version read after an add-conflict editor is closed', async () => {
+  const e = editor('member')
+  const known: Budget = { id: 'existing', member_id: 'parent', category_id: null, amount: 500, alert_threshold: 80, latest_revision: 2, is_active: true }
+  e.options.memberBudgets = [known]
+  e.form.value.amount = '650'
+  await e.submitForm()
+  expect(e.conflicted.value).toBe(true)
+  const pending = deferred()
+  getList.mockReturnValueOnce(pending.promise)
+  const reloading = e.reloadLatest()
+  e.close()
+  pending.resolve({ total_budget: null, category_budgets: [], member_budgets: [known], metadata: e.options.metadata })
+  await reloading
+  expect(e.latestLoaded.value).toBe(false)
+  expect(e.latestBudget.value).toBeNull()
+  expect(e.conflicted.value).toBe(true)
+  expect(setRevision).not.toHaveBeenCalled()
+  expect(e.saved).not.toHaveBeenCalled()
+})

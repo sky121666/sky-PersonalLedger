@@ -64,6 +64,29 @@ async function page() {
 }
 
 describe('F26/F27/F31 template form states', () => {
+  it('distinguishes pending confirmation from an unknown result in the apply dialog', async () => {
+    const request = deferred<Awaited<ReturnType<typeof templateApi.apply>>>()
+    vi.mocked(templateApi.list).mockResolvedValue([savedTemplate])
+    vi.mocked(templateApi.apply).mockReturnValueOnce(request.promise)
+    const wrapper = await page()
+    await wrapper.findAll('button').find(button => button.text() === '使用模板')!.trigger('click')
+    await flushPromises()
+    const form = wrapper.get('#template-apply-form')
+    const amount = form.get<HTMLInputElement>('[name="amount"]')
+    expect(document.activeElement).toBe(amount.element)
+    expect(amount.attributes('inputmode')).toBe('decimal')
+    await form.trigger('submit')
+    await flushPromises()
+    expect(form.get('[role="status"]').text()).toContain('正在确认记账结果')
+    expect(wrapper.get('[form="template-apply-form"]').attributes('aria-busy')).toBe('true')
+    request.reject(Error('offline'))
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('确认')
+    expect(wrapper.get('[form="template-apply-form"]').text()).toBe('重试确认结果')
+    expect(amount.element.value).toBe('12.34')
+    expect(form.get('fieldset').attributes('disabled')).toBeDefined()
+  })
+
   it.each(['failure', 'success'])('does not restore retry focus after a pointer move to the heading, even on %s', async outcome => {
     const retry = deferred<QuickTemplate[]>()
     vi.mocked(templateApi.list).mockRejectedValueOnce(Error('offline')).mockReturnValueOnce(retry.promise)

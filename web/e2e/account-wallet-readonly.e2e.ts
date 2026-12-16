@@ -1,3 +1,4 @@
+import { changeWorkspaceScheme } from './fixtures/navigationDisplay'
 import { expect, test, type Page } from '@playwright/test'
 import { financeFixture } from './fixtures/financeApp'
 async function choose(page: Page, name: string) {
@@ -129,7 +130,7 @@ for (const width of [390, 1440]) {
     await expect(page.locator('html')).not.toHaveClass(/dark/)
     await expect(page.getByPlaceholder('例如：招商银行')).toHaveValue('未保存的草稿')
     await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: '切换到深色模式' }).click()
+    await changeWorkspaceScheme(page, 'dark')
     await expect(page.locator('html')).toHaveClass(/dark/)
     await expect(row).toHaveAttribute('open', '')
     await page.goto('/#/account-logs/credit')

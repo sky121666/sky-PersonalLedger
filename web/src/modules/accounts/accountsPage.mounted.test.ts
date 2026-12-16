@@ -11,7 +11,9 @@ import { accountLogApi } from './logApi'
 import { accountCommands } from './commands'
 import { debtApi } from '@/modules/liabilities'
 import { ledgerQueryClient } from '@/platform/query'
+import { mockAdjustmentDatabase } from './__tests__/adjustmentDatabase'
 import { bindSessionPort } from '@/platform/session/port'
+import * as transport from '@/platform/http/generatedRequest'
 import { authApi } from '@/platform/session/api'
 import { deferred } from '@/test/componentScript'
 import AccountsView from './pages/AccountsPage.vue'
@@ -59,6 +61,22 @@ async function page(path = '/accounts') {
 }
 
 describe('mounted account module through its legacy route bridge', () => {
+  it('keeps a credit excess visible and suppresses misleading comparisons when totals disagree', async () => {
+    const card = { ...bank, type: 'credit' as const, credit_limit: 100, current_balance: 105.01 }
+    vi.mocked(accountApi.getList).mockResolvedValue({ list: [card], total_assets: 0, total_liabilities: 105.01, net_assets: -100 })
+    const { wrapper } = await page()
+    expect(wrapper.text()).toContain('欠款超出信用额度 ¥5.01')
+    expect(wrapper.text()).toContain('净值 ¥-100.00 不一致')
+    expect(wrapper.find('.overview-track').exists()).toBe(false)
+    expect(wrapper.get('[aria-label="管理负债 日常卡"]').attributes('href')).toContain('account_id=bank')
+  })
+  it('does not treat a credit surplus as excess debt', async () => {
+    const card = { ...bank, type: 'credit' as const, credit_limit: 100, current_balance: -105 }
+    vi.mocked(accountApi.getList).mockResolvedValue({ ...result, list: [card] })
+    const { wrapper } = await page()
+    expect(wrapper.text()).toContain('溢缴款')
+    expect(wrapper.text()).not.toContain('欠款超出信用额度')
+  })
   it('shows identity loading instead of an empty wallet before the owner is confirmed', async () => {
     session.userId = null
     const { wrapper } = await page()
@@ -217,6 +235,31 @@ describe('mounted account module through its legacy route bridge', () => {
     expect(accountApi.create).toHaveBeenCalledExactlyOnceWith(payload)
     expect(sessionStorage.getItem('personal-ledger:account-creation-write:v1:7')).toBeNull()
     expect(document.querySelector('#account-form')).toBeNull()
+  })
+
+  it('reconciles from the account menu and refreshes both balance and logs', async () => {
+    const { wrapper } = await page()
+    mockAdjustmentDatabase()
+    const send = vi.spyOn(transport, 'generatedRequest').mockResolvedValue({ code: 0, data: {
+      account_id: 'bank', balance_before: 99999, balance_after: 99999.01, difference: 0.01, log_id: 'log-1',
+    } })
+    await wrapper.get('[aria-label="账户操作 日常卡"]').trigger('click')
+    const adjust = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'))
+      .find(button => button.textContent?.trim() === '余额校准')!
+    adjust.click()
+    await flushPromises()
+    const form = new DOMWrapper(document.querySelector<HTMLFormElement>('#adjustment-form')!)
+    await form.get('#adjustment-actual').setValue('99999.01')
+    await form.get('input[maxlength]').setValue('核对银行余额')
+    expect(form.text()).toContain('+0.01 元')
+    await form.trigger('submit')
+    expect(send).not.toHaveBeenCalled()
+    await form.trigger('submit')
+    await flushPromises()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(accountApi.getList).toHaveBeenCalledTimes(2)
+    expect(accountLogApi.getByAccountId).toHaveBeenCalledTimes(2)
+    expect(document.querySelector('#adjustment-form')).toBeNull()
   })
 
   it('submits only editable account metadata through the real Form', async () => {

@@ -22,6 +22,7 @@ describe('appearance preferences', () => {
       setItem: (key: string, value: string) => stored.set(key, value),
     })
     vi.stubGlobal('document', {
+      querySelector: vi.fn(() => null),
       documentElement: {
         classList: {
           add: (key: string) => classes.add(key),
@@ -57,6 +58,22 @@ describe('appearance preferences', () => {
     expect(theme.preference).toBe(preference)
     expect(theme.isDark).toBe(preference === 'dark')
     expect(classes.has('dark')).toBe(preference === 'dark')
+  })
+
+  it('浏览器顶栏跟随实际画布，浅色与深色同步切换', () => {
+    const chrome = { content: '' }
+    vi.mocked(document.querySelector).mockImplementation(
+      selector => selector === 'meta[name="theme-color"]' ? chrome as HTMLMetaElement : null,
+    )
+    vi.stubGlobal('getComputedStyle', () => ({
+      getPropertyValue: (name: string) => name === '--ledger-canvas'
+        ? (classes.has('dark') ? '#101817' : '#f5f5f0') : '',
+    }))
+    useThemeStore().init()
+    expect(chrome.content).toBe('#f5f5f0')
+    dark = true
+    change?.()
+    expect(chrome.content).toBe('#101817')
   })
 
   it('新外观记录优先，初始化不写回或覆盖旧键', () => {

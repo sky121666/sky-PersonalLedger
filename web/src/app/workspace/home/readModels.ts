@@ -1,3 +1,5 @@
+import { selectInventoryAttentionItems, type Inventory, type SnoozedMap } from '@/modules/inventory'
+import dayjs from 'dayjs'
 import type { Account, AccountListResponse } from '@/modules/accounts'
 import type { AIReport } from '@/modules/ai'
 import type { BudgetSummary, BudgetListResponse } from '@/modules/budgets'
@@ -18,6 +20,10 @@ export interface ResourceState<T> {
   error?: string
 }
 
+export function getInventoryReadModel(state: ResourceState<Inventory>, today: string, snoozed: SnoozedMap) {
+  return selectInventoryAttentionItems(state.data?.items ?? [], today, snoozed).slice(0, 3)
+}
+
 export interface HomeSnapshot {
   resources?: {
     accounts: ResourceState<AccountListResponse>
@@ -25,6 +31,7 @@ export interface HomeSnapshot {
     budget: ResourceState<BudgetSummary>
     debt: ResourceState<DebtSummary>
     recentTransactions: ResourceState<Transaction[]>
+    inventory?: ResourceState<Inventory>
     lending: ResourceState<LendingSummary>
     family: ResourceState<FamilySummary>
     ai: ResourceState<AIReport[]>
@@ -70,6 +77,7 @@ export interface MonthlyFlowModel {
   displayIncome: string
   displayExpense: string
   displayBalance: string
+  count: number
 }
 
 export interface BudgetModel {
@@ -84,6 +92,11 @@ export interface BudgetModel {
   daysRemaining: number
   alertName: string | null
   alertOver: boolean
+  alertStatus: 'near' | 'exhausted' | 'over' | null
+  displayOver: string | null
+  alertThreshold?: number
+  monthProgress: number | null
+  visible: boolean
   categories: Array<{ id: string; name: string; displaySpent: string; displayAmount: string }>
   detailsPhase: ResourceState<BudgetListResponse>['phase']
   displaySpent: string
@@ -129,6 +142,7 @@ export interface HomeReadModels {
   account: ResourceState<AccountDetailModel>
   accountTransactions: Record<string, ResourceState<TransactionPresentation[]>>
   calendar: ResourceState<null>
+  inventory: ResourceState<Inventory>
   lending: ResourceState<{ receivable: number; payable: number; net: number; active: number; settled: number; displayReceivable: string; displayPayable: string; displayNet: string } | null>
   family: ResourceState<{ totalExpense: number; members: number; displayTotal: string } | null>
   ai: ResourceState<{ status: string; summary: string; period: string; provider: string } | null>
@@ -230,7 +244,11 @@ export function createHomeReadModels(snapshot: HomeSnapshot): HomeReadModels {
   const family = snapshot.family
   const ai = snapshot.aiReport
   const transactions = snapshot.recentTransactions ?? []
-  const budgetAlert = budget?.over_budget_categories.find(item => item.percentage > 0) ?? budget?.over_budget_categories[0]
+  const budgetAlert = budget?.over_budget_categories.find(item => item.status === 'over' || item.percentage > 0) ?? budget?.over_budget_categories[0]
+  const alertStatus = budgetAlert?.status ?? (budgetAlert && budgetAlert.percentage > 0 ? 'over' : null)
+  const days = dayjs(budget?.metadata?.current_month ?? receivedAt).daysInMonth()
+  const remaining = budget && budget.total_amount != null && budget.scope_basis !== 'unknown' && budget.scope_basis !== 'inactive'
+    ? (Math.round(budget.total_amount * 100) - Math.round(budget.total_spent * 100)) / 100 : null
 
   const netAssetsData: NetAssetsModel | null = accounts ? {
     netAssets: accounts.net_assets,
@@ -241,6 +259,7 @@ export function createHomeReadModels(snapshot: HomeSnapshot): HomeReadModels {
     displayLiabilities: amount(accounts.total_liabilities, visible),
   } : null
   const overviewData: MonthlyFlowModel | null = overview ? {
+    count: overview.transaction_count,
     income: overview.income,
     expense: overview.expense,
     balance: overview.balance,
@@ -251,7 +270,7 @@ export function createHomeReadModels(snapshot: HomeSnapshot): HomeReadModels {
   const budgetData: BudgetModel | null = budget ? {
     amount: budget.scope_basis === 'unknown' || budget.scope_basis === 'inactive' ? null : budget.total_amount,
     spent: budget.total_spent,
-    remaining: budget.total_amount === null || budget.scope_basis === 'unknown' || budget.scope_basis === 'inactive' ? null : budget.total_amount - budget.total_spent,
+    remaining,
     percentage: budget.scope_basis === 'unknown' || budget.scope_basis === 'inactive' ? null : budget.percentage,
     allowanceState: budget.scope_basis === 'unknown' ? 'unknown' : budget.scope_basis === 'inactive' ? 'inactive' : Number(budget.total_amount) > 0 ? 'known' : 'unset',
     isTrial: budget.scope_basis === 'current_settings_trial',
@@ -259,13 +278,19 @@ export function createHomeReadModels(snapshot: HomeSnapshot): HomeReadModels {
     dailyAvailable: budget.daily_available,
     daysRemaining: budget.days_remaining,
     alertName: budgetAlert?.name ?? null,
-    alertOver: (budgetAlert?.percentage ?? 0) > 0,
+    alertOver: alertStatus === 'over',
+    alertStatus,
+    displayOver: budgetAlert?.over_amount && visible ? amount(budgetAlert.over_amount, true) : null,
+    alertThreshold: budget.alert_threshold,
+    monthProgress: budget.days_remaining > 0 && budget.days_remaining <= days
+      ? Math.round((days - budget.days_remaining + 1) / days * 100) : null,
+    visible,
     categories: (snapshot.budgetDetails?.data?.category_budgets ?? []).filter(item => item.scope_basis !== 'inactive').map(item => ({
       id: item.id, name: item.category_name || '未分类', displaySpent: amount(item.spent, visible), displayAmount: item.scope_basis === 'unknown' || item.amount === null ? '未记录' : amount(item.amount, visible),
     })),
     detailsPhase: snapshot.budgetDetails?.phase ?? 'idle',
     displaySpent: amount(budget.total_spent, visible),
-    displayRemaining: budget.total_amount === null || budget.scope_basis === 'unknown' || budget.scope_basis === 'inactive' ? '—' : amount(budget.total_amount - budget.total_spent, visible),
+    displayRemaining: remaining === null ? '—' : amount(Math.abs(remaining), visible),
   } : null
   const reminderData = getReminderReadModel(debt, visible)
   const accountList = accounts?.list.map(account => summaryAccount(account, visible)) ?? []
@@ -316,6 +341,7 @@ export function createHomeReadModels(snapshot: HomeSnapshot): HomeReadModels {
       id, { ...resource, data: resource.data?.map(item => getTransactionPresentation(item, visible)) ?? null },
     ])),
     calendar: { phase: 'idle', data: null, queryKey: 'calendar:month', receivedAt: null },
+    inventory: snapshot.resources?.inventory ?? { phase: 'idle', data: null, queryKey: 'inventory:current', receivedAt: null },
     lending: fromFailure(failures.has('借贷') ? '借贷加载失败' : undefined, lendingData, 'lending:current', receivedAt),
     family: fromFailure(failures.has('家庭成员') ? '家庭成员加载失败' : undefined, familyData, 'family:current', receivedAt),
     ai: fromFailure(failures.has('AI 分析') ? 'AI 分析加载失败' : undefined, aiData, 'ai:reports', receivedAt),

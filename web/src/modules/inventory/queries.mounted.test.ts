@@ -59,7 +59,7 @@ it('updates the inventory observer after external invalidation', async () => {
   await flushPromises()
   vi.mocked(inventoryApi.list).mockResolvedValue({ categories: [], items: [{
     id: 'fixture', name: '外部新增物品', spec: '', category_id: null, appearance: null, archived: false,
-    version: 1, batches: [], created_at: '', updated_at: '',
+    version: 1, batches: [], barcode: '', need_restock: false, created_at: '', updated_at: '',
   }] })
   await invalidateLedgerChange(view.client, currentQueryIdentity(), { kind: 'inventory' })
   await flushPromises()

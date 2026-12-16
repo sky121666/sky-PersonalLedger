@@ -6,7 +6,8 @@ import { VueQueryPlugin } from '@tanstack/vue-query'
 import ui from '@nuxt/ui/vue-plugin'
 import UForm from '@nuxt/ui/components/Form.vue'
 import { bindSessionPort } from '@/platform/session/port'
-import { ledgerQueryClient } from '@/platform/query'
+import { currentQueryIdentity, ledgerQueryClient } from '@/platform/query'
+import { transactionQueries } from './queries'
 import { useAuthStore } from '@/stores/auth'
 import { authApi } from '@/modules/identity'
 import { accountApi } from '@/modules/accounts'
@@ -74,6 +75,71 @@ async function editor(editId: string | null = null) {
 }
 
 describe('real transaction editor UForm and module schema', () => {
+  it('moves from amount to the frequent or selected category without submitting', async () => {
+    vi.mocked(categoryApi.getList).mockResolvedValue([
+      { id: 'food', name: '餐饮', type: 'expense' }, { id: 'taxi', name: '交通', type: 'expense' },
+    ] as any)
+    ledgerQueryClient.setQueryData(transactionQueries.list(currentQueryIdentity(), { page_size: 20 }).queryKey, {
+      list: [{ category_id: 'food', source: 'system' }, { category_id: 'food', source: 'lending' }, { category_id: 'taxi', type: 'expense' }],
+    })
+    const wrapper = await editor()
+    const amount = wrapper.get<HTMLInputElement>('#transaction-amount')
+    expect(amount.attributes('inputmode')).toBe('decimal')
+    await amount.setValue('20.55')
+    await amount.trigger('keydown.enter')
+    expect(document.activeElement).toBe(wrapper.get('[aria-label="选择交通分类"]').element)
+    const food = wrapper.get('[aria-label="选择餐饮分类"]')
+    await food.trigger('click')
+    amount.element.focus()
+    await amount.trigger('keydown.enter')
+    expect(document.activeElement).toBe(food.element)
+    expect(amount.element.value).toBe('20.55')
+    expect(transactionApi.create).not.toHaveBeenCalled()
+  })
+
+  it('keeps the decimal text intact and prevents a held Enter from selecting a category', async () => {
+    const wrapper = await editor()
+    const amount = wrapper.get<HTMLInputElement>('#transaction-amount')
+    await amount.setValue('27.50')
+    amount.element.focus()
+    await amount.trigger('keydown.enter', { isComposing: true })
+    expect(document.activeElement).toBe(amount.element)
+    await amount.trigger('keydown.enter')
+    const category = wrapper.get('[aria-label="选择餐饮分类"]').element
+    expect(document.activeElement).toBe(category)
+    const held = new KeyboardEvent('keydown', { key: 'Enter', repeat: true, cancelable: true, bubbles: true })
+    category.dispatchEvent(held)
+    expect(held.defaultPrevented).toBe(true)
+    expect(amount.element.value).toBe('27.50')
+    expect(transactionApi.create).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to a malformed pasted amount without saving a numeric prefix', async () => {
+    const wrapper = await editor()
+    const amount = wrapper.get<HTMLInputElement>('#transaction-amount')
+    await amount.setValue('12.345')
+    await wrapper.get('[aria-label="选择餐饮分类"]').trigger('click')
+    wrapper.get<HTMLButtonElement>('button[type="submit"]').element.focus()
+    await wrapper.get('#transaction-form').trigger('submit')
+    await flushPromises()
+    expect(document.activeElement).toBe(amount.element)
+    expect(amount.attributes('aria-invalid')).toBe('true')
+    expect(amount.element.value).toBe('12.345')
+    expect(transactionApi.create).not.toHaveBeenCalled()
+  })
+
+  it('does not reclaim focus when initial loading finishes after a user action', async () => {
+    const profile = deferred<any>()
+    vi.mocked(authApi.getProfile).mockReturnValueOnce(profile.promise)
+    const wrapper = await editor()
+    const close = wrapper.get<HTMLButtonElement>('[data-close]').element
+    close.focus()
+    profile.resolve({ id: 7 })
+    await flushPromises()
+    expect(wrapper.get('fieldset').attributes('disabled')).toBeUndefined()
+    expect(document.activeElement).toBe(close)
+  })
+
   it('shows schema errors without changing input and submits the existing decimal payload after correction', async () => {
     const wrapper = await editor()
     expect(wrapper.findComponent(UForm).exists()).toBe(true)
@@ -100,13 +166,17 @@ describe('real transaction editor UForm and module schema', () => {
     expect(wrapper.text()).toContain('放弃未保存的修改')
     const keepDraft = wrapper.findAll('button').find(button => button.text() === '保留草稿并关闭')!
     await vi.waitFor(() => expect((keepDraft.element as HTMLButtonElement).disabled).toBe(false))
-    await keepDraft.trigger('click')
+    const discard = wrapper.findAll('button').find(button => button.text() === '放弃修改')!
+    keepDraft.element.click()
+    discard.element.click()
     await flushPromises()
     expect(wrapper.emitted('update:visible')).toContainEqual([false])
+    expect(wrapper.emitted('update:visible')).toHaveLength(1)
     await wrapper.setProps({ visible: false })
     await wrapper.setProps({ visible: true })
     await flushPromises()
     expect(Number((wrapper.get('#transaction-amount').element as HTMLInputElement).value)).toBe(27.5)
+    expect(wrapper.get<HTMLInputElement>('#transaction-amount').element.value).toBe('27.50')
     expect(transactionApi.create).not.toHaveBeenCalled()
   })
 
@@ -119,11 +189,13 @@ describe('real transaction editor UForm and module schema', () => {
     await wrapper.get('#transaction-form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('fieldset').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('footer [role="status"]').text()).toBe('保存中…')
     await wrapper.get('#transaction-form').trigger('submit')
     await flushPromises()
     expect(transactionApi.create).toHaveBeenCalledTimes(1)
     unknown.reject(Error('response lost after commit'))
     await flushPromises()
+    expect(wrapper.get('footer [role="alert"]').text()).toContain('response lost after commit')
     await wrapper.get('[data-close]').trigger('click')
     await wrapper.setProps({ visible: false })
     await wrapper.setProps({ visible: true })

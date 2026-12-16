@@ -26,9 +26,9 @@ it('unpacks the inventory envelope and carries cancellation to the generated tra
 })
 
 it('preserves replay IDs, explicit nulls and versions while encoding inventory IDs', async () => {
-  result = { id: 'item/fixture', version: 4, batches: [] }
+  result = { id: 'item/fixture', version: 4, barcode: '', need_restock: false, batches: [] }
   const batch = { location: '厨房', status: 'have' as const, expires_on: '' }
-  const item = { name: 'fixture', spec: '', category_id: null, appearance: null }
+  const item = { name: 'fixture', spec: '', need_restock: true, category_id: null, appearance: null }
   await inventoryApi.create({ ...item, batch, request_id: 'fixture-request-1' })
   expect(JSON.parse(requests[0]!.data)).toEqual({ ...item, batch, request_id: 'fixture-request-1' })
   expect(await inventoryApi.update('item/fixture', { ...item, archived: true, version: 4 })).toEqual(result)

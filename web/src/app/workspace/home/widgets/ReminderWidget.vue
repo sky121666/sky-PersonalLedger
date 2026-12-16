@@ -11,7 +11,7 @@ const emit = defineEmits<{ (e: 'navigate'): void }>()
 <template>
   <WidgetFrame title="还款提醒" :size="size" tone="violet" class="home-widget-reminders" :class="{ 'home-widget-empty': !state.data }" interactive @activate="emit('navigate')">
     <template #icon><Bell :size="18" aria-hidden="true" /></template>
-    <template #badge><span v-if="state.data" class="widget-badge">{{ state.data.progress.toFixed(1) }}%</span></template>
+    <template v-if="state.data" #badge><span class="widget-badge">{{ state.data.progress.toFixed(1) }}%</span></template>
     <p v-if="state.phase === 'error'" class="widget-error">{{ state.error }}</p>
     <template v-else-if="state.data">
       <div class="widget-split"><span>已还 {{ state.data.displayPaid }}</span><span>待还 {{ state.data.displayDebt }}</span></div>

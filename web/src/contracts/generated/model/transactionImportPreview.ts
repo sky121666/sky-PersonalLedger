@@ -12,6 +12,8 @@ export interface TransactionImportPreview {
   invalid_rows: number;
   duplicate_rows: number;
   created_rows: number;
+  linked_rows?: number;
+  skipped_rows?: number;
   rolled_back_rows: number;
   rows: TransactionImportRow[];
   rows_truncated: boolean;

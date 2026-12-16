@@ -145,6 +145,7 @@ for (const populated of [false, true]) {
       return route.fulfill({ json: { code: 0, data } })
     })
     await mockHome(page)
+    await page.route('**/api/v1/statistics/categories*', route => route.fulfill({ json: { code: 0, data: { items: [], total: 0 } } }))
     if (populated) {
       await page.route('**/api/v1/lendings/summary', route => route.fulfill({ json: { code: 0, data: {
         total_lend_out: 2000, total_borrow_in: 800, active_lend_out: 1, active_borrow_in: 1,
@@ -511,7 +512,7 @@ for (const condition of ['empty', 'failed'] as const) {
 }
 
 for (const width of [1440, 1920]) {
-  test(`home keeps its original centered 768px container at ${width}px`, async ({ page }) => {
+  test(`home keeps its centered 1024px container at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 1000 })
     await mockHome(page)
     await page.route(/\/api\/v1\/statistics\/overview(?:\?|$)/, route => route.fulfill({ json: { code: 0, data: {
@@ -519,16 +520,16 @@ for (const width of [1440, 1920]) {
     } } }))
     await login(page)
     const content = page.locator('.home-content')
-    await expect(content).toHaveCSS('max-width', '768px')
+    await expect(content).toHaveCSS('max-width', '1024px')
     const bounds = (await content.boundingBox())!
     const main = (await page.getByRole('main').boundingBox())!
-    expect(bounds.width).toBeCloseTo(768, 0)
+    expect(bounds.width).toBeCloseTo(1024, 0)
     expect(Math.abs(bounds.x + bounds.width / 2 - main.x - main.width / 2)).toBeLessThan(1)
     const assetsContent = page.getByRole('article', { name: '账户净值', exact: true }).locator('.home-widget-body')
     await expect.poll(() => assetsContent.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1)
     const flow = page.getByRole('article', { name: '本月收支', exact: true })
     await expect(flow).toContainText('+15,860.00')
-    const lines = await flow.locator('.flow-grid strong').evaluateAll(items => items.map(item => {
+    const lines = await flow.locator('.widget-hero strong, .cash-pair strong').evaluateAll(items => items.map(item => {
       const range = document.createRange()
       range.selectNodeContents(item)
       return range.getClientRects().length
@@ -542,12 +543,12 @@ for (const width of [1440, 1920]) {
       const area = (await page.getByRole('main').boundingBox())!
       return Math.abs(box.x + box.width / 2 - area.x - area.width / 2)
     }).toBeLessThan(1)
-    await expect(content).toHaveCSS('max-width', '768px')
+    await expect(content).toHaveCSS('max-width', '1024px')
   })
 }
 
 for (const width of [390, 1440]) {
-  test(`reading layout uses full rows and content height without nested scrolling at ${width}px`, async ({ page }) => {
+  test(`reading layout pairs complementary cards on wide grids and content height without nested scrolling at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     await mockHome(page)
     await page.route(/\/api\/v1\/transactions(?:\?|$)/, route => route.fulfill({ json: { code: 0, data: {
@@ -557,11 +558,11 @@ for (const width of [390, 1440]) {
     await login(page)
     const grid = page.getByRole('region', { name: '首页小组件' })
     const transactions = grid.getByRole('article', { name: '最近交易', exact: true })
-    await expect(transactions.locator('.transaction-row')).toHaveCount(5)
+    await expect(transactions.locator('.transaction-row')).toHaveCount(3)
     const gridWidth = (await grid.boundingBox())!.width
-    for (const title of ['账户净值', '本月收支', '我的账户', '最近交易', ...(width < 768 ? ['还款提醒'] : [])]) {
+    for (const title of ['账户净值', '本月收支', '我的账户', '最近交易', '支出去向', '本月预算', '还款提醒']) {
       const card = grid.getByRole('article', { name: title, exact: true })
-      expect((await card.boundingBox())!.width, title).toBeCloseTo(gridWidth, 0)
+      expect((await card.boundingBox())!.width, title).toBeCloseTo(width < 768 || title === '还款提醒' ? gridWidth : (gridWidth - 16) / 2, 0)
     }
     const assets = (await grid.getByRole('article', { name: '账户净值', exact: true }).boundingBox())!
     const flow = (await grid.getByRole('article', { name: '本月收支', exact: true }).boundingBox())!
@@ -590,7 +591,7 @@ for (const width of [390, 1440]) {
     await expectUnclippedCard(preview.getByRole('article', { name: '账户净值', exact: true }))
     await gallery.getByRole('button', { name: '预览本月收支', exact: true }).click()
     const flowPreview = preview.getByRole('article', { name: '本月收支', exact: true })
-    await expect(flowPreview.locator('.flow-grid strong')).toHaveText(['+8,000.00', '-1,200.00', '6,800.00'])
+    await expect(flowPreview.locator('.widget-hero strong, .cash-pair strong')).toHaveText(['6,800.00', '+8,000.00', '−1,200.00'])
     await expectUnclippedCard(flowPreview)
     if (width < 768) {
       expect(await gallery.locator('.widget-gallery-list').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
@@ -618,7 +619,7 @@ for (const width of [390, 1440]) {
     } else {
       await grid.getByRole('button', { name: '移除本月预算（两端）', exact: true }).click()
     }
-    await expect(grid.getByRole('button', { name: '还款提醒选项', exact: true })).toBeFocused()
+    await expect(grid.getByRole('button', { name: '支出去向选项', exact: true })).toBeFocused()
     await page.getByRole('button', { name: '撤销布局操作', exact: true }).click()
     await expect(grid.getByRole('heading', { name: '本月预算', exact: true })).toBeVisible()
     await page.getByRole('button', { name: '取消编辑', exact: true }).click()
@@ -664,9 +665,10 @@ for (const width of [390, 1440]) {
       await expect(assets.getByText('总负债', { exact: true })).toBeVisible()
       await expect(budget).toHaveCSS('background-color', await tokenColor(budget, '--card-surface'))
       const flow = grid.getByRole('article', { name: '本月收支', exact: true })
-      const positions = await flow.locator('.flow-grid > div').evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
-      const columns = await flow.locator('.flow-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').length)
-      expect(new Set(positions).size).toBe(columns === 1 ? 3 : 1)
+      const positions = await flow.locator('.cash-pair > div').evaluateAll(items => items.map(item => item.getBoundingClientRect().top))
+      expect(positions).toHaveLength(2)
+      expect(new Set(positions).size).toBe(1)
+      expect((await flow.locator('.widget-hero').boundingBox())!.y).toBeLessThan(positions[0]!)
       await expectUnclippedCard(flow)
       await expect(grid.getByRole('article', { name: '我的账户', exact: true }).getByText('现金', { exact: true })).toBeVisible()
       const icon = grid.getByRole('article', { name: '最近交易', exact: true }).locator('.transaction-icon').first()
@@ -750,8 +752,8 @@ for (const width of [320, 390, 768, 1280, 1440]) {
     ).map(card => card.getAttribute('aria-label')))).toEqual([])
     await expect.poll(() => page.getByRole('main').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
     // scrollWidth alone misses numbers clipped by an overflow:hidden descendant.
-    const amounts = grid.locator('.widget-hero, .asset-totals strong, .flow-grid strong, .account-tile strong, .transaction-row strong')
-    await expect(amounts).toHaveCount(8)
+    const amounts = grid.locator('.widget-hero, .asset-totals strong, .cash-pair strong, .account-tile strong, .transaction-row strong')
+    await expect(amounts).toHaveCount(9)
     await expect.poll(() => amounts.evaluateAll(elements => elements.flatMap(element => {
       const range = document.createRange()
       range.selectNodeContents(element)
@@ -796,7 +798,7 @@ test('widget detail actions have 44px touch targets', async ({ page }) => {
       const rect = button.getBoundingClientRect()
       return { width: rect.width, height: rect.height }
     }))
-  expect(sizes).toHaveLength(6)
+  expect(sizes).toHaveLength(7)
   for (const size of sizes) {
     expect(size.width).toBeGreaterThanOrEqual(44)
     expect(size.height).toBeGreaterThanOrEqual(44)
@@ -839,7 +841,7 @@ test('records local home and gallery responsiveness without duplicate preview re
   await mockHome(page); await login(page)
   const startupReads: string[] = []
   page.on('request', request => {
-    if (request.method() === 'GET' && /\/api\/v1\/(?:accounts|statistics\/overview|transactions|debt\/summary|budgets\/summary)(?:\?|$)/.test(request.url())) {
+    if (request.method() === 'GET' && /\/api\/v1\/(?:accounts|statistics\/overview|statistics\/categories|transactions|debt\/summary|budgets\/summary)(?:\?|$)/.test(request.url())) {
       startupReads.push(new URL(request.url()).pathname)
     }
   })
@@ -848,7 +850,7 @@ test('records local home and gallery responsiveness without duplicate preview re
   const localHomeReadyMilliseconds = await page.evaluate(() => performance.now())
   expect(startupReads.sort()).toEqual([
     '/api/v1/accounts', '/api/v1/budgets/summary', '/api/v1/debt/summary',
-    '/api/v1/statistics/overview', '/api/v1/transactions',
+    '/api/v1/statistics/categories', '/api/v1/statistics/overview', '/api/v1/transactions',
   ])
   await openHomeCanvas(page)
   page.on('request', request => {
@@ -900,7 +902,7 @@ test('missing total budget and zero spending are distinct from an outage', async
 test('widget metadata and detail links remain readable across theme schemes', async ({ page }, info) => {
   await mockHome(page); await login(page)
   const assets = page.getByRole('article', { name: '账户净值', exact: true })
-  const metadata = assets.locator('.home-widget-header h3, .asset-totals span, .asset-totals strong, .widget-link, .home-widget-body > p')
+  const metadata = assets.locator('.home-widget-header h3, .asset-totals span, .asset-totals strong, .widget-link, .home-widget-body > p, .home-widget-body summary')
   await expect(metadata).toHaveCount(8)
   const measurements: unknown[] = []
   for (const theme of themes) {

@@ -1,7 +1,7 @@
 import { mergeUncategorizedStats } from './chartDisplay'
 import { describe, expect, it } from 'vitest'
 import type { TrendItem } from './api'
-import { calendarTrend, categoryGradient } from './chartDisplay'
+import { calendarTrend, categoryGradient, expenseThroughDay, samePeriodCutoff } from './chartDisplay'
 
 describe('statistics display keeps recorded amounts and calendar spacing', () => {
   it('fills a leap-year February while retaining recorded days unchanged', () => {
@@ -17,6 +17,44 @@ describe('statistics display keeps recorded amounts and calendar spacing', () =>
     const recorded = { date: '2026-10-30', income: 0, expense: 30, balance: -30 }
     expect(calendarTrend([recorded], '2026-10', '2026-10-28')).toHaveLength(30)
     expect(calendarTrend([], '2026-09', '2026-10-28')).toHaveLength(30)
+  })
+})
+
+describe('same-period expense cutoff', () => {
+  it('cuts the current month at today and a past month at its full length', () => {
+    expect(samePeriodCutoff('2026-12', '2026-12-13')).toBe(13)
+    expect(samePeriodCutoff('2026-11', '2026-12-13')).toBe(30)
+    expect(samePeriodCutoff('2024-02', '2026-12-13')).toBe(29)
+  })
+
+  it('caps the shared cutoff at the previous month length', () => {
+    expect(samePeriodCutoff('2026-03', '2026-03-31', '2026-02')).toBe(28)
+    expect(samePeriodCutoff('2024-03', '2024-03-31', '2024-02')).toBe(29)
+    expect(samePeriodCutoff('2026-03', '2026-03-10', '2026-02')).toBe(10)
+    expect(samePeriodCutoff('2026-11', '2026-12-13', '2026-10')).toBe(30)
+  })
+
+  it('sums only recorded days through the shared cutoff', () => {
+    const items: TrendItem[] = [
+      { date: '2026-12-05', income: 0, expense: 20, balance: -20 },
+      { date: '2026-12-13', income: 0, expense: 10, balance: -10 },
+      { date: '2026-12-20', income: 0, expense: 999, balance: -999 },
+    ]
+    expect(expenseThroughDay(items, 13)).toBe(30)
+    expect(expenseThroughDay(items, 5)).toBe(20)
+    expect(expenseThroughDay([], 13)).toBe(0)
+  })
+
+  it('sums integer cents and ignores foreign, malformed or non-finite rows', () => {
+    const items: TrendItem[] = [
+      { date: '2026-12-01', income: 0, expense: 0.1, balance: -0.1 },
+      { date: '2026-12-02', income: 0, expense: 0.2, balance: -0.2 },
+      { date: '2026-11-02', income: 0, expense: 999, balance: -999 },
+      { date: '2026-12-ab', income: 0, expense: 999, balance: -999 },
+      { date: '2026-12-03', income: 0, expense: Number.NaN, balance: 0 },
+    ]
+    expect(expenseThroughDay(items, 13, '2026-12')).toBe(0.3)
+    expect(expenseThroughDay(items, 13)).toBe(999.3)
   })
 })
 

@@ -1,3 +1,7 @@
 export * from './api'
 export { inventoryQueries, useInventoryData } from './queries'
 export { useInventoryCommands } from './commands'
+export * from './attention'
+export { useInventoryAttention } from './useInventoryAttention'
+export { default as InventoryAttentionList } from './InventoryAttentionList.vue'
+export { matchExistingInventoryItem, formatBatchQuantity, formatOpenedDays } from './itemDisplay'

@@ -4,13 +4,13 @@ import { Upload, RefreshCw, CheckCircle2, AlertTriangle } from '@lucide/vue'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { identityQueries } from '@/modules/identity'
-import { getRestoreStatus, restoreBackup } from '@/contracts/generated/ledger'
+import { cancelRestoreOperation, getRestoreStatus, restoreBackup } from '@/contracts/generated/ledger'
 import { ledgerQueryKey, useQueryIdentity, type QueryIdentity } from '@/platform/query'
 import { sessionRequestOptions } from '@/platform/http/sessionRequest'
 import { readRestoreResult } from '@/platform/http/restoreResult'
 import { createRestoreSession, restoreFileWarnings } from './restoreSession'
 import { summarizeRestoreFile } from './restoreFileSummary'
-import { buttonOutlineClass, fieldsetClass } from '@/design-system/formStyles'
+import { buttonDangerClass, buttonOutlineClass, fieldsetClass } from '@/design-system/formStyles'
 import { uiPrimarySubmit } from '@/design-system/uiClasses'
 
 defineProps<{ returnFocus?: HTMLElement | null }>()
@@ -29,6 +29,20 @@ const busy = computed(() => loading.value || inspecting.value || !!session.value
 const unavailable = computed(() => identity.value.userId === null || !session.value)
 const pending = computed(() => session.value?.pending.value)
 const result = computed(() => session.value?.result.value)
+const confirmation = ref<{ id: string; generation: number } | null>(null)
+watch([session, result, busy, () => identity.value.sessionGeneration], () => { confirmation.value = null }, { flush: 'sync' })
+function askCancel() {
+  if (!busy.value && session.value?.canCancel.value && pending.value) {
+    confirmation.value = { id: pending.value.id, generation: identity.value.sessionGeneration }
+  }
+}
+async function confirmCancel() {
+  const request = confirmation.value
+  const current = session.value
+  confirmation.value = null
+  if (!request || !current) return
+  await current.cancel(request.id, () => current === session.value && request.generation === identity.value.sessionGeneration)
+}
 const canStart = computed(() => !busy.value && !unavailable.value && !!file.value && !!session.value?.canStart.value)
 let initialization = 0
 const messages = {
@@ -75,6 +89,7 @@ async function initialize() {
       send: async (selected, id) => restoreOutcome((await restoreBackup(
         { file: selected }, { 'X-Restore-Operation-ID': id }, sessionRequestOptions(currentOwner()),
       )).data, id),
+      cancel: async id => restoreOutcome((await cancelRestoreOperation(id, sessionRequestOptions(currentOwner()))).data, id),
       check: id => {
         const current = currentOwner()
         return client.fetchQuery({
@@ -101,9 +116,9 @@ watch(identity, (value, previous) => {
     error.value = ''
     loading.value = false
     inspecting.value = false
-  } else if (!session.value && value.sessionGeneration !== previous.sessionGeneration) {
-    initialization++
-    loading.value = false
+  } else if (value.sessionGeneration !== previous.sessionGeneration) {
+    session.value?.requireFreshCheck()
+    if (!session.value) { initialization++; loading.value = false }
   }
   if (value.userId !== null && !session.value) void initialize()
 }, { flush: 'sync' })
@@ -151,7 +166,9 @@ async function finish() {
           <section aria-label="恢复结果" aria-live="polite" class="rounded-2xl bg-gray-50 dark:bg-white/5 p-4 space-y-3">
             <div class="flex items-center gap-2 font-semibold"><CheckCircle2 v-if="result?.state === 'completed'" :size="20" class="text-green-600" /><AlertTriangle v-else :size="20" class="text-amber-600" />{{ messages[result?.state || 'unknown'] }}</div>
             <p class="text-sm break-all">{{ pending.filename }}</p>
-            <p class="text-sm text-gray-600 dark:text-gray-300">{{ detail }}</p>
+            <p v-if="confirmation" class="text-sm text-amber-800 dark:text-amber-200">确认终止这次恢复？服务端会拒绝迟到的请求。已经恢复的账本不会撤销。</p>
+            <p v-else class="text-sm text-gray-600 dark:text-gray-300">{{ detail }}</p>
+            <button v-if="session.canCancel.value && !confirmation" type="button" class="min-h-11 text-sm font-medium underline underline-offset-4" @click="askCancel">终止未送达的恢复</button>
             <p v-for="warning in result?.warnings || []" :key="warning" class="text-sm text-amber-800 dark:text-amber-200">{{ warning }}</p>
           </section>
         </template>
@@ -180,11 +197,17 @@ async function finish() {
       </div>
     </fieldset>
     <template #footer>
-      <button :class="buttonOutlineClass" :disabled="busy" @click="emit('close')">{{ pending ? '关闭' : '取消' }}</button>
-      <button v-if="result?.state === 'completed'" :class="uiPrimarySubmit" :disabled="busy" @click="finish">完成并刷新</button>
-      <button v-else-if="result?.state === 'not_committed'" :class="uiPrimarySubmit" :disabled="busy" @click="chooseAgain">重新选择文件</button>
-      <button :aria-busy="busy" v-else-if="pending" :class="uiPrimarySubmit" class="flex items-center justify-center gap-2" :disabled="busy" @click="session?.check()"><RefreshCw :size="16" aria-hidden="true" /><span>{{ busy ? '核对中…' : '核对恢复结果' }}</span></button>
-      <button :aria-busy="busy" v-else :class="uiPrimarySubmit" :disabled="!canStart" @click="file && session?.start(file)">{{ busy ? '处理中…' : '开始恢复' }}</button>
+      <template v-if="confirmation">
+        <button type="button" :class="buttonOutlineClass" @click="confirmation = null">返回</button>
+        <button type="button" :class="buttonDangerClass" @click="confirmCancel">确认终止</button>
+      </template>
+      <template v-else>
+        <button :class="buttonOutlineClass" :disabled="busy" @click="emit('close')">{{ pending ? '关闭' : '取消' }}</button>
+        <button v-if="result?.state === 'completed'" :class="uiPrimarySubmit" :disabled="busy" @click="finish">完成并刷新</button>
+        <button v-else-if="result?.state === 'not_committed'" :class="uiPrimarySubmit" :disabled="busy" @click="chooseAgain">重新选择文件</button>
+        <button :aria-busy="busy" v-else-if="pending" :class="uiPrimarySubmit" class="flex items-center justify-center gap-2" :disabled="busy" @click="session?.check()"><RefreshCw :size="16" aria-hidden="true" /><span>{{ busy ? '核对中…' : '核对恢复结果' }}</span></button>
+        <button :aria-busy="busy" v-else :class="uiPrimarySubmit" :disabled="!canStart" @click="file && session?.start(file)">{{ busy ? '处理中…' : '开始恢复' }}</button>
+      </template>
     </template>
   </AppDialog>
 </template>

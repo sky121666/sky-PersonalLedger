@@ -29,7 +29,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '上个月', exact: true }).click()
       const month = await page.locator('main .finance-page-head').textContent()
       const loadingIncome = page.waitForResponse(res => res.url().includes('/statistics/categories') && res.url().includes('type=income'))
-      await page.getByRole('button', { name: '收入', exact: true }).click()
+      await page.getByRole('group', { name: '分类类型' }).getByRole('button', { name: '收入', exact: true }).click()
       expect((await loadingIncome).ok()).toBeTruthy()
       await fits(page)
       await page.getByRole('button', { name: '下个月', exact: true }).click()

@@ -7,7 +7,8 @@ function registeredOperations(file: string, initialGroups: Record<string, string
   const groups = new Map(Object.entries(initialGroups))
   const operations: string[] = []
   for (const line of source.split('\n')) {
-    const group = /^\s*(\w+)\s*:=\s*(\w+)\.Group\("([^"]*)"\)/.exec(line)
+    // Gin groups may supply middleware after their path, including JWT-only routes.
+    const group = /^\s*(\w+)\s*:=\s*(\w+)\.Group\("([^"]*)"\s*[,)]/.exec(line)
     if (group && groups.has(group[2]!)) groups.set(group[1]!, groups.get(group[2]!)! + group[3])
     const route = /^\s*(\w+)\.(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\("([^"]*)"/.exec(line)
     if (route && groups.has(route[1]!)) {

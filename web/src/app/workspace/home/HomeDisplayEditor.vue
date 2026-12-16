@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
-import { ArrowLeftRight, Bell, CalendarDays, ChartColumn, ChevronRight, CreditCard, GripVertical, List, Minus, Plus, Sparkles, Target, Users, Wallet } from '@lucide/vue'
+import { ArrowLeftRight, Bell, CalendarDays, ChartColumn, ChartPie, ChevronRight, CreditCard, GripVertical, List, Minus, Plus, Package, Sparkles, Target, Users, Wallet } from '@lucide/vue'
 import type { Account } from '@/modules/accounts'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import { useWidgetDrag } from '../useWidgetDrag'
@@ -44,7 +44,7 @@ const dragging = ref(false)
 const dragY = ref(0)
 const instructionsId = useId()
 const definitions = getWidgetDefinitions()
-const icons = { netAssets: Wallet, monthlyFlow: ChartColumn, budget: Target, reminders: Bell, transactions: List, accounts: Wallet, account: CreditCard, calendar: CalendarDays, lending: ArrowLeftRight, family: Users, ai: Sparkles }
+const icons = { netAssets: Wallet, monthlyFlow: ChartColumn, spending: ChartPie, budget: Target, reminders: Bell, transactions: List, accounts: Wallet, account: CreditCard, calendar: CalendarDays, lending: ArrowLeftRight, family: Users, ai: Sparkles, inventory: Package }
 const label = (id: string) => {
   const widget = props.layout.widgets.find(item => item.id === id) ?? props.remembered?.widgets.find(item => item.id === id)
   if (!widget) return id

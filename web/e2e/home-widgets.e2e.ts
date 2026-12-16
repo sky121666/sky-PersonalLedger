@@ -3,7 +3,7 @@ import { openHomeCanvas } from './homeCanvas'
 import { selectWidgetAccount } from './widgetGallery'
 import { expect, test, type Page } from '@playwright/test'
 import dayjs from 'dayjs'
-import { createDefaultHomeLayout, type HomeLayout } from '../src/app/workspace/home/model'
+import { createDefaultHomeLayout, getWidgetDefinitions, type HomeLayout } from '../src/app/workspace/home/model'
 
 test.beforeEach(async ({ page }) => {
   await financeFixture(page, 'top', { clock: false, contextRoutes: true, navigation: false })
@@ -84,15 +84,16 @@ test('gallery has every approved widget and adds to draft only without finance w
   await page.getByRole('button', { name: '添加小组件', exact: true }).click()
   const gallery = page.getByRole('dialog', { name: '组件画廊' })
   await expect(gallery).toBeVisible()
-  for (const title of ['账户净值','本月收支','本月预算','还款提醒','最近交易','我的账户','指定账户','收支日历','借贷往来','家庭支出','AI 分析']) {
+  for (const title of getWidgetDefinitions().map(definition => definition.title)) {
     await gallery.getByRole('button', { name: `预览${title}`, exact: true }).click()
     await expect(gallery.getByRole('region', { name: '组件尺寸预览' })).toBeVisible()
   }
+  await gallery.getByRole('button', { name: '预览AI 分析', exact: true }).click()
   await gallery.getByRole('button', { name: '添加到首页', exact: true }).click()
   await page.keyboard.press('Escape')
   await expect(gallery).toHaveCount(0)
   await expect(page.getByRole('button', { name: '添加小组件', exact: true })).toBeFocused()
-  await expect(page.getByRole('region', { name: '首页小组件' }).getByRole('heading', { name: 'AI 分析' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '首页小组件' }).getByRole('heading', { name: 'AI 分析', exact: true })).toBeVisible()
   await page.getByRole('button', { name: '取消编辑', exact: true }).click()
   expect(writes).toEqual([])
 })
@@ -210,7 +211,7 @@ test('edge dragging never grows the underlying scroll extent', async ({ page }) 
   const main = page.getByRole('main')
   expect(await main.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(40)
   const originalHeight = await main.evaluate(element => element.scrollHeight)
-  const handle = (await gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true }).boundingBox())!
+  const handle = (await gridOf(page).getByRole('button', { name: '拖动本月收支', exact: true }).boundingBox())!
   const bounds = (await main.boundingBox())!
   await page.mouse.move(handle.x + 22, handle.y + 22); await page.mouse.down()
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 8)
@@ -246,7 +247,7 @@ test('desktop and mobile orders and sizes are independent and a valid empty home
   await page.setViewportSize({ width: 390, height: 900 })
   await expect(gridOf(page).locator('[data-widget-id="budget"]')).toHaveAttribute('data-widget-size', 'small')
   await expect((await widgetOptions(page)).getByLabel('本月预算尺寸', { exact: true })).toHaveValue('small')
-  expect(await ids(page)).toEqual(['net-assets','accounts','monthly-flow','budget','reminders','transactions'])
+  expect(await ids(page)).toEqual(['monthly-flow','budget','spending','transactions','net-assets','accounts','reminders'])
   await page.setViewportSize({ width: 1440, height: 900 })
   await expect.poll(() => ids(page)).toEqual(desktopOrder)
   while (await gridOf(page).getByRole('button', { name: /^移除/ }).count()) await gridOf(page).getByRole('button', { name: /^移除/ }).last().click()
@@ -258,7 +259,7 @@ test('desktop and mobile orders and sizes are independent and a valid empty home
   await openHomeCanvas(page)
   await page.locator('.widget-editor-toolbar summary').click()
   await page.getByRole('button', { name: '恢复桌面与手机默认布局' }).click()
-  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(6)
+  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(7)
   await page.getByRole('button', { name: '撤销布局操作' }).click()
   await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(0)
 })
@@ -266,14 +267,14 @@ test('desktop and mobile orders and sizes are independent and a valid empty home
 test('pointer release reorders while Escape, blur, pointercancel and resize preserve order', async ({ page }) => {
   await edit(page)
   const original = await ids(page)
-  const handle = gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true })
+  const handle = gridOf(page).getByRole('button', { name: '拖动本月收支', exact: true })
   async function start() { await handle.scrollIntoViewIfNeeded(); const a = (await handle.boundingBox())!; await page.mouse.move(a.x + 20, a.y + 20); await page.mouse.down() }
   await start()
-  const target = (await gridOf(page).locator('[data-widget-id="accounts"]').boundingBox())!
+  const target = (await gridOf(page).locator('[data-widget-id="budget"]').boundingBox())!
   await page.mouse.move(target.x + 50, target.y + 30, { steps: 5 })
-  await expect(gridOf(page).locator('.widget-drag-target')).toHaveAttribute('data-widget-id', 'accounts')
+  await expect(gridOf(page).locator('.widget-drag-target')).toHaveAttribute('data-widget-id', 'budget')
   await page.mouse.up()
-  expect((await ids(page)).slice(0,2)).toEqual(['accounts','net-assets'])
+  expect((await ids(page)).slice(0,2)).toEqual(['budget','monthly-flow'])
   await page.getByRole('button', { name: '撤销布局操作' }).click()
   for (const reason of ['escape','blur','pointercancel','resize']) {
     await start()
@@ -354,12 +355,12 @@ test('keyboard ordering and pointer edge scrolling use the existing scroll conta
   await page.setViewportSize({ width: 1440, height: 600 })
   const down = (await widgetOptions(page)).getByRole('button', { name: '本月预算：下移' })
   await down.focus(); await down.press('Enter')
-  expect((await ids(page)).slice(3,5)).toEqual(['reminders','budget'])
+  expect((await ids(page)).slice(1,3)).toEqual(['spending','budget'])
   await page.getByRole('button', { name: '撤销布局操作' }).click()
   const main = page.getByRole('main')
   expect(await main.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(40)
   await main.evaluate(el => { el.scrollTop=0 })
-  const handle = gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true })
+  const handle = gridOf(page).getByRole('button', { name: '拖动本月收支', exact: true })
   const a=(await handle.boundingBox())!; const bounds=(await main.boundingBox())!
   await page.mouse.move(a.x+20,a.y+20);await page.mouse.down()
   await page.mouse.move(a.x+20,bounds.y+bounds.height-10)
@@ -468,19 +469,19 @@ test('native handle touch reorders on Chromium; other engines use the move menu'
   await edit(page, 390)
   if (browserName !== 'chromium') {
     await (await widgetOptions(page)).getByRole('button', { name: '本月预算：下移' }).click()
-    expect((await ids(page)).slice(3, 5)).toEqual(['reminders', 'budget'])
+    expect((await ids(page)).slice(1, 3)).toEqual(['spending', 'budget'])
     return
   }
   const cdp = await page.context().newCDPSession(page)
   await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true })
-  const handle = (await gridOf(page).getByRole('button', { name: '拖动账户净值', exact: true }).boundingBox())!
-  const target = (await gridOf(page).locator('[data-widget-id="accounts"]').boundingBox())!
+  const handle = (await gridOf(page).getByRole('button', { name: '拖动本月收支', exact: true }).boundingBox())!
+  const target = (await gridOf(page).locator('[data-widget-id="budget"]').boundingBox())!
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: handle.x + 20, y: handle.y + 20 }] })
   await expect(gridOf(page).locator('.widget-drag-source')).toHaveCount(1)
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: target.x + 50, y: target.y + 30 }] })
-  await expect(gridOf(page).locator('.widget-drag-target')).toHaveAttribute('data-widget-id', 'accounts')
+  await expect(gridOf(page).locator('.widget-drag-target')).toHaveAttribute('data-widget-id', 'budget')
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-  expect((await ids(page)).slice(0, 2)).toEqual(['accounts', 'net-assets'])
+  expect((await ids(page)).slice(0, 2)).toEqual(['budget', 'monthly-flow'])
   await cdp.detach()
 })
 
@@ -498,11 +499,11 @@ test('every approved renderer can be added, saved and read back without paid or 
     }
     await gallery.getByRole('button',{name:'添加到首页',exact:true}).click();await page.keyboard.press('Escape')
   }
-  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(11)
+  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(12)
   await page.getByRole('button',{name:'完成编辑',exact:true}).click()
   await expect(page.getByRole('button', { name: '首页卡片', exact: true })).toBeVisible()
   await page.reload()
-  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(11)
+  await expect(gridOf(page).locator('[data-widget-id]')).toHaveCount(12)
   await expect(page.getByRole('button',{name:/天气|气温|降雨/})).toHaveCount(0)
   expect(prohibited).toEqual([])
 })

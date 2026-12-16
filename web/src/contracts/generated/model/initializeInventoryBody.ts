@@ -1,2 +1,2 @@
 
-export type InitializeInventoryBody = { [key: string]: unknown };
+export type InitializeInventoryBody = { [key: string]: never };

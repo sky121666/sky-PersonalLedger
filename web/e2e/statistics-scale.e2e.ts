@@ -38,7 +38,7 @@ for (const width of [390, 1440]) {
     const initialMonth = await heading.textContent()
     await page.getByRole('button', { name: '上个月', exact: true }).click()
     await expect(heading).not.toHaveText(initialMonth!)
-    await page.getByRole('button', { name: '收入', exact: true }).click()
+    await page.getByRole('group', { name: '分类类型' }).getByRole('button', { name: '收入', exact: true }).click()
     await expect(page.getByText('模拟分类1280', { exact: true })).toHaveCount(1)
     expect(errors).toEqual([])
   })

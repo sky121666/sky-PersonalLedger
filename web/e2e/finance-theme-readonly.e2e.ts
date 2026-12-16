@@ -1,3 +1,4 @@
+import { changeWorkspaceScheme } from './fixtures/navigationDisplay'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { financeFixture as fixture } from './fixtures/financeApp'
 
@@ -5,6 +6,19 @@ const budgetMetadata = {
   contract_version: 1, month: '2026-10', current_month: '2026-10', next_month: '2026-11',
   month_timezone: 'Asia/Shanghai', month_utc_offset_seconds: 28800, month_timezone_basis: 'server_local',
   unknown_scope_count: 0,
+}
+
+// Keyboard inspection needs a dense calendar. The single-day fixture uses the compact list.
+async function withDailyBars(page: Page) {
+  await page.route('**/api/v1/statistics/trend*', route => {
+    const month = new URL(route.request().url()).searchParams.get('month')
+    const items = [
+      { date: month + '-10', income: 8000, expense: 1000, balance: 7000 },
+      { date: month + '-12', income: 0, expense: 100, balance: -100 },
+      { date: month + '-14', income: 0, expense: 100, balance: -100 },
+    ]
+    return route.fulfill({ json: { code: 0, data: { total_income: 8000, total_expense: 1200, items } } })
+  })
 }
 
 async function settled(page: Page) {
@@ -33,6 +47,7 @@ async function fits(page: Page, target: Locator) {
 }
 
 async function dialogUsable(page: Page, dialog: Locator) {
+  await expect(dialog).toBeVisible()
   await settled(page)
   await fits(page, dialog)
   const controls = dialog.locator('button:enabled,input:enabled,select:enabled,textarea:enabled,summary').filter({ visible: true })
@@ -58,7 +73,7 @@ async function dialogUsable(page: Page, dialog: Locator) {
 
 const pages = [
   { path: 'transactions?keyword=家庭采购', title: '账单明细', ready: '.transaction-row' },
-  { path: 'statistics', title: '统计分析', ready: '[data-trend-day]' },
+  { path: 'statistics', title: '统计分析', ready: '[data-drilldown-day]' },
   { path: 'budgets', title: '预算管理', ready: '.budget-edit-button' },
   { path: 'reminders?account_id=card', title: '负债管理', ready: '.debt-plan-card' },
   { path: 'family', title: '家庭', ready: '.family-member-button' },
@@ -77,8 +92,8 @@ for (const width of [320, 390, 1440]) {
       await settled(page)
       const frame = page.locator('.finance-frame').first()
       const initial = (await frame.boundingBox())!
-      for (const scheme of ['dark', 'light', 'dark']) {
-        await page.getByRole('button', { name: scheme === 'dark' ? '切换到深色模式' : '切换到浅色模式', exact: true }).click()
+      for (const scheme of ['dark', 'light', 'dark'] as const) {
+        await changeWorkspaceScheme(page, scheme)
         await expect(page.locator('html')).toHaveAttribute('data-ledger-scheme', scheme)
         await settled(page)
         expect(await page.locator('html').evaluate(el => getComputedStyle(el).colorScheme)).toBe(scheme)
@@ -130,12 +145,14 @@ for (const width of [390, 1440]) {
         : dialog.getByLabel(item.field, { exact: true })
       await field.fill(item.draft)
       await field.focus()
+      await settled(page)
       const initial = (await dialog.boundingBox())!
       for (const scheme of ['dark', 'light'] as const) {
         await page.emulateMedia({ colorScheme: scheme })
         await expect.poll(() => field.evaluate(el => getComputedStyle(el).colorScheme)).toBe(scheme)
         await expect(field).toHaveValue(item.draft)
         await expect(field).toBeFocused()
+        await settled(page)
         const box = (await dialog.boundingBox())!
         for (const key of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(box[key] - initial[key])).toBeLessThanOrEqual(1)
         await fits(page, dialog)
@@ -290,7 +307,9 @@ for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 844 })
     await page.emulateMedia({ colorScheme: 'light' })
     const errors = await fixture(page)
+    await withDailyBars(page)
     await page.goto('/#/statistics')
+    await page.getByRole('button', { name: '同看', exact: true }).click()
     const day = page.locator('[data-trend-day="2026-10-10"]')
     await day.focus()
     await expect(page.getByRole('tooltip')).toContainText('8,000.00')
@@ -314,11 +333,13 @@ for (const width of [390, 1440]) {
     const errors = await fixture(page)
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
+    await withDailyBars(page)
     await page.route('**/api/v1/statistics/trend*', async route => {
       if (new URL(route.request().url()).searchParams.get('month') === '2026-09') await gate
       await route.fallback()
     })
     await page.goto('/#/statistics')
+    await page.getByRole('button', { name: '同看', exact: true }).click()
     await page.locator('[data-trend-day="2026-10-10"]').focus()
     await expect(page.getByRole('tooltip')).toContainText('8,000.00')
     try {

@@ -474,7 +474,7 @@ for (const width of [390, 1440]) {
         await page.goto(`/?e2e_theme=${theme}#/debt?account_id=${card.id}`)
         await expect(page.getByRole('article', { name: `分期 ${label}`, exact: true })).toBeVisible()
         const panel = page.getByRole('region', { name: '分期余额概览', exact: true })
-        await expect(panel).toHaveCSS('background-color', theme === 'dark' ? 'rgb(26, 35, 48)' : 'rgb(255, 255, 255)')
+        await expect(panel).toHaveCSS('background-color', theme === 'dark' ? 'rgb(27, 38, 36)' : 'rgb(255, 255, 255)')
         await capture(page, info, `plans-${theme}.png`)
         const trigger = page.getByRole('button', { name: '新建计划', exact: true })
         await trigger.click()

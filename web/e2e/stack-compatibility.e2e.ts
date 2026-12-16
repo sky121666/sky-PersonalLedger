@@ -42,7 +42,7 @@ for (const width of [390, 1280]) {
       await expect(heading.locator('../..')).toHaveCSS('padding-top', '32px')
       await expect(page.getByLabel('密码', { exact: true })).toHaveCSS('padding-left', '44px')
       await expect(page.getByLabel('密码', { exact: true })).toHaveCSS('border-radius', '16px')
-      await expect(page.getByRole('button', { name: '解锁', exact: true })).toHaveCSS('background-color', 'rgb(0, 102, 214)')
+      await expect(page.getByRole('button', { name: '解锁', exact: true })).toHaveCSS('background-color', theme === 'light' ? 'rgb(20, 98, 88)' : 'rgb(137, 213, 191)')
       await capture(page, info, `login-${width}-${theme}`)
 
       await page.getByLabel('密码', { exact: true }).fill(password)
@@ -79,7 +79,7 @@ for (const width of [390, 1280]) {
       await expect(dialog.getByLabel('金额', { exact: true })).toBeFocused()
       await expect(dialog.locator('fieldset')).toHaveCSS('padding-left', '0px')
       await expect(dialog.locator('.finance-dialog-body')).toHaveCSS('padding-left', width < 768 ? '18px' : '24px')
-      await expect(dialog.getByLabel('金额', { exact: true })).toHaveCSS('padding-left', '40px')
+      await expect(dialog.getByLabel('金额', { exact: true })).toHaveCSS('padding-left', /^41\.(?:6(?:0+)?|599\d+)px$/)
       await expect(dialog.getByLabel('账户', { exact: true })).toHaveValue('visual-account')
       await expect(dialog.getByRole('button', { name: '选择餐饮分类', exact: true }).locator('svg')).toHaveCount(1)
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)

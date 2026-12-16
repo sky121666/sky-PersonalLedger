@@ -7,7 +7,7 @@ import { createHomeReadModels, getReminderReadModel } from './readModels'
 const files = [
   'src/app/workspace/home/WidgetFrame.vue',
   'src/app/workspace/home/HomeWidget.vue',
-  ...['NetAssets','MonthlyFlow','Budget','Reminder','Accounts','Transactions','Account','Calendar','Lending','Family','AI'].map(name => `src/app/workspace/home/widgets/${name}Widget.vue`),
+  ...['NetAssets','MonthlyFlow','Spending','Budget','Reminder','Accounts','Transactions','Account','Calendar','Lending','Family','AI','Inventory'].map(name => `src/app/workspace/home/widgets/${name}Widget.vue`),
 ]
 const accounts: AccountListResponse = {
   list: [{ id: 'cash', name: '现金', type: 'cash', icon: 'wallet', color: '#007AFF', initial_balance: 0, current_balance: 300, total_paid: 0, is_archived: false, sort_order: 0 }],
@@ -19,7 +19,7 @@ describe('all approved widget renderers', () => {
   it('has a component for every catalog kind and all are wired through HomeWidget', () => {
     for (const file of files) expect(readFileSync(file, 'utf8').length).toBeGreaterThan(0)
     const dispatcher = readFileSync('src/app/workspace/home/HomeWidget.vue', 'utf8')
-    for (const kind of ['netAssets','monthlyFlow','budget','reminders','transactions','accounts','account','calendar','lending','family','ai']) expect(dispatcher).toContain(`'${kind}'`)
+    for (const kind of ['netAssets','monthlyFlow','spending','budget','reminders','transactions','accounts','account','calendar','lending','family','ai','inventory']) expect(dispatcher).toContain(`'${kind}'`)
   })
 
   it('does not expose fabricated reminder amounts and uses neutral transfer presentation', () => {

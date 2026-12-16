@@ -148,3 +148,20 @@ for (const [width, theme] of [[390, 'dark'], [1440, 'light']] as const) {
     })
   }
 }
+
+test('支出峰值只查当天支出，返回保留收入分类和峰值焦点', async ({ page }) => {
+  const fixture = await setup(page, 390, 'light')
+  await page.goto('/#/statistics?month=2026-09&type=income')
+  const peak = page.getByRole('link', { name: '查看9月10日支出明细', exact: true })
+  await peak.focus()
+  await peak.press('Enter')
+  await expect(page).toHaveURL(/transactions\?/)
+  const params = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  expect(Object.fromEntries(params)).toMatchObject({
+    start_date: '2026-09-10', end_date: '2026-09-10', type: 'expense', from_type: 'income',
+  })
+  await page.getByRole('button', { name: '返回统计', exact: true }).click()
+  await expect(peak).toBeFocused()
+  await expect(page.getByRole('group', { name: '分类类型' }).getByRole('button', { name: '收入' })).toHaveAttribute('aria-pressed', 'true')
+  expect(fixture.errors).toEqual([])
+})

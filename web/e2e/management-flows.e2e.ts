@@ -410,7 +410,7 @@ for (const width of [390, 1440]) {
       await page.getByRole('button', { name: '生成预览', exact: true }).click()
       await expect(page.getByText('可导入', { exact: true })).toBeVisible()
       await page.getByRole('button', { name: '确认导入 1 条', exact: true }).click()
-      await expect(page.getByText('已导入 1 条。撤销会移除本批导入的全部记录，不能只撤销其中几条。', { exact: true })).toBeVisible()
+      await expect(page.getByText('已导入 1 条。整批撤销会移除这些记录。修改交易后将无法整批撤销。', { exact: true })).toBeVisible()
       expect((await call(`/accounts/${account.id}`)).current_balance).toBe(487.5)
       await page.getByRole('button', { name: '撤销本次导入', exact: true }).click()
       await expect(page.getByText('已撤销 1 条，本次导入未再影响账本。', { exact: true })).toBeVisible()

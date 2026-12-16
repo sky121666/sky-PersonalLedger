@@ -14,6 +14,7 @@ const publicModulePath = /^modules\/[^/]+(?:\/index(?:\.ts)?)?$/
 const applicationDirectory = /^(app|router)\//
 const routePagePath = /^modules\/([^/]+\/pages\/.+|transactions\/(Transactions|Templates)Page)\.vue$/
 const nativeNetworkNames = new Set(['fetch', 'XMLHttpRequest', 'WebSocket', 'EventSource'])
+const storageNames = new Set(['localStorage', 'sessionStorage', 'indexedDB'])
 const browserGlobalNames = new Set(['window', 'globalThis', 'self'])
 const iconResourcePath = /^design-system\/icons\/(iconLibrary|iconImages)\.ts$/
 
@@ -47,6 +48,7 @@ const dependencyBoundaries = {
       composition: '业务模块不可依赖 app、Router 或旧页面与组件；跨业务装配由应用层负责。',
       public: '共享代码与跨模块协作必须通过模块公开入口；仅 app/router 可直接懒加载模块路由页。',
       ui: '公共 UI 只接收属性和事件，不读取业务、路由、会话或服务端状态。',
+      storage: '页面请通过所属模块的草稿、写入或偏好接口访问本地存储。',
       network: '公共 UI 不可直接使用原生网络 API；仅现有图标适配器允许固定 Iconify 源的无凭据 GET 资源请求。',
     },
   },
@@ -54,6 +56,7 @@ const dependencyBoundaries = {
     const filename = context.filename
     const source = sourcePath(filename)
     const sourceModule = /^modules\/([^/]+)\//.exec(source)?.[1]
+    const coreView = ['accounts', 'budgets', 'classification', 'transactions'].includes(sourceModule) && source.endsWith('.vue')
     const publicUI = source.startsWith('design-system/')
     function check(node, dynamic = false) {
       const specifier = literalValue(node)
@@ -97,12 +100,19 @@ const dependencyBoundaries = {
     function checkNetwork(node, name) {
       if (name !== 'fetch' || !anonymousIconFetch(node)) context.report({ node, messageId: 'network' })
     }
+    function trackedGlobal(name) {
+      return (coreView && storageNames.has(name)) || (publicUI && nativeNetworkNames.has(name))
+    }
+    function checkGlobal(node, name) {
+      if (coreView && storageNames.has(name)) context.report({ node, messageId: 'storage' })
+      if (publicUI && nativeNetworkNames.has(name)) checkNetwork(node, name)
+    }
     function checkDestructuring(pattern, target) {
-      if (!publicUI || pattern?.type !== 'ObjectPattern' || !target || !browserGlobal(target)) return
+      if (!(publicUI || coreView) || pattern?.type !== 'ObjectPattern' || !target || !browserGlobal(target)) return
       for (const property of pattern.properties) {
         if (property.type !== 'Property') continue
         const name = property.computed ? literalValue(property.key) : property.key.name ?? literalValue(property.key)
-        if (nativeNetworkNames.has(name)) checkNetwork(property, name)
+        checkGlobal(property, name)
       }
     }
     return {
@@ -115,11 +125,11 @@ const dependencyBoundaries = {
         if (node.callee.type === 'Identifier' && node.callee.name === 'require') check(node.arguments[0])
       },
       Identifier(node) {
-        if (publicUI && nativeNetworkNames.has(node.name) && globalReference(node)) checkNetwork(node, node.name)
+        if (trackedGlobal(node.name) && globalReference(node)) checkGlobal(node, node.name)
       },
       MemberExpression(node) {
-        if (!publicUI || !nativeNetworkNames.has(memberName(node)) || !browserGlobal(node.object)) return
-        checkNetwork(node, memberName(node))
+        const name = memberName(node)
+        if (trackedGlobal(name) && browserGlobal(node.object)) checkGlobal(node, name)
       },
       VariableDeclarator: node => checkDestructuring(node.id, node.init),
       AssignmentExpression: node => checkDestructuring(node.left, node.right),

@@ -1,4 +1,6 @@
 import { computed, ref } from 'vue'
+import type { HomePreset } from '@/contracts/generated/model'
+import { homePresetLayout, isHomePreset } from './home/presets'
 import { defineStore } from 'pinia'
 import { authApi } from '@/platform/session/api'
 import { useAuthStore } from '@/stores/auth'
@@ -84,9 +86,16 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
   const navigationIssue = ref<'invalid' | 'unsupported' | 'unavailable' | null>(null)
   const viewport = ref<ViewportKind>('desktop')
   const ownerRequest = ref(0)
+  const homePreset = ref<HomePreset | null>(null)
+  const savingPreset = ref(false)
+  const overriddenRevision = ref<string | null>(null)
+  const usesCustomHome = computed(() => homeRevision.value !== null &&
+    (!homePreset.value || overriddenRevision.value !== homeRevision.value))
+  const activeHome = computed(() => usesCustomHome.value && committed.value
+    ? committed.value : homePresetLayout(homePreset.value ?? 'overview'))
   const editing = computed(() => draft.value !== null)
   const dirty = computed(() => editing.value)
-  const home = computed<HomeLayout>(() => draft.value ?? committed.value ?? defaultLayout())
+  const home = computed<HomeLayout>(() => draft.value ?? activeHome.value)
 
   function attachStorage(value: PreferenceStorage) { storage.value = value }
   function setViewport(value: ViewportKind) { viewport.value = value }
@@ -97,6 +106,9 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
     scope.value = null
     ready.value = false
     committed.value = null
+    homePreset.value = null
+    savingPreset.value = false
+    overriddenRevision.value = null
     draft.value = null
     homeEditOrigin.value = null
     undoStack.value = []
@@ -125,6 +137,13 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
     const nextScope: PreferenceScope = { apiBase: '/api/v1', userId: profile.id }
     const homeRead = readPreferences(targetStorage, nextScope, 'home')
     const navRead = readPreferences(targetStorage, nextScope, 'navigation')
+    homePreset.value = isHomePreset(profile.home_preset) ? profile.home_preset : null
+    savingPreset.value = false
+    overriddenRevision.value = null
+    if (homePreset.value && homeRead.status === 'valid') {
+      try { overriddenRevision.value = targetStorage.getItem(accountLayoutKey(nextScope)) }
+      catch { /* Keep the custom layout if storage becomes unavailable. */ }
+    }
     owner.value = profile.id
     scope.value = nextScope
     committed.value = homeRead.status === 'valid' ? cloneHomeLayout(homeRead.envelope.value) : defaultLayout()
@@ -137,9 +156,50 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
     return true
   }
 
+  // Opting into the account preset temporarily hides only this revision of
+  // the local layout. A later manual edit automatically takes precedence.
+  function accountLayoutKey(target: PreferenceScope) {
+    return createPreferenceKey(target, 'home') + ':use-account'
+  }
+
+  async function chooseHomePreset(
+    preset: HomePreset,
+    save: (preset: HomePreset) => Promise<{ id: number; home_preset?: HomePreset }>,
+  ) {
+    if (!ready.value || !scope.value || !homePreset.value || !isHomePreset(preset) || savingPreset.value || editing.value) return 'busy'
+    const request = ownerRequest.value
+    const generation = useAuthStore().sessionGeneration
+    const target = scope.value
+    const revision = homeRevision.value
+    const current = () => request === ownerRequest.value && generation === useAuthStore().sessionGeneration
+    savingPreset.value = true
+    try {
+      const result = await save(preset)
+      if (!current()) return 'stale'
+      if (result.id !== target.userId || result.home_preset !== preset) return 'failed'
+      homePreset.value = preset
+      if (editing.value || revision !== homeRevision.value) return 'custom'
+      if (revision) {
+        try { (storage.value ?? localStorage).setItem(accountLayoutKey(target), revision) }
+        catch { return 'custom' }
+        overriddenRevision.value = revision
+      }
+      return 'saved'
+    } catch { return current() ? 'failed' : 'stale' }
+    finally { if (request === ownerRequest.value) savingPreset.value = false }
+  }
+
+  function useCustomHome() {
+    if (!scope.value || savingPreset.value || editing.value || !homeRevision.value) return false
+    try { (storage.value ?? localStorage).removeItem(accountLayoutKey(scope.value)) }
+    catch { return false }
+    overriddenRevision.value = null
+    return true
+  }
+
   function beginEdit() {
     if (!ready.value) throw new Error('owner not resolved')
-    draft.value = cloneWidgets(committed.value ?? defaultLayout())
+    draft.value = cloneWidgets(activeHome.value)
     homeEditOrigin.value = null
     undoStack.value = []; recoveryUndoStack.value = []; recoverHomeOnCommit.value = false
     clearDisplayMemory()
@@ -227,7 +287,7 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
     if (read.status !== 'valid' && read.status !== 'missing') return false
     committed.value = read.status === 'valid' ? cloneHomeLayout(read.envelope.value) : defaultLayout()
     homeRevision.value = read.status === 'valid' ? read.envelope.revision : null
-    draft.value = cloneHomeLayout(committed.value); undoStack.value = []; recoveryUndoStack.value = []; recoverHomeOnCommit.value = false; homeIssue.value = null
+    draft.value = cloneHomeLayout(activeHome.value); undoStack.value = []; recoveryUndoStack.value = []; recoverHomeOnCommit.value = false; homeIssue.value = null
     clearDisplayMemory()
     return true
   }
@@ -343,7 +403,7 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
         if (recover && current.status === 'invalid' && targetStorage.getItem(key) !== original) return { status: 'conflict' }
         const revisionMatches = current.status === 'missing' ? expectedRevision === null
           : current.status === 'valid' && current.envelope.revision === expectedRevision
-        if (!recover && revisionMatches && originalValue === JSON.stringify(committed.value ?? defaultLayout())) {
+        if (!recover && revisionMatches && originalValue === JSON.stringify(activeHome.value)) {
           cancelEdit()
           return { status: 'saved' }
         }
@@ -385,6 +445,7 @@ export const useWorkspacePreferencesStore = defineStore('workspacePreferences', 
   return {
     storage, owner, scope, ready, committed, draft, homeEditOrigin, undoStack, displayMemory, homeRevision, homeIssue, navigationRevision,
     navigation, navigationIssue, viewport, editing, dirty, home,
+    homePreset, usesCustomHome, savingPreset, chooseHomePreset, useCustomHome,
     attachStorage, setViewport, resolveOwner, invalidateOwner, beginEdit, setHomeEditOrigin, cancelEdit, undoEdit, replaceDraft,
     addWidget, configureAccount, reloadHome, removeWidget, moveWidget, resizeWidget, restoreDefault,
     setPinned, setNavigationMode, reloadNavigation, restoreNavigationDefaults, commitEdit, handleStorage,

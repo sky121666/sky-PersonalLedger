@@ -4,8 +4,8 @@
   "description": "简单、安全、优雅的个人记账助手",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#007AFF",
+  "background_color": "#f5f5f0",
+  "theme_color": "#146258",
   "orientation": "portrait-primary",
   "icons": [
     {

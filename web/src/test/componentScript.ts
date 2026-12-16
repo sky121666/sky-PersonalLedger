@@ -68,7 +68,10 @@ export function componentScript(file: string, exposed: string[], mocks: Record<s
       }
       return localRequire(name)
     }
-    const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
+    // The CommonJS fixture has no Vite transform. Mirror the active build
+    // flag so production-only browser code uses the same guard as Vitest.
+    const transformed = source.replace(/\bimport\.meta\.env\.PROD\b/g, String(import.meta.env.PROD))
+    const compiled = ts.transpileModule(transformed, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText
     runInNewContext(compiled, { require, module, exports: module.exports, console, setTimeout, clearTimeout, Date, crypto: globalThis.crypto, document: { activeElement: null }, HTMLElement: class {}, defineProps: () => reactiveProps, defineEmits: () => (...args: unknown[]) => emitted.push(args), defineExpose: () => {}, ...globals })
     return module.exports
   }

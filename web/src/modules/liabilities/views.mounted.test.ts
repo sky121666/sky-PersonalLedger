@@ -68,6 +68,9 @@ async function host(component: typeof DebtManagementView | typeof DebtView | typ
     { path: '/accounts', component: { render: () => null } },
   ] })
   await router.push(path)
+  // Vue Router 5.7 persists an empty scroll map on initial navigation.
+  expect(sessionStorage.getItem('vue-router:scroll')).toBe('{}')
+  sessionStorage.removeItem('vue-router:scroll')
   const wrapper = mount(defineComponent({ setup: () => () => h(DesignSystemProvider, null, {
     default: () => h(component, component === ReminderView ? { active: true, embedded: true } : component === DebtView ? { active: true } : {}),
   }) }), {

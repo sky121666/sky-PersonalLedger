@@ -27,6 +27,8 @@ import { accountSummaryTotals } from '../accountSummary'
 const router = useRouter()
 const route = useRoute()
 import { toast } from '@/composables/useToast'
+import AccountAdjustmentDialog from '../components/AccountAdjustmentDialog.vue'
+import { canAdjust } from '../accountAdjustment'
 import AccountCard from '../components/AccountCard.vue'
 import AccountOverview from '../components/AccountOverview.vue'
 import { NetWorthPanel } from '@/modules/net-worth'
@@ -308,9 +310,12 @@ async function toggleArchive(account: Account) {
   }
 }
 
+const adjusting = ref<Account | null>(null)
+watch(queryIdentity, () => { adjusting.value = null }, { flush: 'sync' })
 function accountActions(account: Account) {
   return [
     { id: 'edit', label: '编辑', icon: Pen },
+    ...(canAdjust(account) ? [{ id: 'adjust', label: '余额校准', icon: Wallet }] : []),
     { id: 'archive', label: account.is_archived ? '恢复' : '归档', icon: account.is_archived ? ArchiveRestore : Archive },
     { id: 'delete', label: '删除', icon: Trash2, danger: true },
   ]
@@ -322,6 +327,9 @@ function onAccountAction(action: string, account: Account) {
   if (action === 'edit') {
     dialogTrigger.value = trigger
     openEdit(account)
+  } else if (action === 'adjust' && canAdjust(account)) {
+    dialogTrigger.value = trigger
+    adjusting.value = account
   } else if (action === 'archive') {
     void toggleArchive(account)
   } else if (action === 'delete') {
@@ -334,6 +342,13 @@ const displayAccounts = computed(() => showArchived.value ? archivedAccounts.val
 const selectedAccount = computed(() => displayAccounts.value.find(a => a.id === route.query.account_id) || displayAccounts.value[0])
 const selectedId = computed(() => selectedAccount.value?.id ?? null)
 const selectedBalance = computed(() => balancePresentation(selectedAccount.value?.current_balance ?? 0, selectedAccount.value?.type))
+const creditExcess = computed(() => {
+  const account = selectedAccount.value
+  if (account?.type !== 'credit' || account.credit_limit == null) return null
+  const limit = Math.round(account.credit_limit * 100)
+  const balance = Math.round(account.current_balance * 100)
+  return limit > 0 && balance > limit ? (balance - limit) / 100 : null
+})
 const { logs, loading: logsLoading, loaded: logsLoaded, failed: logsFailed, failedPage, total: logsTotal, hasMore, reload: reloadLogs, retry: retryLogs, more: moreLogs } = useAccountLogs(selectedId)
 const pickerOpen = ref(false)
 const pickerTrigger = ref<HTMLElement | null>(null)
@@ -408,7 +423,7 @@ function openPicker(event: Event) {
       <p v-else-if="loading" role="status" class="wallet-load-status">
         {{ awaitingIdentity ? '正在确认当前用户，确认后加载账户…' : hasLoaded ? '账户更新中，以下暂时保留已加载的余额…' : '账户加载中…' }}
       </p>
-      <AccountOverview v-if="hasLoaded" :net-assets="netAssets" :total-assets="totalAssets"
+      <AccountOverview v-if="hasLoaded" :net-assets="netAssets" :reported-net="accountsQuery.data.value?.net_assets" :total-assets="totalAssets"
         :total-liabilities="totalLiabilities" :has-archived="archivedAccounts.length > 0" />
       <div v-if="debtCapabilityError" role="status" :class="warningClass">{{ debtCapabilityError }} <button type="button" class="mt-2" :class="uiFinanceButton" aria-label="重试确认多分期能力" :disabled="debtCapabilityQuery.isFetching.value" :aria-busy="debtCapabilityQuery.isFetching.value" @click="loadDebtCapability">{{ debtCapabilityQuery.isFetching.value ? '正在确认…' : '重试' }}</button></div>
       <div class="wallet-workspace">
@@ -423,6 +438,7 @@ function openPicker(event: Event) {
                 <RouterLink :to="{ path: '/reminders', query: { account_id: selectedAccount.id } }" :aria-label="`管理负债 ${selectedAccount.name}`">管理负债<ChevronRight :size="14" aria-hidden="true" /></RouterLink>
               </template>
             </AccountCard>
+            <p v-if="creditExcess" role="status" class="wallet-excess finance-notice is-warning">欠款超出信用额度 ¥{{ formatMoney(creditExcess) }}</p>
             <div class="wallet-account-links">
               <span v-if="selectedAccount.is_archived">已归档</span>
             </div>
@@ -462,6 +478,8 @@ function openPicker(event: Event) {
       </div>
       <NetWorthPanel v-if="hasLoaded" />
     </div>
+    <AccountAdjustmentDialog v-if="adjusting" :account="adjusting" :trigger="dialogTrigger"
+      @close="adjusting = null" @saved="adjusting = null; toast.success('余额校准已确认')" />
     <AppDialog v-if="pickerOpen" title="切换账户" sheet initial-focus="[aria-pressed=true]" :return-focus="pickerTrigger" :fallback-focus="pageHeading" @close="pickerOpen = false">
       <AccountChoices class="account-switcher" :accounts="displayAccounts" :selected-id="selectedAccount?.id" searchable reveal-selected :transition-id="accountSourceId ?? undefined" @select="selectAccount" />
     </AppDialog>
@@ -540,6 +558,7 @@ function openPicker(event: Event) {
 
 <style src="../components/account-dialogs.css"></style>
 <style scoped>
+.wallet-excess { padding:10px 12px; overflow-wrap:anywhere; font-size:13px; font-variant-numeric:tabular-nums; }
 /* B: one account scope, adapted to the available pane rather than device names. */
 .accounts-page :deep(.finance-title-line) { display:flex; align-items:baseline; gap:10px; }
 .accounts-page :deep(.finance-context) { margin:0; font-size:12px; }

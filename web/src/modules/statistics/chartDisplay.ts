@@ -5,7 +5,8 @@ import type { CategoryStatItem, TrendItem } from './api'
 // uncategorized filter. Combine only those presentation rows, never stored data.
 export function mergeUncategorizedStats(items: CategoryStatItem[], total: number): CategoryStatItem[] {
   const unclassified = items.filter(item => !item.category_id)
-  if (unclassified.length < 2) return items
+  if (!unclassified.length) return items
+  if (unclassified.length === 1) return items.map(item => item.category_id == null ? { ...item, category_id: '' } : item)
   const amount = unclassified.reduce((cents, item) => cents + Math.round(item.amount * 100), 0) / 100
   const merged = { ...unclassified[0]!, category_id: '', amount,
     count: unclassified.reduce((count, item) => count + item.count, 0),
@@ -33,6 +34,33 @@ export function calendarTrend(records: TrendItem[], selectedMonth: string, today
     const date = month.date(index + 1).format('YYYY-MM-DD')
     return recorded.get(date) ?? { date, income: 0, expense: 0, balance: 0 }
   })
+}
+
+// One day-count cutoff is applied to both months. A past month is complete,
+// while the current calendar month is only read through today. The cutoff is
+// then capped at the previous month's length so both sides refer to the same
+// real day (March 31 compares through February 28, not a non-existent 31st).
+export function samePeriodCutoff(selectedMonth: string, today: string, previousMonth?: string): number {
+  const current = dayjs(today)
+  const selected = dayjs(selectedMonth)
+  const selectedCutoff = selectedMonth === current.format('YYYY-MM')
+    ? current.date()
+    : selected.daysInMonth()
+  return previousMonth ? Math.min(selectedCutoff, dayjs(previousMonth).daysInMonth()) : selectedCutoff
+}
+
+// Sum in integer cents so yuan floats such as 0.1 + 0.2 stay exact. Rows from
+// another month, malformed days and non-finite amounts carry no cash flow here
+// and must never be reported as part of the comparison.
+export function expenseThroughDay(items: TrendItem[], cutoffDay: number, month?: string): number {
+  const cents = items.reduce((total, item) => {
+    const day = Number(item.date.slice(-2))
+    if (!Number.isInteger(day) || day < 1 || day > cutoffDay) return total
+    if (month && item.date.slice(0, 7) !== month) return total
+    if (!Number.isFinite(item.expense)) return total
+    return total + Math.round(item.expense * 100)
+  }, 0)
+  return cents / 100
 }
 
 export function categoryGradient(items: Pick<CategoryStatItem, 'color' | 'percentage'>[]) {

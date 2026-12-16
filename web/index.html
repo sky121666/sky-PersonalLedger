@@ -13,9 +13,18 @@
         } else {
           const parsed = JSON.parse(raw)
           const record = value => typeof value === 'object' && value !== null && !Array.isArray(value)
+          // 首帧只画基底。自选色在应用挂载前由主题仓库解析。
+          const validColors = value => {
+            const keys = Object.keys(value).sort().join(',')
+            if (keys === 'mode,themeId') return true
+            const c = value.custom
+            return keys === 'custom,mode,themeId' && record(c) && Object.keys(c).length === 6 &&
+              c.version === 1 && typeof c.enabled === 'boolean' &&
+              ['primary', 'card', 'income', 'expense'].every(k => typeof c[k] === 'string' && /^#[0-9a-f]{6}$/i.test(c[k]))
+          }
           if (record(parsed) && parsed.version === 1 && Object.keys(parsed).sort().join(',') === 'revision,value,version' &&
             typeof parsed.revision === 'string' && parsed.revision.trim() && record(parsed.value) &&
-            Object.keys(parsed.value).sort().join(',') === 'mode,themeId' && typeof parsed.value.themeId === 'string' &&
+            validColors(parsed.value) && typeof parsed.value.themeId === 'string' &&
             parsed.value.themeId.trim() && typeof parsed.value.mode === 'string' && ['light', 'dark', 'system'].includes(parsed.value.mode)) {
             mode = parsed.value.mode
             if (['classic', 'pearl-lilac', 'mist-blue', 'smoky-rose'].includes(parsed.value.themeId)) themeId = parsed.value.themeId
@@ -33,7 +42,7 @@
     <style>html{background:var(--ledger-canvas);color:var(--ledger-text)}</style>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#007AFF" />
+    <meta name="theme-color" content="#f5f5f0" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -43,6 +52,11 @@
     <title>个人记账</title>
   </head>
   <body>
+    <script>
+      // Run after the extracted stylesheet, even if the app bundle is still loading.
+      const initialCanvas = getComputedStyle(document.documentElement).getPropertyValue('--ledger-canvas').trim()
+      if (initialCanvas) document.querySelector('meta[name="theme-color"]').content = initialCanvas
+    </script>
     <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

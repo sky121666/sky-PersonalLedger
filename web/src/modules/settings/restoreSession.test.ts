@@ -31,7 +31,17 @@ describe('restore operation lifecycle', () => {
     expect(reopened.result.value?.state).toBe('completed')
     expect(reopened.result.value?.warnings).toEqual(['legacy warning'])
     expect(await reopened.acknowledge()).toBe(true)
-    expect(f.values.size).toBe(0)
+    expect([...f.values.keys()]).toEqual(['personal-ledger:restoration:v1:api%3Auser-a'])
+    expect(JSON.parse([...f.values.values()][0]!).result).toEqual({ operation_id: id, state: 'completed' })
+  })
+  it('never releases the pending fence if persisting the completed ledger identity fails', async () => {
+    const f = fixture()
+    f.transport.send.mockImplementation(async (_file, id) => ({ operation_id: id, state: 'completed' }))
+    await f.session.start(f.file)
+    f.storage.setItem = () => { throw Error('quota') }
+    expect(await f.session.acknowledge()).toBe(false)
+    expect(f.values.has('personal-ledger:restore:v1:api%3Auser-a')).toBe(true)
+    expect(f.session.canStart.value).toBe(false)
   })
   it('blocks double submission while the first write is active', async () => {
     const f = fixture(); const response = deferred()

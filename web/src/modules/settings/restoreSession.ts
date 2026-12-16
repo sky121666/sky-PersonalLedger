@@ -6,24 +6,41 @@ import { publishLedgerRestoration } from '@/platform/session/restoration'
 import { BackupArchiveVersion } from '@/contracts/generated/model'
 
 export type { RestoreResult } from '@/platform/http/restoreResult'
-interface PendingRestore { id: string; filename: string; notCommitted?: RestoreResult }
+interface PendingRestore { id: string; filename: string; notCommitted?: RestoreResult; cancelAttempt?: string }
 interface RestoreTransport {
   send(file: File, id: string): Promise<RestoreResult>
   check(id: string): Promise<RestoreResult>
+  cancel?(id: string): Promise<RestoreResult>
+}
+
+const restoreKey = (owner: string) => `personal-ledger:restore:v1:${encodeURIComponent(owner)}`
+
+// The settings row only needs an indicator. Do not surface filenames or
+// interpret an uncertain or unreadable operation as a failed restore.
+export function restoreIndicator(owner: string) {
+  try {
+    return localStorage.getItem(restoreKey(owner)) === null ? '' : '待核对'
+  } catch {
+    return '存储不可用'
+  }
 }
 
 export function createRestoreSession(storage: Storage, owner: string, transport: RestoreTransport, lock: RestoreLock = withRestoreLock) {
-  const key = `personal-ledger:restore:v1:${encodeURIComponent(owner)}`
+  const key = restoreKey(owner)
   const pending = ref<PendingRestore | null>(null)
   const result = ref<RestoreResult | null>(null)
   const busy = ref(false)
   const error = ref('')
   const blocked = ref(false)
   const active = ref(true)
+  const verifiedUnknown = ref(false)
+  const canCancel = computed(() => active.value && !busy.value && !blocked.value && !!transport.cancel &&
+    verifiedUnknown.value && result.value?.state === 'unknown' && result.value.operation_id === pending.value?.id)
+  function requireFreshCheck() { verifiedUnknown.value = false }
   function invalidate() { active.value = false }
   function read() {
     const raw = storage.getItem(key)
-    if (!raw) return null
+    if (raw === null) return null
     const item = JSON.parse(raw)
     if (!/^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/.test(item?.id) || typeof item.filename !== 'string' ||
       ('version' in item && item.version !== 1)) throw Error('无法读取上次恢复记录，请保留浏览器数据并核对账本，暂不能开始新的恢复。')
@@ -31,14 +48,23 @@ export function createRestoreSession(storage: Storage, owner: string, transport:
   }
   function load() {
     if (!active.value) return
-    try { pending.value = read(); blocked.value = false; error.value = '' }
+    verifiedUnknown.value = false
+    try {
+      pending.value = read()
+      if (pending.value?.id !== result.value?.operation_id) result.value = null
+      blocked.value = false; error.value = ''
+    }
     catch { blocked.value = true; error.value = '无法读取上次恢复记录，暂不能开始新的恢复。请恢复浏览器存储后重试。' }
   }
   function accept(value: RestoreResult, id: string) {
     const checked = readRestoreResult(value, id)
     if (!checked) throw Error('恢复结果无效，请继续核对，勿重复提交。')
-    if (active.value) result.value = checked
-    publishLedgerRestoration(owner, checked)
+    if (active.value && pending.value?.id === id) {
+      result.value = checked
+      verifiedUnknown.value = checked.state === 'unknown'
+    }
+    // A late response must never advance or rewind a newer restore.
+    if (read()?.id === id) publishLedgerRestoration(owner, checked)
   }
   async function check() {
     if (busy.value || !active.value) return
@@ -47,17 +73,66 @@ export function createRestoreSession(storage: Storage, owner: string, transport:
     const known = readRestoreResult(pending.value.notCommitted, pending.value.id)
     if (known?.state === 'not_committed') { result.value = known; return }
     busy.value = true
-    try { accept(await transport.check(pending.value.id), pending.value.id) }
+    const id = pending.value.id
+    try { accept(await transport.check(id), id) }
     catch { error.value = '暂时无法核对恢复结果。请稍后再试，勿重复恢复。' }
     finally { busy.value = false }
   }
+  async function cancel(id: string, stillCurrent: () => boolean) {
+    if (!canCancel.value || !transport.cancel || pending.value?.id !== id || !stillCurrent()) return
+    const previous = pending.value.cancelAttempt
+    busy.value = true
+    verifiedUnknown.value = false
+    error.value = ''
+    try {
+      // Consume this status check across tabs. A failed request needs a fresh
+      // check and confirmation, even if the tab closes during the request.
+      const attempt = createIdempotencyKey()
+      const claimed = await lock(key, () => {
+        if (!active.value || !stillCurrent()) return false
+        const current = read()
+        if (current?.id !== id || current.notCommitted || current.cancelAttempt !== previous) return false
+        storage.setItem(key, JSON.stringify({ ...current, cancelAttempt: attempt }))
+        return true
+      })
+      if (!active.value || !stillCurrent()) return
+      function ownsAttempt() {
+        if (!active.value || !stillCurrent()) return false
+        const current = read()
+        if (claimed && current?.id === id && current.cancelAttempt === attempt && !current.notCommitted) return true
+        load()
+        error.value = '恢复记录已变化，请重新核对。'
+        return false
+      }
+      if (!ownsAttempt()) return
+      const outcome = await transport.cancel(id)
+      if (!ownsAttempt()) return
+      accept(outcome, id)
+      if (outcome.state === 'unknown') error.value = '尚未确认终止，请稍后核对恢复结果。'
+    } catch {
+      if (active.value) error.value = '未能确认终止，请核对恢复结果。旧版服务可能不支持终止。'
+    } finally {
+      verifiedUnknown.value = false
+      busy.value = false
+    }
+  }
   async function acknowledge() {
-    if (busy.value || !active.value || !pending.value || !['completed', 'not_committed'].includes(result.value?.state || '')) return false
+    if (busy.value || !active.value || !pending.value || pending.value.id !== result.value?.operation_id || !['completed', 'not_committed'].includes(result.value?.state || '')) return false
     busy.value = true
     try {
       return await lock(key, () => {
         if (!active.value) return false
         if (read()?.id !== pending.value?.id) { load(); result.value = null; return false }
+        const final = result.value
+        if (!final || final.operation_id !== pending.value?.id || !['completed', 'not_committed'].includes(final.state)) return false
+        if (final.state === 'completed') {
+          // Do not drop the fence until the new ledger identity survives a
+          // reload, even when the best-effort cross-tab notice failed.
+          const noticeKey = 'personal-ledger:restoration:v1:' + encodeURIComponent(owner)
+          const notice = JSON.stringify({ owner, result: { operation_id: final.operation_id, state: final.state } })
+          storage.setItem(noticeKey, notice)
+          if (storage.getItem(noticeKey) !== notice) throw Error('未能保存账本恢复标识')
+        }
         storage.removeItem(key); pending.value = null; result.value = null; error.value = ''; return true
       })
     } catch { blocked.value = true; error.value = '恢复结果已确认，但本地记录无法清理。请恢复浏览器存储后重试。'; return false }
@@ -116,7 +191,7 @@ export function createRestoreSession(storage: Storage, owner: string, transport:
   }
   const canStart = computed(() => active.value && !busy.value && !blocked.value && !pending.value)
   load()
-  return { pending, result, busy, error, blocked, canStart, start, check, acknowledge, load, invalidate }
+  return { pending, result, busy, error, blocked, canStart, canCancel, requireFreshCheck, start, check, cancel, acknowledge, load, invalidate }
 }
 
 // This is a local compatibility notice, not a substitute for server validation.

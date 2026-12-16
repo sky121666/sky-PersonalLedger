@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, Check, Ellipsis, EllipsisVertical } from '@lucide/vue'
+import { ArrowDown, ArrowUp, Check, Ellipsis, EllipsisVertical, Plus } from '@lucide/vue'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import { navigationIcons } from './icons'
 import { useWorkspacePreferencesStore } from '../workspacePreferences'
@@ -109,7 +109,12 @@ async function save() {
   <AppDialog title="常用导航" :busy="saving" :return-focus="returnFocus" @close="emit('close')" @escape="keyboard">
     <div ref="panel" class="navigation-display">
       <div class="navigation-display-preview" role="group" :aria-label="`${surface}预览`">
-        <div class="navigation-preview-primary"><span v-for="item in visibleItems" :key="item.id">{{ item.label }}</span></div>
+        <div class="navigation-preview-primary">
+          <template v-for="(item, index) in visibleItems" :key="item.id">
+            <span>{{ item.label }}</span>
+            <Plus v-if="projection === 'mobile' && index + 1 === Math.ceil(visibleItems.length / 2)" class="navigation-preview-add" :size="26" aria-label="记一笔" />
+          </template>
+        </div>
         <span class="navigation-display-more" :class="{ 'is-top': projection === 'top' }" title="更多功能" aria-hidden="true"><component :is="projection === 'mobile' ? EllipsisVertical : Ellipsis" :size="16" /></span>
       </div>
       <p class="navigation-display-note">{{ surface }}{{ capacity === Infinity ? '按所选顺序显示' : `最多显示 ${capacity} 个功能，其余已选功能保留在更多中` }}。</p>
@@ -154,6 +159,7 @@ async function save() {
 .navigation-display-more.is-top { margin-inline-start:auto; }
 .navigation-preview-primary { display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:5px; min-width:0; border-radius:14px; background:var(--fp-soft); }
 .navigation-preview-primary span { padding:8px; font-size:12px; border-radius:9px; color:var(--fp-ink); background:var(--fp-solid); }
+.navigation-preview-add { padding:4px; border-radius:9px; background:var(--ledger-action); color:var(--ledger-text-on-action); }
 .navigation-display-more { display:grid; place-items:center; flex:none; width:28px; color:var(--fp-secondary); }
 .navigation-display-note { font-size:12px; color:var(--fp-secondary); line-height:1.6; margin:10px 0 20px; }
 .navigation-display-warning { font-size:13px; padding:12px; border-radius:12px; background:var(--fp-soft); margin-bottom:16px; line-height:1.6; }

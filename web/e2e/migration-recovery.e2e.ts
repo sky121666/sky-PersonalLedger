@@ -19,7 +19,7 @@ for (const status of [404, 409]) test(`inventory preserves the original request 
     return route.fulfill(requests.length === 1
       ? { status: 401, json: { code: 40102, message: 'fixture expired' } }
       : { status: 201, json: { code: 0, data: {
-        id: 'new-item', ...pending.body, batches: [], version: 1, archived: false, created_at: '', updated_at: '',
+        id: 'new-item', ...pending.body, batches: [], version: 1, archived: false, barcode: '', need_restock: false, created_at: '', updated_at: '',
       } } })
   })
   await page.goto('/#/inventory')

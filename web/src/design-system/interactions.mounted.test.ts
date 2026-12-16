@@ -92,6 +92,37 @@ afterEach(async () => {
 })
 
 describe('公共弹窗的真实挂载契约', () => {
+  it('仅适配声明了键盘避让的弹窗，处理视口平移、缩放和卸载', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 350, offsetTop: 24, scale: 1 })
+    vi.stubGlobal('visualViewport', viewport)
+    try {
+      await host(`
+        <AppDialog v-if="open" title="录入" sheet @close="open = false">
+          <input data-fit-visual-viewport />
+        </AppDialog>`, () => ({ open: ref(true) }))
+      const layer = element('.finance-layer')
+      expect(layer.style.getPropertyValue('--dialog-bottom')).toBe((innerHeight - 374) + 'px')
+      viewport.offsetTop = 40
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(layer.style.getPropertyValue('--dialog-top')).toBe('40px')
+      viewport.height = 210
+      viewport.dispatchEvent(new Event('resize'))
+      expect(layer.classList.contains('is-compact')).toBe(true)
+      viewport.scale = 2
+      viewport.dispatchEvent(new Event('resize'))
+      expect(layer.classList.contains('fits-viewport')).toBe(false)
+      await key('Escape')
+      expect(layer.isConnected).toBe(false)
+      viewport.scale = 1
+      viewport.dispatchEvent(new Event('resize'))
+      viewport.dispatchEvent(new Event('scroll'))
+      expect(layer.classList.contains('fits-viewport')).toBe(false)
+      await dialogHost()
+      await click('#launch')
+      expect(element('.finance-layer').classList.contains('fits-viewport')).toBe(false)
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('现有 AppDialog 通过真实 UModal 执行公共弹窗交互', async () => {
     const wrapper = await dialogHost()
     await click('#launch')

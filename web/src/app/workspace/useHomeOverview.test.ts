@@ -13,6 +13,22 @@ beforeEach(() => { host = homeQueryHarness() })
 afterEach(() => host.dispose())
 
 describe('home public query subscriptions', () => {
+  it('subscribes to inventory only while the card is enabled', async () => {
+    const optional = reactive({ inventory: false, lending: false, family: false, ai: false, budgetDetails: false, accountIds: [] })
+    host.fixtures['/inventory'] = () => Promise.resolve({ items: [], categories: [] })
+    const model = host.overview({ optional: () => optional })
+    await model.load()
+    const requests = () => host.requests.filter(request => request.url === '/inventory')
+    expect(requests()).toHaveLength(0)
+    optional.inventory = true
+    await vi.waitFor(() => expect(model.inventory.value.phase).toBe('ready'))
+    expect(requests()).toHaveLength(1)
+    optional.inventory = false
+    await model.load()
+    expect(model.inventory.value.phase).toBe('idle')
+    expect(requests()).toHaveLength(1)
+  })
+
   it('keeps account selection and retry independent of a pending optional source', async () => {
     const pendingAI = deferred()
     host.fixtures['/ai/reports'] = () => pendingAI.promise
@@ -72,7 +88,7 @@ describe('home public query subscriptions', () => {
   })
 
   it('keeps the financial scope when optional cards are hidden', async () => {
-    const optional = reactive({ lending: false, family: false, ai: false, budgetDetails: false, accountIds: [] as string[] })
+    const optional = reactive({ inventory: false, lending: false, family: false, ai: false, budgetDetails: false, accountIds: [] as string[] })
     const model = host.overview({ optional: () => optional })
     await model.load()
     expect(model.accounts.value.data).toMatchObject({ net_assets: 1, total_assets: 1 })
@@ -92,7 +108,7 @@ describe('home public query subscriptions', () => {
     const month = ref('2026-10')
     const model = host.overview({
       currentMonth: month,
-      optional: () => ({ lending: false, family: true, ai: false, budgetDetails: true, accountIds: [] }),
+      optional: () => ({ inventory: false, lending: false, family: true, ai: false, budgetDetails: true, accountIds: [] }),
     })
     await model.load()
     month.value = '2026-11'
@@ -106,7 +122,7 @@ describe('home public query subscriptions', () => {
 
 describe('home optional source ownership', () => {
   it('keeps a pending family refresh when another optional widget is enabled', async () => {
-    const optional = reactive({ lending: false, family: true, ai: false, budgetDetails: false, accountIds: [] as string[] })
+    const optional = reactive({ inventory: false, lending: false, family: true, ai: false, budgetDetails: false, accountIds: [] as string[] })
     const model = host.overview({ optional: () => optional })
     await model.load()
     const family = deferred()
@@ -123,7 +139,7 @@ describe('home optional source ownership', () => {
   })
 
   it('loads optional budget details and deduplicates account queries', async () => {
-    const optional = reactive({ lending: false, family: false, ai: false, budgetDetails: false, accountIds: [] as string[] })
+    const optional = reactive({ inventory: false, lending: false, family: false, ai: false, budgetDetails: false, accountIds: [] as string[] })
     const model = host.overview({ optional: () => optional })
     await model.load()
     optional.budgetDetails = true

@@ -11,7 +11,7 @@ import { accountQueries } from '@/modules/accounts/index'
 const notificationPublicFields = new Set([
   'id', 'user_id', 'enabled', 'wecom_enabled', 'dingtalk_enabled', 'email_enabled',
   'smtp_host', 'smtp_port', 'smtp_user', 'smtp_from', 'email_to', 'webhook_enabled',
-  'notify_payment_due', 'notify_budget_alert', 'notify_lending_due', 'notify_login',
+  'notify_payment_due', 'notify_budget_alert', 'notify_lending_due', 'notify_inventory_expiry', 'notify_login',
   'notify_annual_report', 'advance_days', 'created_at', 'updated_at',
 ])
 

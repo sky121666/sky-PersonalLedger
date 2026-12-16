@@ -45,13 +45,44 @@ function escape(event: KeyboardEvent) {
   emit('escape', event)
   if (props.busy) event.preventDefault()
 }
+// Opt in from the body so unrelated sheets keep their existing layout.
+function fitVisualViewport(dialog: HTMLElement) {
+  const viewport = window.visualViewport
+  const layer = dialog.closest<HTMLElement>('.finance-layer')
+  if (!viewport || !layer || !dialog.querySelector('[data-fit-visual-viewport]')) return
+  const sync = () => {
+    // Preserve native panning at pinch zoom.
+    const fit = viewport.scale === 1 && viewport.height > 0
+      && (viewport.height < 480 || viewport.height < window.innerHeight - 1)
+    layer.classList.toggle('fits-viewport', fit)
+    if (!fit) return
+    layer.style.setProperty('--dialog-top', Math.max(0, viewport.offsetTop) + 'px')
+    layer.style.setProperty('--dialog-bottom', Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) + 'px')
+    layer.classList.toggle('is-short', viewport.height < 480)
+    layer.classList.toggle('is-compact', viewport.height < 260)
+    const active = document.activeElement
+    if (active instanceof HTMLElement && dialog.contains(active) && active.matches('input, textarea, select')) {
+      active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    }
+  }
+  sync()
+  viewport.addEventListener('resize', sync)
+  viewport.addEventListener('scroll', sync)
+  return () => {
+    viewport.removeEventListener('resize', sync)
+    viewport.removeEventListener('scroll', sync)
+  }
+}
+let stopViewport: (() => void) | undefined
 function focusOnOpen(event: Event) {
   event.preventDefault()
   const dialog = event.target as HTMLElement
+  stopViewport?.()
+  stopViewport = fitVisualViewport(dialog)
   const initial = props.initialFocus ? dialog.querySelector<HTMLElement>(props.initialFocus) : null
   const heading = dialog.querySelector<HTMLElement>('.finance-dialog-head h2')
   if (heading) heading.tabIndex = -1
-  ;(initial ?? heading)?.focus({ preventScroll: true })
+  ;(initial ?? heading)?.focus({ preventScroll: !initial || !stopViewport })
 }
 function focusOnClose(event: Event) {
   event.preventDefault()
@@ -108,7 +139,7 @@ function applyContinuityName() {
   if (panel) setContinuityName(panel, props.continuityName)
 }
 onMounted(() => { acquireInert(); applyContinuityName(); void nextTick(() => { acquireInert(); applyContinuityName() }) })
-onBeforeUnmount(() => { unmounted = true; releaseInert() })
+onBeforeUnmount(() => { unmounted = true; stopViewport?.(); releaseInert() })
 watch(() => props.continuityName, () => {
   void nextTick(applyContinuityName)
 }, { flush: 'post' })
@@ -137,6 +168,16 @@ watch(() => props.continuityName, () => {
 .finance-dialog-panel .finance-sheet-handle { position: absolute; top: 0; left: calc(50% - 17.5px); }
 .finance-layer[data-state="open"] { animation: finance-dialog-fade-in var(--ledger-motion-overlay-enter) var(--ledger-ease-standard); }
 .finance-layer[data-state="open"] > .finance-dialog-panel { animation: finance-dialog-panel-in var(--ledger-motion-overlay-enter) var(--ledger-ease-emphasized); }
+.finance-layer.is-sheet.fits-viewport {
+  padding-block: calc(var(--dialog-top) + 8px) var(--dialog-bottom);
+}
+.finance-layer.is-sheet.fits-viewport > .finance-dialog-panel { max-height: 100%; }
+.fits-viewport .finance-dialog-body { scroll-padding-block: 10px; }
+.fits-viewport.is-short .finance-dialog-head { padding-block: 8px; }
+.fits-viewport.is-short .finance-dialog-footer { gap: 6px; padding-block: 8px max(8px, env(safe-area-inset-bottom)); }
+.fits-viewport.is-short .finance-dialog-footer > [role="alert"] { max-height: 3lh; overflow-y: auto; }
+.fits-viewport.is-compact > .finance-dialog-panel { overflow-y: auto; overscroll-behavior: contain; }
+.fits-viewport.is-compact .finance-dialog-body { flex: none; overflow: visible; }
 @keyframes finance-dialog-fade-in {
   from { opacity: 0; }
   to { opacity: 1; }

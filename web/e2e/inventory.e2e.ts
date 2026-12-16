@@ -1,3 +1,4 @@
+import { changeWorkspaceScheme } from './fixtures/navigationDisplay'
 import { expect, test, type Page } from '@playwright/test'
 const password = process.env.LEDGER_WEB_E2E_PASSWORD || 'LedgerWebE2ePass123!'
 async function chooseCategory(page: Page, path: string) {
@@ -161,6 +162,7 @@ test('响应丢失后刷新恢复原请求，不重复创建物品或分类',asy
   await page.route('**/api/v1/inventory/items',async route=>{ const response=await route.fetch(); expect(response.ok()).toBeTruthy(); await route.abort('connectionreset') },{times:1})
   await page.getByRole('dialog',{name:'添加物品',exact:true}).getByRole('button',{name:'保存',exact:true}).click()
   await expect(page.getByLabel('物品名称',{exact:true})).toBeDisabled()
+  await expect(page.getByRole('dialog',{name:'添加物品',exact:true}).getByRole('button',{name:'确认上次保存',exact:true})).toBeVisible()
   page.on('dialog',dialog=>dialog.accept())
   await page.reload()
   await expect(page.getByRole('button',{name:'确认上次保存',exact:true})).toBeVisible()
@@ -198,7 +200,7 @@ test('药箱与到期清单分视图，深色手机和返回保护',async({page}
   await expect(page.getByRole('button',{name:`查看 ${name}`,exact:true})).toBeVisible()
   await page.getByRole('button',{name:'到期清单',exact:true}).click()
   await expect(page.getByRole('button',{name:`查看 ${name}`,exact:true})).toBeVisible()
-  await page.getByRole('button',{name:'切换到深色模式',exact:true}).click()
+  await changeWorkspaceScheme(page, 'dark')
   await fits(page); await page.screenshot({path:info.outputPath('expiry-dark-mobile.png'),fullPage:true})
   await page.getByRole('button',{name:'添加物品',exact:true}).click()
   await page.getByLabel('物品名称',{exact:true}).fill('返回不能丢失')

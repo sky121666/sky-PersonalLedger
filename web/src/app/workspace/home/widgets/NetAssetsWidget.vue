@@ -10,11 +10,11 @@ const emit = defineEmits<{ (e: 'navigate'): void }>()
 </script>
 <template>
   <WidgetFrame title="账户净值" :size="size" tone="assets" interactive @activate="emit('navigate')">
-    <template #badge><span class="asset-wallet" aria-hidden="true"><Wallet :size="24" /></span></template>
+    <template #icon><Wallet :size="18" aria-hidden="true" /></template>
     <p v-if="state.phase === 'error'" class="widget-error">{{ state.error }}</p>
     <p v-else-if="state.data" class="widget-hero">{{ state.data.displayNetAssets }}</p>
     <p v-else :class="uiWidgetMuted">尚未加载</p>
-    <p :class="uiWidgetMuted">账户余额范围 · 独立应收应付另行核对</p>
+    <details :class="uiWidgetMuted"><summary>净值范围</summary>账户余额范围 · 独立应收应付另行核对</details>
     <div v-if="state.phase !== 'error' && state.data" class="asset-totals">
       <div><span>总资产</span><strong>{{ state.data.displayAssets }}</strong></div>
       <div><span>总负债</span><strong class="asset-liabilities">{{ state.data.displayLiabilities }}</strong></div>

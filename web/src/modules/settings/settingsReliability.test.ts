@@ -31,7 +31,7 @@ function settings() {
     'openAutoBackupModal', 'saveAutoBackupSettings', 'autoBackupForm', 'copyToken', 'copyEntryUrl', 'manualCopyText',
     'openTransactionImport', 'handleTransactionImportFileSelect', 'transactionImportFile', 'transactionImportPreview',
     'previewTransactionImport', 'selectTransactionImport', 'validateTransactionImport', 'commitTransactionImport',
-    'rollbackTransactionImport', 'transactionImportLoading',
+    'rollbackTransactionImport', 'transactionImportLoading', 'reconciling', 'setTransactionImportPreview',
   ], {
     './api': { authApi },
     './profileApi': { profileApi: { get: authApi.getProfile, update: authApi.updateProfile } },
@@ -45,7 +45,7 @@ function settings() {
     '@/stores/auth': { useAuthStore: () => ({}) },
     '@/stores/theme': { useThemeStore: () => ({}) }, '@/composables/useToast': { toast },
     '../../../../package.json': { version: 'test' },
-  }, {}, { window: { location: { origin: 'https://ledger.test' } }, navigator: { clipboard } })
+  }, {}, { window: { location: { origin: 'https://ledger.test' }, addEventListener: vi.fn(), removeEventListener: vi.fn() }, navigator: { clipboard } })
   opened.push(view)
   return { ...view, authApi, notificationApi, systemApi, request, toast, clipboard, transactionImportApi }
 }
@@ -94,7 +94,7 @@ it.each(['preview', 'get', 'validate'] as const)('keeps a new file selected when
   expect(s.entry.transactionImportPreview.value).toBeNull()
   expect(s.entry.transactionImportLoading.value).toBe(true)
   expect(s.toast.success).not.toHaveBeenCalled()
-  second.resolve({ id: 'new', status: 'previewed', invalid_rows: 0 })
+  second.resolve({ id: 'new', status: 'previewed', format: 'json', invalid_rows: 0 })
   await newRequest
   expect(s.entry.transactionImportPreview.value.id).toBe('new')
   expect(s.entry.transactionImportLoading.value).toBe(false)
@@ -103,7 +103,7 @@ it.each(['preview', 'get', 'validate'] as const)('keeps a new file selected when
 it.each(['commit', 'rollback'] as const)('blocks file changes and duplicate writes during import %s', async method => {
   const s = settings()
   const writing = deferred()
-  const preview = { id: 'writing', status: method === 'commit' ? 'previewed' : 'committed', invalid_rows: 0, expires_at: new Date(Date.now() + 60_000).toISOString() }
+  const preview = { id: 'writing', status: method === 'commit' ? 'previewed' : 'committed', created_rows: method === 'rollback' ? 1 : 0, format: 'csv', invalid_rows: 0, valid_rows: 1, duplicate_rows: 0, expires_at: new Date(Date.now() + 60_000).toISOString() }
   s.entry.transactionImportPreview.value = preview
   s.transactionImportApi[method].mockReturnValue(writing.promise)
   const action = method === 'commit' ? s.entry.commitTransactionImport : s.entry.rollbackTransactionImport
@@ -124,7 +124,7 @@ it.each(['commit', 'rollback'] as const)('invalidates financial Query data after
   const other = ledgerQueryKey({ ...owner, userId: 99 }, 'budgets', 'month', { month: '2026-11' })
   s.queryClient.setQueryData(key, { total_spent: 50 })
   s.queryClient.setQueryData(other, { total_spent: 50 })
-  s.entry.transactionImportPreview.value = { id: 'fixture', status: method === 'commit' ? 'previewed' : 'committed', invalid_rows: 0, expires_at: new Date(Date.now() + 60_000).toISOString() }
+  s.entry.transactionImportPreview.value = { id: 'fixture', status: method === 'commit' ? 'previewed' : 'committed', created_rows: method === 'rollback' ? 1 : 0, format: 'csv', invalid_rows: 0, valid_rows: 1, duplicate_rows: 0, expires_at: new Date(Date.now() + 60_000).toISOString() }
   s.transactionImportApi[method].mockResolvedValue({ id: 'fixture', status: method === 'commit' ? 'committed' : 'rolled_back' })
   await s.entry[method === 'commit' ? 'commitTransactionImport' : 'rollbackTransactionImport']()
   expect(s.queryClient.getQueryState(key)?.isInvalidated).toBe(true)
@@ -229,4 +229,32 @@ describe('setup token lifecycle', () => {
     await view.entry.createAccessPassword()
     expect(token).toBe('')
   })
+})
+
+it('requires a fresh read after an unconfirmed import write', async () => {
+  const s = settings()
+  s.entry.transactionImportPreview.value = { id: 'batch', status: 'previewed', format: 'csv', invalid_rows: 0, valid_rows: 1, duplicate_rows: 0 }
+  s.transactionImportApi.commit.mockResolvedValue({ id: 'batch', status: 'unknown' })
+  await s.entry.commitTransactionImport()
+  await s.entry.commitTransactionImport()
+  expect(s.transactionImportApi.commit).toHaveBeenCalledTimes(1)
+  expect(s.toast.success).not.toHaveBeenCalled()
+  expect(s.toast.error).toHaveBeenCalled()
+})
+
+it('reports zero new rows when another import committed during the review', async () => {
+  const s = settings()
+  const batch = { id: 'race', status: 'previewed', format: 'wechat', rows: [{ account: 'cash' }], invalid_rows: 0,
+    valid_rows: 2, duplicate_rows: 0, created_rows: 0, expires_at: new Date(Date.now() + 60_000).toISOString() }
+  s.entry.transactionImportPreview.value = batch
+  await s.entry.commitTransactionImport()
+  expect(s.entry.reconciling.value).toBe(true)
+  expect(s.transactionImportApi.commit).not.toHaveBeenCalled()
+  s.entry.setTransactionImportPreview({ ...batch, status: 'committed', duplicate_rows: 2 })
+  expect(s.entry.reconciling.value).toBe(false)
+  expect(s.entry.transactionImportPreview.value).toMatchObject({ status: 'committed', created_rows: 0, duplicate_rows: 2 })
+  expect(s.toast.info).not.toHaveBeenCalled()
+  expect(s.toast.success).not.toHaveBeenCalled()
+  await s.entry.rollbackTransactionImport()
+  expect(s.transactionImportApi.rollback).not.toHaveBeenCalled()
 })

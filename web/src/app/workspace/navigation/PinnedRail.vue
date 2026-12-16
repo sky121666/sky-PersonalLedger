@@ -5,7 +5,7 @@ import {
   uiWorkspaceModeToggle
 } from '@/design-system/uiClasses'
 import { computed, ref } from 'vue'
-import { Wallet, PanelTop, PanelLeftClose, PanelLeftOpen, Plus, Sun, Moon, User, Ellipsis } from '@lucide/vue'
+import { Wallet, PanelTop, PanelLeftClose, PanelLeftOpen, Plus, Sun, Moon, Settings, Ellipsis } from '@lucide/vue'
 import { getNavigationItem, projectNavigation, type NavigationId } from './catalog'
 import { navigationIcons } from './icons'
 import { useSelectionIndicator } from '@/design-system/useSelectionIndicator'
@@ -28,7 +28,7 @@ useSelectionIndicator(navigation, indicator, () => [props.activeId, projection.v
 
 <template>
   <aside aria-label="钉住侧栏" class="workspace-rail workspace-glass" :class="{ 'is-expanded': expanded }">
-    <div class="workspace-rail-brand"><span class="workspace-brand-icon"><Wallet :size="20" aria-hidden="true" /></span><span v-if="expanded">Personal Ledger</span></div>
+    <div v-if="expanded" class="workspace-rail-brand"><span class="workspace-brand-icon"><Wallet :size="20" aria-hidden="true" /></span><span>Personal Ledger</span></div>
     <button type="button" class="workspace-rail-add" aria-label="记一笔" @click="($event.currentTarget as HTMLElement).focus({ preventScroll: true }); emit('quickAdd')"><Plus :size="22" aria-hidden="true" /><span v-if="expanded">记一笔</span></button>
     <nav ref="navigation" aria-label="主导航" data-projection="rail" class="workspace-rail-nav">
       <span ref="indicator" class="workspace-selection-marker" aria-hidden="true" hidden></span>
@@ -46,7 +46,7 @@ useSelectionIndicator(navigation, indicator, () => [props.activeId, projection.v
       </button>
     </nav>
     <div class="workspace-rail-tools">
-      <button type="button" :class="uiWorkspaceIconButton" aria-label="设置" title="设置" :aria-current="activeId === 'settings' ? 'page' : undefined" @click="emit('navigate', 'settings')"><User :size="20" aria-hidden="true" /></button>
+      <button type="button" :class="uiWorkspaceIconButton" aria-label="设置" title="设置" :aria-current="activeId === 'settings' ? 'page' : undefined" @click="emit('navigate', 'settings')"><Settings :size="19" aria-hidden="true" /></button>
       <button type="button" :class="uiWorkspaceIconButton" :disabled="themeBusy" :aria-busy="themeBusy" :aria-label="dark ? '切换到浅色模式' : '切换到深色模式'" :title="dark ? '浅色模式' : '深色模式'" @click="emit('theme')"><component :is="dark ? Sun : Moon" :size="20" aria-hidden="true" /></button>
       <button type="button" :class="uiWorkspaceModeToggle" :disabled="!canCustomize" aria-label="切换到顶部导航" title="切换到顶部导航" @click="emit('mode')"><PanelTop :size="20" aria-hidden="true" /></button>
       <button type="button" :class="uiWorkspaceIconButton" :aria-label="expanded ? '收起侧边栏' : '展开侧边栏'" :title="expanded ? '收起侧边栏' : '展开侧边栏'" :aria-expanded="expanded" @click="expanded = !expanded"><component :is="expanded ? PanelLeftClose : PanelLeftOpen" :size="20" aria-hidden="true" /></button>

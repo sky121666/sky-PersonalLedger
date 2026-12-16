@@ -4,6 +4,8 @@ import {
 } from '@/design-system/uiClasses'
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { hasOfflineEntry, offlinePath } from '@/offlineEntry'
+import { ReportEntry } from '@/modules/family'
 import { useAuthStore } from '@/stores/auth'
 import { Wallet, Shield, Database, Smartphone, ArrowRight, Lock, Eye, EyeOff } from '@lucide/vue'
 import { toast } from '@/composables/useToast'
@@ -128,6 +130,7 @@ const features = [
 
         <div v-if="authStore.sessionUnavailable" role="status" class="mb-6 rounded-2xl border border-primary/15 bg-primary/5 p-4 text-sm text-gray-600 dark:text-gray-300">
           <p class="font-medium text-gray-900 dark:text-white">暂时无法连接登录服务</p>
+          <a v-if="hasOfflineEntry()" :href="offlinePath" class="inline-flex min-h-11 items-center text-primary">离线暂存收支</a>
           <p class="mt-1">尚未确认登录失效，可重试恢复原会话，也可以使用密码解锁。</p>
           <button :aria-busy="loading" type="button" class="mt-3 min-h-10 rounded-xl px-3 text-primary font-medium hover:bg-primary/10 disabled:opacity-50" :disabled="loading" @click="retryConnection">{{ loading ? '连接中…' : '重试连接' }}</button>
         </div>
@@ -172,6 +175,10 @@ const features = [
             <span v-else>解锁</span>
             <ArrowRight v-if="!loading" :size="20" class="login-submit-arrow" />
           </button>
+        </div>
+
+        <div v-if="!authStore.isLoggedIn && !loading" class="mt-3 text-center empty:hidden">
+          <ReportEntry />
         </div>
 
         <p class="mt-8 text-center text-xs text-(--ledger-text-secondary)">

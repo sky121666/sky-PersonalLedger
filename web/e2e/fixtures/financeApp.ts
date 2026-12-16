@@ -5,7 +5,8 @@ import { isApplicationApi } from '../../scripts/loading-contract.mjs'
 // Exercise the real app on the existing origin. All API traffic is intercepted;
 // unexpected writes fail rather than reaching the running ledger.
 export async function financeFixture(page: Page, mode = 'rail', options: { clock?: boolean; contextRoutes?: boolean; navigation?: boolean } = {}) {
-  await installBuiltAssets(page)
+  const routing = options.contextRoutes ? page.context() : page
+  await installBuiltAssets(routing)
   if (options.clock !== false) await page.clock.install({ time: new Date('2026-10-28T04:00:00Z') })
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -30,7 +31,6 @@ export async function financeFixture(page: Page, mode = 'rail', options: { clock
     snapshot_json: JSON.stringify({ currency: 'CNY', income_total: 8000, expense_total: 1200, net_cashflow: 6800, top_expense_categories: [{ name: '餐饮', amount: 1200 }], budget: { period_start: '2026-10-01', period_end: '2026-10-28', settings_basis: 'current_budget_settings', spent: 1200, remaining: 4800, monthly_budget: 6000, used_percent: 20 }, family_members: [], account_changes: [] }),
     created_at: '2026-10-28T04:00:00Z', updated_at: '2026-10-28T04:00:00Z',
   }
-  const routing = options.contextRoutes ? page.context() : page
   await routing.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url())
     if (!isApplicationApi(url.href, process.env.LEDGER_WEB_E2E_BASE_URL || 'http://127.0.0.1:30550')) return route.fallback()
@@ -84,8 +84,8 @@ export async function financeFixture(page: Page, mode = 'rail', options: { clock
         { id: 'dairy', name: '奶制品', parent_id: 'food', kind: 'food', appearance: null, sort_order: 0, archived: false, version: 1 },
       ],
       items: [{
-        id: 'milk', name: '鲜牛奶', spec: '250毫升', category_id: 'dairy', appearance: null, archived: false, version: 1, created_at: '', updated_at: '',
-        batches: [{ id: 'milk-batch', item_id: 'milk', location: '冰箱冷藏', status: 'have', expires_on: '2026-10-30', confirmed_on: '2026-10-28', version: 1 }],
+        id: 'milk', name: '鲜牛奶', spec: '250毫升', category_id: 'dairy', appearance: null, archived: false, version: 1, barcode: '', need_restock: false, created_at: '', updated_at: '',
+        batches: [{ id: 'milk-batch', item_id: 'milk', location: '冰箱冷藏', status: 'have', expires_on: '2026-10-30', quantity: null, unit: '', opened_on: '', confirmed_on: '2026-10-28', version: 1 }],
       }],
     }
     else if (path === '/ai/providers') data = [provider]

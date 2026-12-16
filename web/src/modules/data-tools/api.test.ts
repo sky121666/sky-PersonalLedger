@@ -4,6 +4,7 @@ import client from '@/platform/http/client'
 import { bindSessionPort } from '@/platform/session/port'
 import { transactionImportApi } from './importApi'
 import { backupApi } from './backupApi'
+import { reconciliationApi, pageSize } from './reconciliationApi'
 import { dataExportApi } from './exportApi'
 
 const originalAdapter = client.defaults.adapter
@@ -52,4 +53,15 @@ it('keeps CSV bytes and headers with the complete export filter', async () => {
   expect(requests[0]?.params).toEqual(filter)
   expect(requests[0]?.url).toBe('/export/transactions/csv')
   expect(requests[0]?.responseType).toBe('blob')
+})
+
+it('uses the batch reconciliation route with paging and the revision in the final body', async () => {
+  payload = { revision: 'r' }
+  const id = 'batch/x'
+  const url = '/imports/transactions/batch%2Fx/reconciliation'
+  expect(await reconciliationApi.page(id, pageSize, {})).toEqual(payload)
+  expect(requests[0]).toMatchObject({ url, method: 'get', params: { offset: pageSize, limit: pageSize } })
+  const data = { revision: 'r', decisions: [{ row: 1, action: 'skip' as const }] }
+  await reconciliationApi.commit(id, data, {})
+  expect(requests[1]).toMatchObject({ url, method: 'post', data: JSON.stringify(data) })
 })

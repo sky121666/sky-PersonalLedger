@@ -1,6 +1,6 @@
 
 /**
- * Full Go value request: omitted booleans/numbers become false/zero. Empty endpoint strings preserve stored endpoints; empty SMTP password preserves it. Empty signing secrets preserve only if the corresponding endpoint is unchanged.
+ * Omitting notify_inventory_expiry preserves its previous value (default true). For other fields, omitted booleans/numbers become false/zero. Empty endpoint strings preserve stored endpoints; empty SMTP password preserves it. Empty signing secrets preserve only if the corresponding endpoint is unchanged.
  */
 export interface UpdateNotificationSettingsRequest {
   enabled?: boolean;
@@ -21,6 +21,7 @@ export interface UpdateNotificationSettingsRequest {
   webhook_secret?: string;
   notify_payment_due?: boolean;
   notify_budget_alert?: boolean;
+  notify_inventory_expiry?: boolean;
   notify_lending_due?: boolean;
   notify_annual_report?: boolean;
   advance_days?: number;

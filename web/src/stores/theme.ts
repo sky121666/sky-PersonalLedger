@@ -1,3 +1,4 @@
+import { customProperties } from '@/design-system/themes/customPalette'
 import { computed, onScopeDispose, ref } from 'vue'
 import { defineStore } from 'pinia'
 import {
@@ -12,6 +13,8 @@ export type ThemePreference = ThemeMode
 
 export const useThemeStore = defineStore('theme', () => {
   const appearance = ref<AppearancePreference>({ themeId: 'classic', mode: 'system' })
+  const custom = computed(() => appearance.value.custom)
+  let overrides: Record<string, string> = {}
   const preference = computed(() => appearance.value.mode)
   const themeId = computed(() => appearance.value.themeId)
   const appearanceRevision = ref<string | null>(null)
@@ -37,6 +40,17 @@ export const useThemeStore = defineStore('theme', () => {
       root.style.colorScheme = dark ? 'dark' : 'light'
       root.setAttribute('data-ledger-theme', selectedTheme)
       root.setAttribute('data-ledger-scheme', dark ? 'dark' : 'light')
+      const next = customProperties(custom.value, dark ? 'dark' : 'light')
+      for (const key of Object.keys(overrides)) {
+        if (!(key in next)) root.style.removeProperty(key)
+      }
+      for (const [key, color] of Object.entries(next)) root.style.setProperty(key, color)
+      overrides = next
+      const chrome = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+      if (chrome) {
+        const canvas = getComputedStyle(root).getPropertyValue('--ledger-canvas').trim()
+        if (canvas) chrome.content = canvas
+      }
     }
     transition?.skipTransition()
     root.classList.add('theme-switching')
@@ -122,7 +136,7 @@ export const useThemeStore = defineStore('theme', () => {
     if (!isThemeId(themeId.value)) {
       return { status: 'failed', message: '当前配色来自其他版本，请先在外观设置中明确选择配色' }
     }
-    return applyAppearance({ themeId: themeId.value, mode: value }, appearanceRevision.value)
+    return applyAppearance({ ...appearance.value, mode: value }, appearanceRevision.value)
   }
   function toggle() { return setPreference(isDark.value ? 'light' : 'dark') }
 
@@ -131,12 +145,13 @@ export const useThemeStore = defineStore('theme', () => {
     revision++
     transition?.skipTransition()
     document.documentElement.classList.remove('theme-switching')
+    for (const key of Object.keys(overrides)) document.documentElement.style.removeProperty(key)
     media?.removeEventListener('change', systemChanged)
     if (listening) window.removeEventListener('storage', storageChanged)
   })
 
   return {
-    isDark, preference, themeId, systemDark, appearanceRevision, appearanceStatus, appearanceIssue, saving, canSave,
+    isDark, preference, themeId, custom, systemDark, appearanceRevision, appearanceStatus, appearanceIssue, saving, canSave,
     init, reload: loadAppearance, setPreference, toggle, applyAppearance,
   }
 })

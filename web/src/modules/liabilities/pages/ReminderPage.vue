@@ -28,10 +28,12 @@ import {
 import { buttonOutlineClass, deleteIconClass, inputSolidClass, warningClass, panelClass, inputWashedClass, inputLeadingClass, buttonDangerClass, captionClass, inputSelectClass } from '@/design-system/formStyles'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import { retryWithFocus } from '@/design-system/retryFocus'
-import { ref, onBeforeUnmount, computed, watch } from 'vue'
+import { ref, shallowRef, onBeforeUnmount, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronLeft, Plus, Trash2, Edit2, Bell, BellOff, Calendar, CreditCard, Home, Car, Wallet, Target, Banknote, Paperclip, CircleCheck } from '@lucide/vue'
+import { ChevronLeft, Plus, Trash2, Edit2, Bell, BellOff, Calendar, CalendarArrowDown, CreditCard, Home, Car, Wallet, Target, Banknote, Paperclip, CircleCheck } from '@lucide/vue'
 import { deleteRemovedAttachments, FileUpload } from '@/modules/transactions'
+import { calendarFile, calendarPreview, downloadCalendar } from '../reminderCalendar'
+import { currentQueryIdentity } from '@/platform/query'
 import { useReminderReads } from '../queries'
 import { reminderCommands } from '../commands'
 import type { Reminder, CreateReminderParams, LoanType, PrincipalSpendingMode, InterestSpendingMode, ReminderPaymentPolicy } from '../reminderApi'
@@ -67,6 +69,39 @@ const recordedInterest = computed(() => reminders.value.reduce((sum, reminder) =
 const loading = reads.isFetching
 const hasLoaded = reads.hasLoaded
 const loadError = computed(() => reads.error.value?.message ?? '')
+
+const calendar = shallowRef<{
+  loan: Reminder
+  preview: NonNullable<ReturnType<typeof calendarPreview>>
+  identity: ReturnType<typeof currentQueryIdentity>
+} | null>(null)
+
+function openCalendar(loan: Reminder, event: Event) {
+  const preview = calendarPreview(loan)
+  if (!preview || calendar.value) return
+  captureDialogTrigger(event)
+  calendar.value = { loan, preview, identity: currentQueryIdentity() }
+}
+
+function saveCalendar() {
+  const request = calendar.value
+  if (!request) return
+  calendar.value = null
+  const { loan, preview, identity } = request
+  const current = currentQueryIdentity()
+  const latest = calendarPreview(loan)
+  if (identity.userId == null || current.userId !== identity.userId ||
+    current.sessionGeneration !== identity.sessionGeneration || !reminders.value.includes(loan) ||
+    loading.value || loadError.value || latest?.date !== preview.date || latest.days !== preview.days) {
+    toast.error('提醒状态已变化，请刷新后重试')
+    return
+  }
+  try {
+    downloadCalendar(calendarFile(loan.id, preview))
+  } catch {
+    toast.error('无法下载日历文件，请重试')
+  }
+}
 
 const loanTypes: { value: LoanType; label: string; icon: any; color: string }[] = [
   { value: 'credit_card', label: '信用卡', icon: CreditCard, color: '#3B82F6' },
@@ -158,6 +193,7 @@ const sourceAccounts = computed(() => accounts.value.filter(a => !isDebtAccount(
 
 watch(() => props.active, active => {
   if (active !== false) return
+  calendar.value = null
   if (!saving.value) closeDialog()
   if (!paying.value) closePaymentDialog()
   if (!deleting.value) showDeleteModal.value = false
@@ -169,6 +205,7 @@ function clearPaymentValidation(event: Event) {
 }
 
 onBeforeUnmount(() => {
+  calendar.value = null
   formSubmission.reset()
   paymentSubmission.reset()
 })
@@ -669,6 +706,9 @@ function selectAccount(accountId: string | undefined) {
                 </div>
               </div>
               <div class="flex flex-wrap justify-end gap-0.5">
+                <button v-if="calendarPreview(loan)" :aria-label="`导出日历 ${loan.name}`" title="导出日历" :class="uiMutedIconButton" :disabled="loading || !!loadError || toggling.has(loan.id)" @click="openCalendar(loan, $event)">
+                  <CalendarArrowDown :size="14" aria-hidden="true" />
+                </button>
                 <button :aria-label="`编辑提醒 ${loan.name}`" :class="uiMutedIconButton" :disabled="toggling.has(loan.id)" @click="openEdit(loan, $event)">
                   <Edit2 :size="14" />
                 </button>
@@ -783,6 +823,16 @@ function selectAccount(accountId: string | undefined) {
       <!-- Loading -->
       <p v-if="loading" role="status" class="text-center text-(--ledger-text-secondary)" :class="hasLoaded ? 'py-2 text-sm' : 'py-12'">{{ hasLoaded ? '正在更新提醒…' : '正在加载提醒…' }}</p>
     </div>
+
+    <AppDialog v-if="calendar && props.active !== false" title="导出日历" :return-focus="dialogTrigger" :fallback-focus="dialogFallback" sheet @close="calendar = null">
+      <p :class="uiStrongText">到期提醒 · {{ calendar.preview.date }} 09:00</p>
+      <p :class="uiQuietText">当地时间 {{ calendar.preview.alarm }} 09:00 提醒{{ !calendar.preview.days && calendar.loan.advance_days ? '（提前提醒时间已过）' : '' }}</p>
+      <p :class="uiCaptionBelow">仅含本次日期和通用标题。下载后请自行导入系统日历，后续变更不会同步。</p>
+      <template #footer>
+        <button :class="buttonOutlineClass" @click="calendar = null">取消</button>
+        <button :class="uiPrimaryButton" @click="saveCalendar">下载 .ics</button>
+      </template>
+    </AppDialog>
 
     <!-- Create/Edit Dialog -->
     <AppDialog v-if="showDialog && props.active !== false" :title="editingReminder ? '编辑提醒' : '添加提醒'" :busy="saving || attachmentsUploading" :return-focus="dialogTrigger" :fallback-focus="dialogFallback" sheet @close="(saving || attachmentsUploading) || (closeDialog())">

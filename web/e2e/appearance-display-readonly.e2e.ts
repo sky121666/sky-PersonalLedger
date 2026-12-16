@@ -122,7 +122,7 @@ test('direct home edit links are consumed once and never redirect to an untruste
   await expect(dialog).toBeVisible()
   await expect(page).toHaveURL(/#\/$/)
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '首页', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /^首页 · \d{4}年\d{1,2}月$/ })).toBeVisible()
   await page.reload()
   await expect(homeEntry(page)).toBeEnabled()
   await expect(dialog).toHaveCount(0)

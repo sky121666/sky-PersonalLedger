@@ -193,7 +193,14 @@ export function auditThemeColorPairs(definitions) {
     ['chart-tooltip-text', 'chart-tooltip', 4.5],
     ['chart-axis', 'surface', 4.5],
     ['chart-axis', 'canvas', 4.5],
+    ['control-line', 'surface-subtle', 3],
   )
+  // The two endpoints are the lightest and darkest stops of the summary gradient.
+  for (const stop of ['flow-start', 'flow-end']) {
+    for (const ink of ['flow-income', 'flow-expense', 'flow-highlight']) {
+      colorPairs.push([ink, stop, 4.5])
+    }
+  }
   for (const status of ['success', 'warning', 'error', 'info']) {
     colorPairs.push([`${status}-text`, `${status}-surface`, 4.5], [`${status}-text`, 'surface', 4.5])
   }
@@ -219,33 +226,13 @@ export function auditThemeColorPairs(definitions) {
   return pairs
 }
 
-export const CLASSIC_CONTRAST_BASELINE = [
-  { scheme: 'light', foreground: '--ledger-text-placeholder', background: '--ledger-canvas', minimum: 4.301291536418393 },
-  { scheme: 'light', foreground: '--ledger-text-placeholder', background: '--ledger-surface-subtle', minimum: 4.183863543713324 },
-  { scheme: 'light', foreground: '--ledger-text-placeholder', background: '--ledger-finance-canvas', minimum: 4.358842805482658 },
-  { scheme: 'light', foreground: '--ledger-control-line', background: '--ledger-canvas', minimum: 1.2599017778624118 },
-  { scheme: 'light', foreground: '--ledger-control-line', background: '--ledger-surface', minimum: 1.4058877226384663 },
-  { scheme: 'light', foreground: '--ledger-control-line', background: '--ledger-surface-field', minimum: 1.3345604348667144 },
-  { scheme: 'dark', foreground: '--ledger-control-line', background: '--ledger-canvas', minimum: 2.3970965753282165 },
-  { scheme: 'dark', foreground: '--ledger-control-line', background: '--ledger-surface', minimum: 1.8063821822581947 },
-  { scheme: 'dark', foreground: '--ledger-control-line', background: '--ledger-surface-field', minimum: 1.632828750582323 },
-]
-
 export function verifyThemeContrast(pairs) {
-  const exceptions = []
   const failures = []
   for (const pair of pairs) {
     if (pair.pass) continue
-    const baseline = pair.themeId === 'classic' && CLASSIC_CONTRAST_BASELINE.find(candidate =>
-      candidate.scheme === pair.scheme && candidate.foreground === pair.foreground && candidate.background === pair.background)
-    if (baseline && pair.ratio >= baseline.minimum) {
-      exceptions.push({ ...pair, legacyFloor: baseline.minimum })
-    } else {
-      failures.push(`Insufficient contrast: ${pair.themeId}/${pair.scheme} ${pair.foreground} on ${pair.background}: ${pair.ratio.toFixed(6)} < ${baseline ? `legacy floor ${baseline.minimum}` : pair.minimum}`)
-    }
+    failures.push(`Insufficient contrast: ${pair.themeId}/${pair.scheme} ${pair.foreground} on ${pair.background}: ${pair.ratio.toFixed(6)} < ${pair.minimum}`)
   }
   if (failures.length) throw new Error(failures.join('\n'))
-  return { exceptions }
 }
 
 export function verifyNoGreenThemeColors(definitions) {
@@ -395,13 +382,10 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       },
     })
     const pairs = auditThemeColorPairs(definitions)
-    const { exceptions } = verifyThemeContrast(pairs)
+    verifyThemeContrast(pairs)
     console.log(`Theme contract verified: ${THEME_IDS.length} themes, ${definitions.length} schemes, ${REQUIRED_THEME_TOKENS.length} required roles per scheme.`)
     console.log(`Theme mappings: ${mappings} resolved; new system roles contain no green.`)
-    console.log(`Opaque color pairs: ${pairs.length} checked; ${pairs.filter(pair => pair.pass).length} meet thresholds; ${exceptions.length} unresolved legacy limits within their fixed baseline.`)
-    for (const pair of exceptions) {
-      console.log(`Legacy limit: classic/${pair.scheme} ${pair.foreground} on ${pair.background}: ${pair.ratio.toFixed(6)}; floor ${pair.legacyFloor}; target ${pair.minimum}.`)
-    }
+    console.log(`Opaque color pairs: all ${pairs.length} meet thresholds.`)
   } catch (error) {
     console.error(error.message)
     process.exitCode = 1

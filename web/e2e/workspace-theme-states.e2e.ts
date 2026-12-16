@@ -136,13 +136,13 @@ test('卡片画廊账户选择与布局菜单在四主题下保留草稿和嵌�
   await page.keyboard.press('Escape')
   await expect(gallery).toBeHidden()
   await expect(page.getByRole('button', { name: '添加小组件', exact: true })).toBeFocused()
-  const menuTrigger = page.getByRole('button', { name: '账户净值选项', exact: true })
+  const menuTrigger = page.getByRole('button', { name: '本月收支选项', exact: true })
   await menuTrigger.click()
-  const menu = page.getByRole('region', { name: '账户净值选项菜单', exact: true })
-  await expect(menu.getByRole('button', { name: '账户净值：上移', exact: true })).toBeDisabled()
+  const menu = page.getByRole('region', { name: '本月收支选项菜单', exact: true })
+  await expect(menu.getByRole('button', { name: '本月收支：上移', exact: true })).toBeDisabled()
   for (const theme of THEME_IDS) for (const scheme of ['light', 'dark']) {
     await preview(page, theme, scheme)
-    expect(await contrast(menu.getByRole('button', { name: '账户净值：下移', exact: true }))).toBeGreaterThanOrEqual(4.5)
+    expect(await contrast(menu.getByRole('button', { name: '本月收支：下移', exact: true }))).toBeGreaterThanOrEqual(4.5)
     expect(await menu.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1)
   }
   await page.keyboard.press('Escape')

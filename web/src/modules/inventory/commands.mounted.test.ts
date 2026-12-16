@@ -31,10 +31,10 @@ function snapshot(version: number): Inventory {
     }],
     items: [{
       id: 'item-fixture', name: `物品 v${version}`, spec: '', category_id: 'category-fixture',
-      appearance: null, archived: false, version, created_at: '2026-11-04', updated_at: '2026-11-04',
+      appearance: null, archived: false, version, barcode: '', need_restock: false, created_at: '2026-11-04', updated_at: '2026-11-04',
       batches: [{
         id: 'batch-fixture', item_id: 'item-fixture', location: `位置 v${version}`,
-        status: 'have', expires_on: '', confirmed_on: '2026-11-04', version,
+        status: 'have', expires_on: '', quantity: null, unit: '', opened_on: '', confirmed_on: '2026-11-04', version,
       }],
     }],
   }

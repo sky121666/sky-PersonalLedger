@@ -1,22 +1,24 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { Inventory, InventoryItem, ItemCategory, StockBatch } from '../src/modules/inventory/index'
 import { financeFixture } from './fixtures/financeApp'
+import { openHomeCanvas } from './homeCanvas'
 
 // Route all API traffic into in-memory fixtures, never mutate the shared Demo.
 async function fixture(page: Page, hash = '/inventory') {
   const errors = await financeFixture(page, 'rail', { clock: false, navigation: false })
-  const apiOrigin = new URL(process.env.LEDGER_WEB_E2E_BASE_URL || 'http://127.0.0.1:4173').origin
+  const apiOrigin = new URL(process.env.LEDGER_WEB_E2E_BASE_URL || 'http://127.0.0.1:30550').origin
   const homeReadFixtures = new Set([
-    '/statistics/overview', '/transactions', '/budgets/summary', '/debt/summary',
+    '/statistics/overview', '/statistics/categories', '/statistics/trend', '/transactions', '/budgets/summary', '/debt/summary',
     '/lendings/summary', '/family/summary', '/ai/reports', '/budgets',
   ])
   const category = (id: string, name: string, rest: Partial<ItemCategory> = {}): ItemCategory =>
     ({ id, name, parent_id: null, kind: 'food', appearance: null, sort_order: 0, archived: false, version: 1, ...rest })
   const batch = (id: string, location: string, status: StockBatch['status'], expires_on = ''): StockBatch =>
-    ({ id, item_id: 'milk', location, status, expires_on, confirmed_on: '2026-10-27', version: 1 })
+    ({ id, item_id: 'milk', location, status, expires_on, quantity: null, unit: '', opened_on: '', confirmed_on: '2026-10-27', version: 1 })
   const item = (id: string, name: string, category_id: string, batches: StockBatch[] = []): InventoryItem =>
-    ({ id, name, category_id, batches, spec: '', appearance: null, archived: false, version: 1, created_at: '', updated_at: '' })
+    ({ id, name, category_id, batches, spec: '', appearance: null, archived: false, version: 1, barcode: '', need_restock: false, created_at: '', updated_at: '' })
   const state: Inventory = { categories: [category('food', '食品'), category('vegetable', '蔬菜', { parent_id: 'food' }), category('dairy', '奶制品', { parent_id: 'food' }), category('medicine', '药箱', { kind: 'medicine', sort_order: 1 }), category('travel', '旅行用品', { kind: 'other', sort_order: 2 }), category('daily', '日用品', { kind: 'daily', sort_order: 3 })], items: [item('milk', '牛奶', 'dairy', [batch('cold', '冰箱冷藏', 'none'), batch('frozen', '冰箱冷冻', 'have', '2020-01-01')]), item('tomato', '番茄', 'vegetable'), item('food-item', '杂粮', 'food'), item('med-item', '纱布', 'medicine')] }
+  state.items[0]!.barcode = '00123456'
   const failures = { category: false, expire: false, reject: false }
   const requests: { method: string; path: string; body: any }[] = []
   await page.route('https://api.iconify.design/**', r => r.abort())
@@ -35,8 +37,24 @@ async function fixture(page: Page, hash = '/inventory') {
       const body=req.postDataJSON(), index=state.categories.findIndex(c=>c.id===path.split('/').pop()); state.categories[index]={...state.categories[index]!,...body,version:body.version+1};data=state.categories[index]
     } else if (path === '/inventory/items' && method === 'POST') {
       const body = req.postDataJSON(); requests.push({ method, path, body }); const saved = { ...item(`item-${state.items.length}`, body.name, body.category_id), ...body, batches: [batch('new-batch', body.batch.location, body.batch.status, body.batch.expires_on)] }; state.items.push(saved); data = saved
+    } else if (path.endsWith('/batches') && method === 'POST') {
+      const body = req.postDataJSON()
+      requests.push({ method, path, body })
+      const target = state.items.find(i => i.id === path.split('/')[3])!
+      target.batches.push({ ...batch('added', body.location, body.status, body.expires_on), ...body, item_id: target.id })
+      if (body.status === 'have') target.need_restock = false
+      target.version++
+      data = target
+    } else if (path.includes('/batches/') && method === 'PUT') {
+      const body = req.postDataJSON()
+      requests.push({ method, path, body })
+      const target = state.items.find(i => i.id === path.split('/')[3])!
+      const current = target.batches.find(b => b.id === path.split('/').pop())!
+      Object.assign(current, body, { version: current.version + 1 })
+      target.version++
+      data = target
     } else if (path.startsWith('/inventory/items/') && method === 'PUT') {
-      const body = req.postDataJSON(); requests.push({ method, path, body }); const index = state.items.findIndex(i => i.id === path.split('/').pop()); state.items[index] = { ...state.items[index]!, ...body }; data = state.items[index]
+      const body = req.postDataJSON(); requests.push({ method, path, body }); const index = state.items.findIndex(i => i.id === path.split('/').pop()); state.items[index] = { ...state.items[index]!, ...body, version: body.version + 1 }; data = state.items[index]
     } else if (method !== 'GET') { await route.abort(); throw new Error(`Unexpected mutation ${method} ${path}`) }
     else if (['/accounts', '/categories'].includes(path)) data = { list: [] }
     else if (homeReadFixtures.has(path) && url.origin === apiOrigin) return route.fallback()
@@ -246,6 +264,7 @@ test('category retry keeps original request and suspended item custom appearance
   const picker = page.getByRole('dialog', { name: '选择分类', exact: true })
   await picker.getByRole('button', { name: '全部', exact: true }).click()
   await item.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(item).toHaveCount(0)
   const posts = controls.requests.filter(r => r.path === '/inventory/categories')
   expect(posts).toHaveLength(2)
   expect(posts[1]!.body.request_id).toBe(posts[0]!.body.request_id)
@@ -476,6 +495,7 @@ for(const width of [320,390,1440]) for(const dark of [false,true]) {
     expect(await editor.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true)
     await page.screenshot({path:info.outputPath('item-create.png'),animations:'disabled'})
     await editor.getByRole('button',{name:'保存',exact:true}).click()
+    await expect(editor).toHaveCount(0)
     expect(control.requests[control.requests.length-1]?.body.batch.status).toBe('low')
     await page.getByRole('button',{name:'查看 燕麦片',exact:true}).click()
     await page.getByRole('dialog',{name:'燕麦片',exact:true}).getByRole('button',{name:'编辑物品',exact:true}).click()
@@ -501,3 +521,172 @@ for(const width of [320,390,1440]) for(const dark of [false,true]) {
     expect(control.errors).toEqual([])
   })
 }
+
+test('药箱加入待买、补货移出和物品到期提醒开关', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 720 })
+  const { requests, errors } = await fixture(page)
+  const views = page.getByRole('navigation', { name: '物品视图' })
+  const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await expect(page.getByRole('region', { name: '今日待办' })).toBeVisible()
+  await fits()
+  await page.getByRole('button', { name: '稍后提醒' }).click()
+  await expect(page.getByRole('region', { name: '今日待办' })).toHaveCount(0)
+  await views.getByRole('button', { name: '药箱 1' }).click()
+  await expect(page.locator('.inventory-row-button')).toHaveCount(1)
+  await page.getByRole('button', { name: '查看 纱布' }).click()
+  const dialog = page.getByRole('dialog', { name: '纱布', exact: true })
+  await dialog.getByRole('button', { name: '加入待买' }).click()
+  await expect(dialog.getByRole('button', { name: '移出待买' })).toBeEnabled()
+  await dialog.getByRole('button', { name: '关闭纱布' }).click()
+  await views.getByRole('button', { name: '待买清单 1' }).click()
+  await page.getByRole('button', { name: '已买补货' }).click()
+  await expect(page.getByRole('radio', { name: '有', exact: true })).toBeChecked()
+  await page.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(views.getByRole('button', { name: '待买清单 0' })).toBeVisible()
+  await expect(page.locator('.inventory-row-button')).toHaveCount(0)
+  expect(requests.map(r => r.body)).toMatchObject([{ need_restock: true }, { status: 'have' }])
+  await fits()
+  let enabled = true
+  await page.route('**/api/v1/notifications/settings', async route => {
+    if (route.request().method() === 'PUT') enabled = route.request().postDataJSON().notify_inventory_expiry
+    await route.fulfill({ json: { code: 0, data: { enabled: true, notify_inventory_expiry: enabled } } })
+  })
+  await page.goto('/#/settings')
+  await page.getByRole('button', { name: '通知设置', exact: true }).click()
+  const toggle = page.getByRole('switch', { name: '物品到期提醒' })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await expect.poll(() => enabled).toBe(false)
+  expect(errors).toEqual([])
+})
+
+test('首页可选物品待办与物品页共享稍后提醒', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const { errors } = await fixture(page)
+  await page.goto('/#/')
+  await openHomeCanvas(page)
+  await page.getByRole('button', { name: '添加小组件', exact: true }).click()
+  const gallery = page.getByRole('dialog', { name: '组件画廊' })
+  await gallery.getByRole('button', { name: '预览物品待办', exact: true }).click()
+  await gallery.getByRole('button', { name: '添加到首页', exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '完成编辑', exact: true }).click()
+  await expect(page.getByRole('toolbar', { name: '首页布局编辑' })).toHaveCount(0)
+  const card = page.getByRole('article', { name: '物品待办', exact: true })
+  await expect(card).toContainText('牛奶')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await card.getByRole('button', { name: '稍后提醒' }).click()
+  await card.getByRole('button', { name: '暂无临期或待买物品 · 去物品' }).click()
+  await expect(page.getByRole('navigation', { name: '物品视图' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看 牛奶' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '今日待办' })).toHaveCount(0)
+  expect(errors).toEqual([])
+})
+
+for (const width of [320, 390]) {
+  test(`精细批次：条码转补货、开封天数与归零 ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 780 })
+    const { requests, errors } = await fixture(page)
+    const button = (name: string) => page.getByRole('button', { name, exact: true })
+    await button('添加物品').click()
+    await page.getByLabel('条码（选填）').fill('00123456')
+    await page.getByLabel('数量（选填）').fill('1.123')
+    await page.getByLabel('物品名称').fill('测试商品')
+    await button('保存').click()
+    await expect(page.getByText('数量最多保留两位小数')).toBeVisible()
+    await page.getByLabel('数量（选填）').fill('1')
+    await page.getByLabel('单位（选填）').fill('盒')
+    await page.getByLabel('开封日期（选填）').fill('2024-01-01')
+    await expect(page.locator('#inventory-editor')).toContainText('已有相同条码')
+    await button('给「牛奶」补一批').click()
+    await expect(page.getByLabel('数量（选填）')).toHaveValue('1')
+    await button('保存').click()
+    await button('查看 牛奶').click()
+    const detail = page.getByRole('dialog', { name: '牛奶', exact: true })
+    await expect(detail).toContainText(/已开封 \d+ 天/)
+    await expect(detail).toContainText('1 盒')
+    await button('+1').click()
+    await expect(detail).toContainText('2 盒')
+    await button('-1').click()
+    await expect(detail).toContainText('1 盒')
+    await button('-1').click()
+    await expect(button('-1')).toHaveCount(0)
+    await expect(button('加入待买')).toBeEnabled()
+    expect(requests[requests.length - 1]?.body).toMatchObject({ status:'none', quantity:null, unit:'盒', opened_on:'2024-01-01', version:3 })
+    expect(await detail.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+    expect(errors).toEqual([])
+  })
+}
+
+test('精细批次：识别失败保手填，成功核对后手动保存', async ({ page }) => {
+  await page.setViewportSize({ width:320, height:780 })
+  const { requests, errors } = await fixture(page)
+  await page.route('**/api/v1/ai/providers', route => route.fulfill({ json: { code:0, data:[
+    { id:'test', name:'测试模型', model:'fixture', base_url:'https://example.invalid', provider_type:'openai_compatible', enabled:true, updated_at:'2026-10-01T00:00:00Z' },
+  ] } }))
+  let count = 0
+  await page.route('**/api/v1/ai/inventory/recognize', route => {
+    expect(route.request().postDataJSON()).toEqual({ provider_id:'test', expected_provider_updated_at:'2026-10-01T00:00:00Z', text:'酸奶包装' })
+    if (!count++) return route.fulfill({ status:422, json:{ message:'请重新输入' } })
+    return route.fulfill({ json:{ code:0, data:{ name:'酸奶', spec:'100g', barcode:'009', category_id:'dairy', quantity:1.5,
+      unit:'盒', location:'冷藏', expires_on:'2027-09-09', opened_on:'2026-01-01', warnings:['核对日期'] } } })
+  })
+  await page.getByRole('button',{name:'添加物品',exact:true}).click()
+  const name = page.getByLabel('物品名称')
+  await name.fill('手填内容')
+  await page.getByText('拍照 / 扫码 / 文字识别').click()
+  await page.getByLabel(/包装文字/).fill('酸奶包装')
+  const start = page.getByRole('button',{name:'开始识别'})
+  await start.click()
+  await expect(page.getByText(/识别失败，已保留/)).toBeVisible()
+  await expect(name).toHaveValue('手填内容')
+  await start.click()
+  await expect(page.getByText('核对日期')).toBeVisible()
+  await expect(name).toHaveValue('酸奶')
+  expect(requests).toHaveLength(0)
+  expect(await page.locator('#inventory-editor').evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await name.fill('原味酸奶')
+  await page.getByRole('button',{name:'保存',exact:true}).click()
+  await expect(page.getByRole('button',{name:'查看 原味酸奶'})).toBeVisible()
+  expect(requests[0]?.body).toMatchObject({ name:'原味酸奶',spec:'100g',barcode:'009',category_id:'dairy',
+    batch:{ quantity:1.5,unit:'盒',location:'冷藏',expires_on:'2027-09-09',opened_on:'2026-01-01' } })
+  expect(errors).toEqual([])
+})
+
+test('精细批次：图片校验、原生读码与识别草稿转补批', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'BarcodeDetector', { value: class {
+      async detect() { return [{ rawValue:'00123456' }] }
+    } })
+  })
+  const { requests, errors } = await fixture(page)
+  await page.route('**/api/v1/ai/providers', route => route.fulfill({ json:{ code:0, data:[
+    { id:'image',name:'识图',model:'fixture',base_url:'https://example.invalid',provider_type:'openai_compatible',enabled:true,updated_at:'2026-10-01T00:00:00Z' },
+  ] } }))
+  const png = await page.evaluate(() => document.createElement('canvas').toDataURL())
+  await page.route('**/api/v1/ai/inventory/recognize', route => {
+    expect(route.request().postDataJSON()).toEqual({ provider_id:'image', expected_provider_updated_at:'2026-10-01T00:00:00Z', image_data_url:png })
+    return route.fulfill({ json:{ code:0, data:{ name:'纯牛奶', matched_item_id:'milk', match_reason:'barcode',
+      quantity:3, unit:'瓶', location:'柜子', expires_on:'2027-01-01', opened_on:'2026-01-01', warnings:[] } } })
+  })
+  const button = (name:string) => page.getByRole('button',{name,exact:true})
+  await button('添加物品').click()
+  await page.getByText('拍照 / 扫码 / 文字识别').click()
+  const camera = page.locator('input[capture="environment"]')
+  await camera.setInputFiles({ name:'test.gif', mimeType:'image/gif', buffer:Buffer.from('gif') })
+  await expect(page.getByText('请选择 JPEG 或 PNG 图片')).toBeVisible()
+  await camera.setInputFiles({ name:'test.png', mimeType:'image/png', buffer:Buffer.alloc(4194305) })
+  await expect(page.getByText('原图不能超过 4 MiB')).toBeVisible()
+  await camera.setInputFiles({ name:'test.png', mimeType:'image/png', buffer:Buffer.from(png.split(',')[1]!, 'base64') })
+  await expect(page.getByLabel('条码（选填）')).toHaveValue('00123456')
+  await button('开始识别').click()
+  await expect(page.getByLabel('物品名称')).toHaveValue('纯牛奶')
+  await button('给「牛奶」补一批').click()
+  expect(requests).toHaveLength(0)
+  await button('保存').click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  expect(requests[0]?.body).toMatchObject({ quantity:3, unit:'瓶', location:'柜子', expires_on:'2027-01-01', opened_on:'2026-01-01' })
+  expect(errors).toEqual([])
+})

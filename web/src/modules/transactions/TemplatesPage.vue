@@ -20,7 +20,7 @@ import { retryWithFocus } from '@/design-system/retryFocus'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import FinancePage from '@/design-system/components/FinancePage.vue'
 import SelectionControl from '@/design-system/components/SelectionControl.vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue'
 import dayjs from 'dayjs'
 import { Bolt, Bookmark, Clock3, Plus, Trash2 } from '@lucide/vue'
 
@@ -34,6 +34,8 @@ import { transactionQueries } from './queries'
 import { useTemplateOptions } from './useTransactionOptions'
 import { templateCommands } from './commands'
 
+const RecurringPanel = defineAsyncComponent(() => import('./RecurringPanel.vue'))
+const recurringOpen = ref(false)
 const dialogTrigger = ref<HTMLElement | null>(null)
 const dialogFallback = ref<HTMLElement | null>(null)
 const templateList = ref<HTMLElement | null>(null)
@@ -43,6 +45,9 @@ function captureDialogTrigger(event?: Event) {
 }
 
 const identity = useQueryIdentity()
+watch(identity, () => {
+  recurringOpen.value = false
+}, { flush: 'sync' })
 const queryClient = useQueryClient()
 const templateOptions = computed(() => transactionQueries.templates(identity.value))
 const templateQuery = useQuery(templateOptions)
@@ -62,6 +67,7 @@ const createError = ref('')
 const deleteError = ref('')
 const showCreate = ref(false)
 const applyingTemplate = ref<Pick<QuickTemplate, 'id' | 'name' | 'amount'> | null>(null)
+const applyAmount = ref<HTMLInputElement | null>(null)
 const deletingTemplate = ref<QuickTemplate | null>(null)
 const applyWrite = useTemplateWrite()
 const { pending: pendingApply, error: applyError, ready: applyReady, restoring: restoringApply,
@@ -210,6 +216,8 @@ async function openApply(template: Pick<QuickTemplate, 'id' | 'name' | 'amount'>
     transaction_date: dayjs().format('YYYY-MM-DDTHH:mm'),
   }
   await applyWrite.restore()
+  await nextTick()
+  if (!applyLocked.value && applyingTemplate.value?.id === template.id) applyAmount.value?.focus()
 }
 
 async function applyTemplate() {
@@ -272,8 +280,17 @@ async function deleteTemplate() {
   <FinancePage title="快捷模板" :context="`${templates.length} 个模板`" :icon="Bookmark" tone="orange">
     <template #actions><button ref="dialogFallback" type="button" aria-label="添加模板" :class="uiFinanceIconButton" :disabled="!canCreate" @click="openCreateForm"><Plus :size="20" /></button></template>
 
+    <section class="finance-card mb-3 min-w-0 p-3">
+      <button type="button" class="flex min-h-11 w-full flex-wrap items-center gap-2 text-left" :aria-expanded="recurringOpen"
+        :disabled="identity.userId === null" @click="recurringOpen = !recurringOpen">
+        <Clock3 :size="19" class="text-(--ledger-action)" /><span :class="uiStrongText">周期账单</span>
+        <span class="ml-auto text-sm text-(--ledger-action)">{{ recurringOpen ? '收起' : '查看待处理与管理' }}</span>
+      </button>
+      <RecurringPanel v-if="recurringOpen" :key="JSON.stringify(identity)" :accounts="activeAccounts" :categories="categories" />
+    </section>
+
     <div ref="templateList" role="region" aria-label="快捷模板列表" tabindex="-1" class="space-y-3 focus-visible:outline-2 focus-visible:outline-(--ledger-focus-ring) focus-visible:outline-offset-4">
-      <div v-if="pendingApply || applyError" :class="warningClass" role="status">
+      <div v-if="pendingApply || applyError" v-show="!applyingTemplate" :class="warningClass" role="status">
         <p>{{ pendingApply ? '有一笔模板记账待确认，请先恢复原操作。' : applyError }}</p>
         <button v-if="pendingApply" :class="uiSmallPrimaryButton" @click="resumeApply">继续确认模板记账</button>
         <button v-else :class="uiSmallPrimaryButton" :disabled="restoringApply" @click="applyWrite.restore">重新读取确认记录</button>
@@ -341,12 +358,18 @@ async function deleteTemplate() {
     </AppDialog>
 
     <AppDialog v-if="applyingTemplate" :title="`使用「${applyingTemplate.name}」`" :busy="applying" :return-focus="dialogTrigger" :fallback-focus="dialogFallback" sheet @close="applying || (applyingTemplate = null)">
-      <p v-if="applyError" role="status" class="mb-4" :class="warningClass">{{ applyError }}</p>
+      <p v-if="applyError" role="alert" class="mb-4 wrap-anywhere" :class="warningClass">{{ applyError }}</p>
       <form id="template-apply-form" novalidate @submit.prevent="applyTemplate"
         @compositionstart="composing = true" @compositionend="composing = false" @keydown.enter.capture="guardComposition">
-      <fieldset :disabled="applyLocked" :class="uiPlainFieldset"><p class="mb-5 text-sm text-(--ledger-text-secondary)">{{ pendingApply ? '以下是上次提交的原内容，确认完成前不可修改。' : '确认金额和日期后才会写入账本。' }}</p>
+      <fieldset :disabled="applyLocked" :class="uiPlainFieldset">
+          <p role="status" class="mb-5 text-sm text-(--ledger-text-secondary)">{{ restoringApply ? '正在读取确认记录…' : applying ? '正在确认记账结果…' : pendingApply ? '以下是上次提交的原内容，确认完成前不可修改。' : '确认金额和日期后才会写入账本。' }}</p>
           <div class="space-y-4">
-            <label class="block"><span :class="captionTightClass">金额</span><input name="amount" aria-label="金额" :style="uiControlBounds" v-model="applyForm.amount" type="number" min="0.01" step="0.01" :aria-invalid="!!applyErrors.amount || undefined" :aria-describedby="applyErrors.amount ? 'template-apply-amount-error' : undefined" :class="inputSoftClass" /></label>
+            <label class="block"><span :class="captionTightClass">金额（元）</span>
+              <input ref="applyAmount" name="amount" aria-label="金额" :style="uiControlBounds" v-model="applyForm.amount"
+                type="number" min="0.01" step="0.01" inputmode="decimal" enterkeyhint="done" placeholder="0.00"
+                :aria-invalid="!!applyErrors.amount || undefined" :aria-describedby="applyErrors.amount ? 'template-apply-amount-error' : undefined"
+                :class="inputSoftClass" class="apply-amount" />
+            </label>
             <label class="block"><span class="mb-1.5 flex items-center gap-1 text-[13px] font-medium text-(--ledger-text-secondary)"><Clock3 :size="13" />日期时间</span><input name="transaction_date" aria-label="日期时间" :style="uiControlBounds" v-model="applyForm.transaction_date" type="datetime-local" :aria-invalid="!!applyErrors.transaction_date || undefined" :aria-describedby="applyErrors.transaction_date ? 'template-apply-transaction_date-error' : undefined" :class="inputSoftClass" /></label>
 
           </div>
@@ -368,3 +391,7 @@ async function deleteTemplate() {
     </AppDialog>
   </FinancePage>
 </template>
+
+<style scoped>
+#template-apply-form .apply-amount { min-height: 4rem; height: auto; font-size: clamp(1.5rem, 6vw, 2rem); font-weight: 600; line-height: 1.35; font-variant-numeric: tabular-nums; }
+</style>

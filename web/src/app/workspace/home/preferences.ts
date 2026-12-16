@@ -1,5 +1,5 @@
 import type { HomeLayout, WidgetInstance, WidgetKind, WidgetSize } from './model'
-import { normalizeHomeLayout } from './model'
+import { getWidgetDefinition, normalizeHomeLayout } from './model'
 import type { NavigationId } from '../navigation/catalog'
 import { normalizePinnedIds } from '../navigation/catalog'
 
@@ -184,5 +184,5 @@ export function createAccountWidget(accountId: string): WidgetInstance {
 }
 
 export function isSupportedSize(kind: WidgetKind, size: WidgetSize): boolean {
-  return ({ netAssets: ['medium'], monthlyFlow: ['medium'], budget: ['small', 'medium', 'large'], reminders: ['small', 'medium'], transactions: ['medium', 'large'], accounts: ['medium'], account: ['small', 'medium'], calendar: ['large'], lending: ['medium'], family: ['small', 'medium'], ai: ['medium'] } as Record<WidgetKind, readonly WidgetSize[]>)[kind].includes(size)
+  return getWidgetDefinition(kind).supportedSizes.includes(size)
 }

@@ -12,7 +12,10 @@ export interface CreateInventoryItemRequest {
   spec?: string;
   /** @nullable */
   category_id?: string | null;
+  need_restock?: boolean;
   appearance?: NullableInventoryAppearance | null;
   batch: InventoryBatchInput;
   request_id: InventoryRequestId;
+  /** @maxLength 64 */
+  barcode?: string;
 }

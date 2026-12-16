@@ -1,3 +1,4 @@
+import { isCustomPalette } from '@/design-system/themes/customPalette'
 import type { AppearancePreference } from '@/design-system/themes/contract'
 import { isThemeId } from '@/design-system/themes/registry'
 import { withStorageWriteLock } from './writeLock'
@@ -45,9 +46,13 @@ export function readAppearancePreferences(storage: AppearanceStorage): Appearanc
   catch { return result('invalid', raw) }
   if (!record(parsed) || typeof parsed.version !== 'number') return result('invalid', raw)
   if (parsed.version !== 1) return result('unsupported', raw)
+  if (!record(parsed.value)) return result('invalid', raw)
+  const fields = Object.keys(parsed.value).sort().join(',')
+  if (fields !== 'mode,themeId' && !(fields === 'custom,mode,themeId' && isCustomPalette(parsed.value.custom))) {
+    return result('invalid', raw)
+  }
   if (Object.keys(parsed).sort().join(',') !== 'revision,value,version' ||
     typeof parsed.revision !== 'string' || !parsed.revision.trim() ||
-    !record(parsed.value) || Object.keys(parsed.value).sort().join(',') !== 'mode,themeId' ||
     typeof parsed.value.themeId !== 'string' || !parsed.value.themeId.trim() ||
     typeof parsed.value.mode !== 'string' || !['light', 'dark', 'system'].includes(parsed.value.mode)) return result('invalid', raw)
   const envelope = parsed as unknown as AppearanceEnvelope
@@ -60,7 +65,11 @@ export async function commitAppearancePreferences(
   if (!isThemeId(value.themeId) || !['light', 'dark', 'system'].includes(value.mode)) {
     return { status: 'failed', message: '请选择当前版本支持的配色和明暗模式' }
   }
-  const preference = { themeId: value.themeId, mode: value.mode }
+  if (value.custom !== undefined && !isCustomPalette(value.custom)) {
+    return { status: 'failed', message: '请检查自定义配色' }
+  }
+  const preference: AppearancePreference = { themeId: value.themeId, mode: value.mode }
+  if (value.custom) preference.custom = { ...value.custom }
   try {
     return await withStorageWriteLock(APPEARANCE_KEY, (): AppearanceWriteResult => {
       const current = readAppearancePreferences(storage)

@@ -51,6 +51,9 @@ afterEach(() => {
 async function start() {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/lendings', component: LendingPage }] })
   await router.push('/lendings')
+  // Vue Router 5.7 persists an empty scroll map on initial navigation.
+  expect(sessionStorage.getItem('vue-router:scroll')).toBe('{}')
+  sessionStorage.removeItem('vue-router:scroll')
   wrapper = mount(LendingPage, { attachTo: document.body,
     global: { plugins: [createPinia(), router, ui, [VueQueryPlugin, { queryClient: ledgerQueryClient }]] } })
   await flushPromises()

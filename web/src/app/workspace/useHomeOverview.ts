@@ -1,6 +1,7 @@
 import { computed, nextTick, ref, toValue, watch, type MaybeRef, type MaybeRefOrGetter } from 'vue'
 import { useQueries, useQuery, useQueryClient, type QueryKey } from '@tanstack/vue-query'
 import dayjs from 'dayjs'
+import { inventoryQueries, type Inventory } from '@/modules/inventory'
 import { accountQueries } from '@/modules/accounts'
 import { budgetQueries } from '@/modules/budgets'
 import { statisticsQueries } from '@/modules/statistics'
@@ -9,11 +10,13 @@ import { aiQueries } from '@/modules/ai'
 import { transactionQueries, type Transaction } from '@/modules/transactions'
 import { liabilityQueries } from '@/modules/liabilities'
 import { useQueryIdentity } from '@/platform/query'
+import { useHomeSpending, type SpendingView } from './home/spending'
 import type { ResourceState } from './home/readModels'
 
 export interface HomeOverviewOptions {
+  spendingView?: () => SpendingView | undefined
   currentMonth?: MaybeRefOrGetter<string>
-  optional?: () => { lending: boolean; family: boolean; ai: boolean; budgetDetails: boolean; accountIds: string[] }
+  optional?: () => { inventory: boolean; lending: boolean; family: boolean; ai: boolean; budgetDetails: boolean; accountIds: string[] }
 }
 
 interface QueryObservation<Data> {
@@ -27,11 +30,12 @@ export function useHomeOverview(options: HomeOverviewOptions = {}) {
   const identity = useQueryIdentity()
   const client = useQueryClient()
   const ownerReady = computed(() => identity.value.userId !== null)
-  const refreshedMonth = ref(dayjs().format('YYYY-MM'))
-  const month = computed(() => toValue(options.currentMonth) ?? refreshedMonth.value)
-  watch(identity, () => { refreshedMonth.value = dayjs().format('YYYY-MM') }, { flush: 'sync' })
+  const today = ref(dayjs().format('YYYY-MM-DD'))
+  const spending = useHomeSpending(today, () => options.spendingView?.())
+  const month = computed(() => toValue(options.currentMonth) ?? today.value.slice(0, 7))
+  watch(identity, () => { today.value = dayjs().format('YYYY-MM-DD') }, { flush: 'sync' })
   const optional = computed(() => options.optional?.() ?? {
-    lending: true, family: true, ai: true, budgetDetails: false, accountIds: [],
+    inventory: false, lending: true, family: true, ai: true, budgetDetails: false, accountIds: [],
   })
   const accountIds = computed(() => [...new Set(optional.value.accountIds)])
   const reads = computed(() => ({
@@ -56,6 +60,11 @@ export function useHomeOverview(options: HomeOverviewOptions = {}) {
     ai: useQuery(computed(() => reads.value.ai)),
     budgetDetails: useQuery(computed(() => reads.value.budgetDetails)),
   }
+  const inventoryReads = computed(() => ownerReady.value && optional.value.inventory
+    ? [inventoryQueries.current(identity.value)] : [])
+  const inventoryResults = useQueries({ queries: inventoryReads })
+  const inventory = computed(() => resource<Inventory>(inventoryResults.value[0],
+    inventoryReads.value[0]?.queryKey ?? [], optional.value.inventory, '物品待办'))
   const accountReads = computed(() => accountIds.value.map(id =>
     transactionQueries.list(identity.value, { account_id: id, page_size: 3 }),
   ))
@@ -101,12 +110,13 @@ export function useHomeOverview(options: HomeOverviewOptions = {}) {
     ['债务提醒', debt.value], ['预算', budget.value],
   ] as const)
   const extras = computed(() => [
-    ['借贷', lending.value], ['家庭成员', family.value], ['AI 分析', ai.value], ['分类预算', budgetDetails.value],
+    ['物品待办', inventory.value], ['借贷', lending.value], ['家庭成员', family.value], ['AI 分析', ai.value], ['分类预算', budgetDetails.value],
     ...Object.entries(accountTransactions.value).map(([id, result]) => [`账户记录:${id}`, result] as const),
   ] as const)
   const failures = computed(() => [...core.value, ...extras.value].filter(([, result]) => result.phase === 'error').map(([label]) => label))
   const loading = computed(() => !ownerReady.value || [
     ...Object.values(queries).map(query => query.isFetching.value),
+    ...inventoryResults.value.map(query => query.isFetching),
     ...accountTransactionQueries.value.map(query => query.isFetching),
   ].some(Boolean))
   const accountsLoading = computed(() => !ownerReady.value || queries.accounts.isFetching.value)
@@ -121,13 +131,14 @@ export function useHomeOverview(options: HomeOverviewOptions = {}) {
   async function loadOptional(force = false): Promise<'success' | 'partial' | 'stale'> {
     const owner = JSON.stringify(identity.value)
     if (!ownerReady.value) return 'partial'
-    refreshedMonth.value = dayjs().format('YYYY-MM')
+    today.value = dayjs().format('YYYY-MM-DD')
     const freshness = force ? { staleTime: 0 } : {}
     await Promise.allSettled([
       reads.value.lending.enabled ? client.fetchQuery({ ...reads.value.lending, ...freshness }) : undefined,
       reads.value.family.enabled ? client.fetchQuery({ ...reads.value.family, ...freshness }) : undefined,
       reads.value.ai.enabled ? client.fetchQuery({ ...reads.value.ai, ...freshness }) : undefined,
       reads.value.budgetDetails.enabled ? client.fetchQuery({ ...reads.value.budgetDetails, ...freshness }) : undefined,
+      ...inventoryReads.value.map(read => client.fetchQuery({ ...read, ...freshness })),
       ...accountReads.value.map(read => client.fetchQuery({ ...read, ...freshness })),
     ])
     if (owner !== JSON.stringify(identity.value)) return 'stale'
@@ -137,22 +148,22 @@ export function useHomeOverview(options: HomeOverviewOptions = {}) {
   async function load(): Promise<'success' | 'partial' | 'failed' | 'stale'> {
     const owner = JSON.stringify(identity.value)
     if (!ownerReady.value) return 'failed'
-    refreshedMonth.value = dayjs().format('YYYY-MM')
+    today.value = dayjs().format('YYYY-MM-DD')
     await nextTick()
     if (owner !== JSON.stringify(identity.value)) return 'stale'
     await Promise.allSettled([
       queries.accounts.refetch({ cancelRefetch: false }), queries.overview.refetch({ cancelRefetch: false }),
       queries.recentTransactions.refetch({ cancelRefetch: false }), queries.debt.refetch({ cancelRefetch: false }),
-      queries.budget.refetch({ cancelRefetch: false }), loadOptional(true),
+      queries.budget.refetch({ cancelRefetch: false }), loadOptional(true), spending.reload(),
     ])
     if (owner !== JSON.stringify(identity.value)) return 'stale'
     if ([accounts, overview, recentTransactions].some(result => result.value.phase === 'error')) return 'failed'
-    return failures.value.length ? 'partial' : 'success'
+    return failures.value.length || spending.state.value?.phase === 'error' ? 'partial' : 'success'
   }
 
   return {
-    accounts, overview, budget, debt, recentTransactions, lending, family, ai, budgetDetails, accountTransactions,
-    ownerReady, month, failures, loading, accountsLoading, reloadAccounts, lastLoadedAt, values, load, loadOptional,
+    inventory, accounts, overview, budget, debt, recentTransactions, lending, family, ai, budgetDetails, accountTransactions,
+    spending: spending.state, ownerReady, month, failures, loading, accountsLoading, reloadAccounts, lastLoadedAt, values, load, loadOptional,
   }
 }
 

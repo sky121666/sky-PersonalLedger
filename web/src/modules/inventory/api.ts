@@ -1,6 +1,6 @@
 import type { AxiosRequestConfig } from 'axios'
 import {
-  getInventory, initializeInventory, createInventoryItem, updateInventoryItem,
+  recognizeInventoryItem, getInventory, initializeInventory, createInventoryItem, updateInventoryItem,
   createInventoryBatch, updateInventoryBatch, createInventoryCategory,
   updateInventoryCategory, deleteInventoryCategory,
 } from '@/contracts/generated/ledger'
@@ -10,15 +10,16 @@ import type {
   InventorySnapshot, InventoryItem, StockBatch, InventoryCategory as ItemCategory,
 } from '@/contracts/generated/model'
 export type {
-  StockStatus, ItemKind, InventoryAppearance as Appearance,
+  RecognizeInventoryRequest, InventoryRecognizeCandidate, StockStatus, ItemKind, InventoryAppearance as Appearance,
   InventoryCategory as ItemCategory, StockBatch, InventoryItem,
 } from '@/contracts/generated/model'
 
 export type Inventory = InventorySnapshot
-export type BatchInput = Pick<StockBatch, 'location' | 'status' | 'expires_on'>
-export type ItemInput = Pick<InventoryItem, 'name' | 'spec' | 'category_id' | 'appearance'>
+export type BatchInput = Pick<StockBatch, 'location' | 'status' | 'expires_on'> & Partial<Pick<StockBatch, 'quantity' | 'unit' | 'opened_on'>>
+export type ItemInput = Pick<InventoryItem, 'name' | 'spec' | 'category_id' | 'appearance'> & Pick<CreateInventoryItemRequest, 'need_restock' | 'barcode'>
 export type CategoryInput = Omit<ItemCategory, 'id' | 'version' | 'archived'>
 export const inventoryApi = {
+  recognize: async (body: Parameters<typeof recognizeInventoryItem>[0], config?: AxiosRequestConfig) => (await recognizeInventoryItem(body, config)).data,
   list: async (config?: AxiosRequestConfig) => (await getInventory(config)).data,
   initialize: async (config?: AxiosRequestConfig) => (await initializeInventory({}, config)).data,
   create: async (body: CreateInventoryItemRequest, config?: AxiosRequestConfig) => (await createInventoryItem(body, config)).data,

@@ -5,7 +5,7 @@ import ui from '@nuxt/ui/vite'
 import { nuxtUIOptions } from './nuxt-ui.config.ts'
 import { fileURLToPath, URL } from 'node:url'
 
-const backendTarget = process.env.LEDGER_DEV_API_URL || 'http://127.0.0.1:30551'
+const backendTarget = 'http://127.0.0.1:30551'
 let buildBase = '/'
 
 export default defineConfig({
@@ -15,6 +15,17 @@ export default defineConfig({
     vue(),
     tailwindcss(),
     ui(nuxtUIOptions),
+    {
+      name: 'single-demo',
+      apply: 'serve',
+      enforce: 'post',
+      config({ server }, { isPreview }) {
+        if (isPreview || server?.port !== 30550 || server.host !== '127.0.0.1' ||
+          server.strictPort !== true || server.hmr === false) {
+          throw new Error('Use the existing Demo at http://127.0.0.1:30550 with HMR.')
+        }
+      },
+    },
     {
       name: 'record-loading-base',
       apply: 'build',

@@ -229,6 +229,8 @@ function applyPreset() {
   if (busy.value || awaitingReadback.value || createResultUncertain.value) return
   const preset = presets.value.find(item => item.id === selectedPresetId.value)
   if (!preset) return
+  if (form.base_url && (!validBaseURL(form.base_url) || !validBaseURL(preset.base_url)
+    || new URL(form.base_url).origin !== new URL(preset.base_url).origin)) form.api_key = ''
   Object.assign(form, { name: preset.name, provider_type: preset.provider_type, base_url: preset.base_url, model: preset.model })
   urlInvalid.value = false
   formError.value = ''
@@ -303,6 +305,8 @@ async function saveProvider() {
     if (!editingProviderId.value && (!status || status >= 500 || status === 408)) {
       createResultUncertain.value = true
       formError.value = '新增结果未确认，填写内容已保留。为避免重复创建，请返回并核对服务列表；若已存在，请编辑该服务。'
+    } else if (status === 400 && message === 'ai provider origin changed; supply a new key') {
+      formError.value = '服务地址已更换，请填写新服务的密钥。'
     } else if (status === 400 && message === 'ai provider base url is invalid') {
       urlInvalid.value = true
       formError.value = '服务器拒绝此接口地址，填写内容已保留。本机或内网服务需由服务器允许相应的出站访问，请检查地址和服务器设置后重试。'
@@ -459,7 +463,7 @@ onBeforeUnmount(() => {
         <p v-if="providersLoading" :class="uiFinanceMuted" role="status">正在读取服务配置…</p>
         <div v-else-if="providers?.length === 0 && !loadError" class="finance-empty">
           <h3>尚未添加 AI 服务</h3>
-          <p>添加一个分析服务，开始使用 AI 报告。</p>
+          <p>智能快记和财务报告共用这里的模型。拍小票需选择支持识图的模型。</p>
         </div>
         <ul v-if="providers?.length" class="ai-settings-providers" :aria-busy="providersLoading">
           <li v-for="provider in providers" :key="provider.id" class="ai-settings-provider">
@@ -490,14 +494,14 @@ onBeforeUnmount(() => {
             <select id="ai-service-preset" v-model="selectedPresetId" :class="uiFinanceInput" :disabled="presetsLoading" @change="applyPreset">
               <option value="">自定义 / 保留当前配置</option><option v-for="preset in presets" :key="preset.id" :value="preset.id">{{ preset.name }}</option>
             </select>
-            <span :class="uiFinanceMuted">选择预设会填入名称、地址和模型，保留已输入的密钥与启停状态。</span>
+            <span :class="uiFinanceMuted">预设会填入名称、地址和模型。切换服务会清空已输入的密钥。</span>
             <p v-if="presetsError" :class="uiFinanceFormError" role="alert">{{ presetsError }} <button type="button" class="ai-settings-text-button" :disabled="presetsLoading" @click="loadPresets">重试</button></p>
           </div>
           <div :class="uiFinanceField"><label for="ai-service-name">显示名称</label><input id="ai-service-name" v-model="form.name" :class="uiFinanceInput" required autocomplete="off" /></div>
           <div :class="uiFinanceField"><label for="ai-service-model">模型</label><input id="ai-service-model" v-model="form.model" :class="uiFinanceInput" list="ai-service-models" required autocomplete="off" spellcheck="false" aria-describedby="ai-model-help" /><span id="ai-model-help" :class="uiFinanceMuted">可自由输入服务支持的模型名称。</span><datalist id="ai-service-models"><option v-for="model in modelSuggestions" :key="model" :value="model" /></datalist></div>
           <div :class="uiAISettingsField"><label for="ai-service-url">接口地址</label><input id="ai-service-url" v-model="form.base_url" :class="uiFinanceInput" type="url" required autocomplete="off" spellcheck="false" :aria-invalid="urlInvalid" aria-describedby="ai-url-help ai-form-error" /><span id="ai-url-help" :class="uiFinanceMuted">使用 http 或 https 地址，不含用户名、密码、查询参数或片段。本地服务还需符合服务器的网络访问策略。</span></div>
-          <div :class="uiAISettingsField"><label for="ai-service-key">API Key</label><input id="ai-service-key" v-model="form.api_key" :class="uiFinanceInput" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="none" aria-describedby="ai-key-help" /><span id="ai-key-help" :class="uiFinanceMuted">{{ editingProviderId ? '留空保留已保存的密钥；现有密钥不会回显。' : '无需鉴权的本地服务可留空；其他服务请填写其密钥。' }} 保存成功后清空输入。</span></div>
-          <label class="ai-settings-check ai-settings-full"><input v-model="form.enabled" type="checkbox" /><span>启用此服务<span :class="uiFinanceMuted">停用后不参与报告生成，配置仍会保留。</span></span></label>
+          <div :class="uiAISettingsField"><label for="ai-service-key">API Key</label><input id="ai-service-key" v-model="form.api_key" :class="uiFinanceInput" type="password" autocomplete="new-password" spellcheck="false" autocapitalize="none" aria-describedby="ai-key-help" /><span id="ai-key-help" :class="uiFinanceMuted">{{ editingProviderId ? '同一服务可留空沿用原密钥。更换服务后需填写新密钥。' : '无需鉴权的本地服务可留空；其他服务请填写其密钥。' }} 保存成功后清空输入。</span></div>
+          <label class="ai-settings-check ai-settings-full"><input v-model="form.enabled" type="checkbox" /><span>启用此服务<span :class="uiFinanceMuted">停用后，智能快记和财务报告将不再使用此服务。</span></span></label>
         </fieldset>
         <p v-if="formError" id="ai-form-error" :class="uiFinanceFormError" role="alert">{{ formError }}</p>
         <footer class="ai-settings-form-footer">

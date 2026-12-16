@@ -45,13 +45,18 @@ describe('ContinuityLink', () => {
       `,
     }, { global: { plugins: [router] } })
 
-    const blankEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-    wrapper.get('#blank').element.dispatchEvent(blankEvent)
-    expect(blankEvent.defaultPrevented).toBe(false)
-
-    const dlEvent = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
-    wrapper.get('#dl').element.dispatchEvent(dlEvent)
-    expect(dlEvent.defaultPrevented).toBe(false)
+    for (const id of ['#blank', '#dl']) {
+      const link = wrapper.get(id).element
+      // Observe the component's decision before happy-dom follows the URL.
+      let intercepted: boolean | undefined
+      link.addEventListener('click', event => {
+        intercepted = event.defaultPrevented
+        event.preventDefault()
+      }, { once: true })
+      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 }))
+      expect(intercepted, id).toBe(false)
+    }
+    wrapper.unmount()
     expect(pushSpy).not.toHaveBeenCalled()
   })
 

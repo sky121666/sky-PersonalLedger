@@ -2,15 +2,11 @@
 import {
   uiControlBounds,
   uiFinanceIconButton,
-  uiTwoColumnWideGrid,
-  uiSummaryTile,
-  uiSummaryValue,
   uiMutedCaption,
   uiFinanceMuted,
   uiMediumText,
   uiPrimarySubmit,
   uiQuietHint,
-  uiQuietCaption,
   uiQuietCaptionBelow,
   uiQuietText,
   uiCyanButton,
@@ -34,6 +30,7 @@ import {
   uiFinanceDangerButton
 } from '@/design-system/uiClasses'
 import { inputMutedClass, inputStrongClass, buttonWideClass, captionInlineClass, switchThumbClass, captionSimpleClass, fieldsetClass, toggleClass } from '@/design-system/formStyles'
+import LedgerBookmarks from '../LedgerBookmarks.vue'
 import AppDialog from '@/design-system/components/AppDialog.vue'
 import { optionIndex } from '@/design-system/components/optionNavigation'
 import FinancePage from '@/design-system/components/FinancePage.vue'
@@ -49,10 +46,17 @@ import {
   FolderOpen, Copy, RefreshCw, Clock, Key, Trash2, Plus, Smartphone
 } from '@lucide/vue'
 import type { UpdateNotificationParams } from '../notificationApi'
+import { accountQueries } from '@/modules/accounts/index'
+import { OfflineEntrySettings } from '@/modules/transactions'
+import { supportsOfflineEntry } from '@/offlineEntry'
+import { useQuery } from '@tanstack/vue-query'
 import { useSettingsCommands } from '../commands'
 import { useSettingsReads, useSettingsStatistics } from '../queries'
+import { restoreIndicator } from '../restoreSession'
 import {
   type TransactionImportPreview,
+  type BillResult,
+  BillReconciliation,
   useDataToolsReads,
   useDataToolsCommands,
   type AutoBackupSettings
@@ -92,6 +96,14 @@ const showLogoutModal = ref(false)
 const showAboutModal = ref(false)
 const showPasswordModal = ref(false)
 const showRestoreModal = ref(false)
+const restoreStatus = ref('')
+function updateRestoreStatus() {
+  const { userId, apiBase } = identityReads.identity.value
+  restoreStatus.value = userId === null ? '' : restoreIndicator(`${apiBase}:${userId}`)
+}
+watch([identityReads.identity, showRestoreModal], updateRestoreStatus, { immediate: true, flush: 'sync' })
+onMounted(() => window.addEventListener('storage', updateRestoreStatus))
+onBeforeUnmount(() => window.removeEventListener('storage', updateRestoreStatus))
 const showTransactionImportModal = ref(false)
 const showSecurityModal = ref(false)
 const showProfileModal = ref(false)
@@ -254,8 +266,38 @@ watch(() => [passwordForm.value.newPassword, passwordForm.value.confirmPassword]
 // Backup & Restore
 const backupLoading = ref(false)
 const transactionImportFile = ref<File | null>(null)
-const transactionImportPreview = ref<TransactionImportPreview | null>(null)
+const reconciling = ref(false)
+const billPreviewTitle = ref<HTMLElement>()
+watch(reconciling, active => {
+  if (!active) billPreviewTitle.value?.focus()
+}, { flush: 'post' })
+const transactionImportPreview = ref<BillResult | null>(null)
+const hasBillDecisions = computed(() => {
+  const preview = transactionImportPreview.value
+  return preview && billChannel(preview.format) && (preview.linked_rows || preview.skipped_rows)
+})
+watch([showTransactionImportModal, transactionImportPreview], () => { reconciling.value = false }, { flush: 'sync' })
 const transactionImportHistory = ref<TransactionImportPreview[]>([])
+const billMode = ref(false)
+const billAccountId = ref('')
+const billAccounts = useQuery(computed(() => {
+  const query = accountQueries.list(identityReads.identity.value)
+  return { ...query, enabled: !!query.enabled && showTransactionImportModal.value && billMode.value }
+}))
+const activeBillAccounts = computed(() => billAccounts.data.value?.list.filter(account => !account.is_archived) ?? [])
+const billTarget = computed(() => activeBillAccounts.value.find(account => account.id === billAccountId.value))
+function billChannel(format: string) {
+  return format === 'wechat' ? '微信支付' : format === 'alipay' ? '支付宝' : ''
+}
+function changeImportMode(external: boolean) {
+  if (transactionImportWriting.value) return
+  transactionImportRequests.begin()
+  transactionImportLoading.value = false
+  transactionImportFile.value = null
+  transactionImportPreview.value = null
+  billMode.value = external
+  billAccountId.value = ''
+}
 const transactionImportLoading = ref(false)
 const transactionImportWriting = ref(false)
 const transactionImportRequests = createRequestGeneration()
@@ -267,6 +309,7 @@ const importDeadline = computed(() => {
 })
 const importExpired = computed(() => importDeadline.value !== null && importDeadline.value <= importNow.value)
 const transactionImportCanRollback = computed(() => transactionImportPreview.value?.status === 'committed'
+  && transactionImportPreview.value.created_rows > 0
   && importDeadline.value !== null && !importExpired.value)
 function refreshImportExpiry() {
   clearTimeout(importExpiryTimer)
@@ -287,7 +330,8 @@ const transactionImportCanCommit = computed(() => {
   return Boolean(
     preview &&
     (preview.status === 'previewed' || preview.status === 'validated') &&
-    preview.invalid_rows === 0
+    preview.id && preview.invalid_rows === 0 && preview.valid_rows > preview.duplicate_rows &&
+    (billChannel(preview.format) ? preview.rows.some(row => row.account) : ['csv', 'json'].includes(preview.format))
   )
 })
 
@@ -316,6 +360,7 @@ const notificationForm = ref({
   notify_payment_due: true,
   notify_budget_alert: true,
   notify_lending_due: true,
+  notify_inventory_expiry: true,
   notify_annual_report: true,
   advance_days: 3
 })
@@ -347,26 +392,26 @@ const menuGroups = [
   {
     title: '系统与安全',
     items: [
-      { icon: Moon, label: '外观设置', desc: '主题、首页与导航', action: () => navigateTo('appearance'), color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-      { icon: Bell, label: '通知设置', desc: '消息提醒配置', action: openNotificationModal, color: 'text-orange-500', bg: 'bg-orange-50 dark:bg-orange-900/30' },
-      { icon: Lock, label: '修改密码', desc: '更新登录密码', action: openPasswordModal, color: 'text-green-500', bg: 'bg-green-50 dark:bg-green-900/30' },
-      { icon: Shield, label: '安全入口', desc: '防止暴力破解', action: openSecurityModal, color: 'text-red-500', bg: 'bg-red-50 dark:bg-red-900/30' },
-      { icon: Smartphone, label: 'API Token', desc: 'App/API 访问令牌', action: openApiTokenModal, color: 'text-cyan-500', bg: 'bg-cyan-50 dark:bg-cyan-900/30' }
+      { icon: Moon, label: '外观设置', desc: '主题、首页与导航', action: () => navigateTo('appearance'), tone: 'primary' },
+      { icon: Bell, label: '通知设置', desc: '消息提醒配置', action: openNotificationModal, tone: 'warning' },
+      { icon: Lock, label: '修改密码', desc: '更新登录密码', action: openPasswordModal, tone: 'success' },
+      { icon: Shield, label: '安全入口', desc: '防止暴力破解', action: openSecurityModal, tone: 'warning' },
+      { icon: Smartphone, label: 'API Token', desc: 'App/API 访问令牌', action: openApiTokenModal, tone: 'accent' }
     ]
   },
   {
     title: '数据管理',
     items: [
-      { icon: HardDrive, label: '数据备份', desc: '账本与附件备份', action: handleBackup, color: 'text-blue-500', bg: 'bg-blue-50 dark:bg-blue-900/30' },
-      { icon: Download, label: '恢复备份', desc: '导入数据文件', action: () => showRestoreModal.value = true, color: 'text-purple-500', bg: 'bg-purple-50 dark:bg-purple-900/30' },
-      { icon: Upload, label: '交易导入', desc: '预览并导入 CSV / JSON', action: openTransactionImport, color: 'text-cyan-500', bg: 'bg-cyan-50 dark:bg-cyan-900/30' },
-      { icon: Clock, label: '自动备份', desc: '定时自动备份数据', action: openAutoBackupModal, color: 'text-green-500', bg: 'bg-green-50 dark:bg-green-900/30' },
+      { icon: HardDrive, label: '数据备份', desc: '账本与附件备份', action: handleBackup, tone: 'primary' },
+      { icon: Download, restore: true, label: '恢复备份', desc: '导入数据文件', action: () => showRestoreModal.value = true, tone: 'accent' },
+      { icon: Upload, label: '交易导入', desc: '微信支付、支付宝、CSV / JSON', action: openTransactionImport, tone: 'accent' },
+      { icon: Clock, label: '自动备份', desc: '定时自动备份数据', action: openAutoBackupModal, tone: 'success' },
     ]
   },
   {
     title: '关于',
     items: [
-      { icon: Info, label: '关于应用', desc: `版本 v${appVersion}`, action: () => { showAboutModal.value = true }, color: 'text-gray-500', bg: 'bg-gray-100 dark:bg-gray-800' }
+      { icon: Info, label: '关于应用', desc: `版本 v${appVersion}`, action: () => { showAboutModal.value = true }, tone: 'neutral' }
     ]
   }
 ]
@@ -815,6 +860,8 @@ async function handleBackup() {
 async function openTransactionImport() {
   if (transactionImportWriting.value) return
   const generation = transactionImportRequests.begin()
+  billMode.value = false
+  billAccountId.value = ''
   showTransactionImportModal.value = true
   transactionImportFile.value = null
   transactionImportPreview.value = null
@@ -829,6 +876,7 @@ async function openTransactionImport() {
       ? await dataToolsReads.importDetail(latest.id)
       : null
     if (transactionImportRequests.isLatest(generation)) {
+      if (latest && restoredPreview?.id !== latest.id) throw Error('导入批次不匹配，请重新读取')
       transactionImportPreview.value = restoredPreview
     }
   } catch (error: any) {
@@ -839,7 +887,7 @@ async function openTransactionImport() {
 }
 
 function closeTransactionImport() {
-  if (transactionImportLoading.value) return
+  if (transactionImportLoading.value || transactionImportWriting.value) return
   transactionImportRequests.begin()
   showTransactionImportModal.value = false
   transactionImportFile.value = null
@@ -856,22 +904,26 @@ function handleTransactionImportFileSelect(event: Event) {
   transactionImportRequests.begin()
   transactionImportLoading.value = false
   transactionImportFile.value = target.files?.[0] || null
+  target.value = ''
   transactionImportPreview.value = null
 }
 
 async function previewTransactionImport() {
   if (transactionImportLoading.value) return
   if (!transactionImportFile.value) {
-    toast.warning('请选择 CSV 或 JSON 文件')
+    toast.warning('请选择交易文件')
     return
   }
+  if (billMode.value && (!billTarget.value || billAccounts.isError.value)) return
   const generation = transactionImportRequests.begin()
   transactionImportLoading.value = true
   try {
-    const preview = await transactionImportApi.preview(transactionImportFile.value)
+    const preview = await transactionImportApi.preview(transactionImportFile.value, billMode.value ? billTarget.value?.id : undefined)
     if (!transactionImportRequests.isLatest(generation)) return
+    if (preview.status !== 'previewed' || !preview.id) throw Error('预览状态异常，请重新读取批次')
+    const matchesSource = billMode.value ? billChannel(preview.format) : ['csv', 'json'].includes(preview.format)
+    if (!matchesSource) throw Error('文件与所选来源不符，请切换来源后重新预览')
     setTransactionImportPreview(preview)
-    toast.success('导入预览已生成，尚未修改账本')
   } catch (error: any) {
     if (transactionImportRequests.isLatest(generation)) toast.error(error.message || '导入预览失败')
   } finally {
@@ -888,8 +940,8 @@ async function validateTransactionImport() {
   try {
     const validated = await transactionImportApi.validate(preview.id)
     if (!transactionImportRequests.isLatest(generation)) return
+    if (validated.id !== preview.id || validated.status !== 'validated') throw Error('校验状态未确认，请重新读取批次')
     setTransactionImportPreview(validated)
-    toast.success('已按当前账户和分类重新验证')
   } catch (error: any) {
     if (transactionImportRequests.isLatest(generation)) toast.error(error.message || '重新验证失败')
   } finally {
@@ -900,17 +952,21 @@ async function validateTransactionImport() {
 async function commitTransactionImport() {
   if (transactionImportLoading.value) return
   const preview = transactionImportPreview.value
-  if (!preview || !transactionImportCanCommit.value) return
-  transactionImportLoading.value = true
-  transactionImportWriting.value = true
-  try {
-    setTransactionImportPreview(await transactionImportApi.commit(preview.id))
-    toast.success('交易已导入；整批撤销的截止时间见下方说明')
-  } catch (error: any) {
-    toast.error(error.message || '导入提交失败，请重新验证')
-  } finally {
-    transactionImportLoading.value = false
-    transactionImportWriting.value = false
+  if (!preview || !transactionImportCanCommit.value || reconciling.value) return
+  if (billChannel(preview.format)) {
+    reconciling.value = true
+    return
+  }
+  await writeTransactionImport(preview, 'commit')
+}
+
+function returnFromReconciliation(reload: boolean) {
+  reconciling.value = false
+  const preview = transactionImportPreview.value
+  if (reload && preview) {
+    transactionImportPreview.value = null
+    transactionImportFile.value = null
+    void selectTransactionImport(preview)
   }
 }
 
@@ -920,16 +976,29 @@ async function rollbackTransactionImport() {
   if (!preview || preview.status !== 'committed') return
   refreshImportExpiry()
   if (!transactionImportCanRollback.value || Date.parse(preview.expires_at) <= Date.now()) return
+  await writeTransactionImport(preview, 'rollback')
+}
+
+async function writeTransactionImport(preview: TransactionImportPreview, action: 'commit' | 'rollback') {
+  const generation = transactionImportRequests.begin()
   transactionImportLoading.value = true
   transactionImportWriting.value = true
   try {
-    setTransactionImportPreview(await transactionImportApi.rollback(preview.id))
-    toast.success('本次导入已完整撤销')
+    const updated = await transactionImportApi[action](preview.id)
+    if (!transactionImportRequests.isLatest(generation)) return
+    const expected = action === 'commit' ? 'committed' : 'rolled_back'
+    if (updated.id !== preview.id || updated.status !== expected) throw Error('操作结果未确认')
+    setTransactionImportPreview(updated)
   } catch (error: any) {
-    toast.error(error.message || '撤销导入失败')
+    if (!transactionImportRequests.isLatest(generation)) return
+    transactionImportPreview.value = null
+    transactionImportFile.value = null
+    toast.error(`${error.message || '操作结果未确认'}，请重新读取近期批次`)
   } finally {
-    transactionImportLoading.value = false
-    transactionImportWriting.value = false
+    if (transactionImportRequests.isLatest(generation)) {
+      transactionImportLoading.value = false
+      transactionImportWriting.value = false
+    }
   }
 }
 
@@ -948,6 +1017,9 @@ async function selectTransactionImport(preview: TransactionImportPreview) {
   try {
     const selected = await dataToolsReads.importDetail(preview.id)
     if (!transactionImportRequests.isLatest(generation)) return
+    if (selected.id !== preview.id) throw Error('导入批次不匹配，请重新读取')
+    billMode.value = false
+    billAccountId.value = ''
     setTransactionImportPreview(selected)
     transactionImportFile.value = null
   } catch (error: any) {
@@ -1063,6 +1135,10 @@ function formatFileSize(bytes: number) {
 }
 watch(identityReads.identity, () => {
   transactionImportRequests.begin()
+  transactionImportLoading.value = false
+  transactionImportWriting.value = false
+  billMode.value = false
+  billAccountId.value = ''
   profileOwner.value = null
   profileReady.value = false
   profileLoading.value = false
@@ -1120,45 +1196,48 @@ watch(dataToolsReads.state.backupFiles.data, value => {
 
       <button type="button" class="finance-profile-trigger w-full" aria-label="编辑个人信息" @click="openProfileModal">
         <span class="finance-profile-avatar"><img v-if="currentProfile?.avatar" :src="currentProfile.avatar" alt="个人头像" /><User v-else :size="24" /></span>
-        <span class="flex-1 min-w-0"><span class="finance-title-line"><span class="text-base font-semibold">{{ currentProfile?.nickname || '个人资料' }}</span></span><span class="finance-subtitle block">{{ currentProfile?.bio || '点击编辑个人信息' }}</span></span>
+        <span class="flex-1 min-w-0"><span class="finance-title-line"><span class="text-base font-semibold">{{ currentProfile?.nickname || '个人资料' }}</span></span><span v-if="currentProfile?.bio" class="finance-subtitle block">{{ currentProfile.bio }}</span></span>
+        <ChevronRight :size="17" aria-hidden="true" />
       </button>
 
     <div class="space-y-6">
        <!-- Stats Cards -->
-       <div :class="uiTwoColumnWideGrid">
-          <div :class="uiSummaryTile">
-             <div :class="uiSummaryValue">{{ userStats.totalTransactions ?? '—' }}</div>
-             <div :class="uiMutedCaption">累计记账</div>
-          </div>
-          <div :class="uiSummaryTile">
-             <div :class="uiSummaryValue">{{ userStats.accountCount ?? '—' }}</div>
-             <div :class="uiMutedCaption">账户数量</div>
-          </div>
+       <div class="settings-stats">
+          <button type="button" @click="navigateTo('transactions')">
+            <span>累计记账</span><strong class="font-nums">{{ userStats.totalTransactions ?? '—' }}</strong>
+            <ChevronRight :size="15" aria-hidden="true" />
+          </button>
+          <button type="button" @click="navigateTo('accounts')">
+            <span>账户数量</span><strong class="font-nums">{{ userStats.accountCount ?? '—' }}</strong>
+            <ChevronRight :size="15" aria-hidden="true" />
+          </button>
        </div>
 
       <!-- Settings Groups -->
-      <div class="space-y-6">
+      <div class="settings-groups">
         <div v-for="(group, gi) in menuGroups" :key="gi">
           <h2 class="settings-group-title">{{ group.title }}</h2>
-          <div class="bg-white/70 dark:bg-[#1C1C1E]/70 backdrop-blur-xl rounded-[20px] overflow-hidden shadow-sm border border-white/40 dark:border-white/5">
+          <div class="settings-surface">
             <button
               v-for="(item, ii) in group.items"
               :key="ii"
               class="settings-row group"
               :aria-label="item.label"
-              :aria-describedby="item.label === '外观设置' ? 'settings-appearance-hint' : undefined"
+              :aria-describedby="item.label === '外观设置' ? 'settings-appearance-hint' : 'restore' in item && restoreStatus ? 'settings-restore-state' : undefined"
               @click="item.action"
             >
               <div 
-                class="w-8 h-8 rounded-[10px] flex items-center justify-center mr-3.5 shadow-sm"
-                :class="item.bg"
+                class="settings-symbol" :data-tone="item.tone"
               >
-                <component :is="item.icon" :size="16" :class="item.color" />
+                <component :is="item.icon" :size="18" aria-hidden="true" />
               </div>
               <div class="flex-1 min-w-0 text-left"><div class="settings-row-label">{{ item.label }}</div><div v-if="item.label === '外观设置'" id="settings-appearance-hint" class="finance-subtitle">{{ item.desc }}</div></div>
               
-              <ChevronRight :size="16" class="text-gray-300 dark:text-gray-600 group-hover:text-gray-400 transition-colors" />
+              <span v-if="'restore' in item && restoreStatus" id="settings-restore-state" role="status">{{ restoreStatus }}</span>
+              <ChevronRight :size="16" class="settings-chevron" aria-hidden="true" />
             </button>
+            <LedgerBookmarks v-if="group.title === '数据管理'" />
+            <OfflineEntrySettings v-if="group.title === '数据管理' && supportsOfflineEntry()" class="px-4" />
           </div>
         </div>
       </div>
@@ -1289,8 +1368,33 @@ watch(dataToolsReads.state.backupFiles.data, value => {
 
     <!-- Transaction Import Modal -->
     <AppDialog v-if="showTransactionImportModal" title="交易导入" :busy="transactionImportWriting" :return-focus="settingsTrigger" sheet @close="closeTransactionImport()">
-      <fieldset :disabled="transactionImportWriting" :class="fieldsetClass" @click.capture="captureNestedTrigger"><div class="space-y-5">
-            <input ref="transactionFileInput" type="file" accept=".csv,.json,text/csv,application/json" class="hidden" tabindex="-1" aria-label="交易文件" :disabled="transactionImportWriting" @change="handleTransactionImportFileSelect" />
+      <BillReconciliation v-if="reconciling && transactionImportPreview" :preview="transactionImportPreview"
+        :read="dataToolsReads.reconciliation" :submit="transactionImportApi.reconcile"
+        @busy="transactionImportWriting = $event" @back="returnFromReconciliation" @done="setTransactionImportPreview" />
+      <fieldset v-else :disabled="transactionImportWriting" :class="fieldsetClass" @click.capture="captureNestedTrigger"><div class="space-y-5">
+            <input ref="transactionFileInput" type="file" :accept="billMode ? '.csv,.xlsx' : '.csv,.json,text/csv,application/json'" class="hidden" tabindex="-1" aria-label="交易文件" :disabled="transactionImportWriting" @change="handleTransactionImportFileSelect" />
+            <div v-if="!transactionImportPreview" class="space-y-3">
+              <div class="flex gap-2 text-sm">
+                <button v-for="external in [false, true]" :key="String(external)" type="button"
+                  class="flex-1 min-h-11 rounded-xl px-2" :aria-pressed="billMode === external"
+                  :class="billMode === external ? 'bg-cyan-100 text-cyan-900 dark:bg-cyan-900 dark:text-cyan-100' : uiMutedButton"
+                  @click="billMode !== external && changeImportMode(external)">
+                  {{ external ? '微信支付 / 支付宝' : '标准文件' }}
+                </button>
+              </div>
+              <template v-if="billMode">
+                <label class="block text-sm">目标账户
+                  <select v-model="billAccountId" name="bill-account" :style="uiControlBounds" :class="uiPlainInput" :disabled="transactionImportLoading || billAccounts.isError.value">
+                    <option value="" disabled>请选择活跃账户</option>
+                    <option v-for="account in activeBillAccounts" :key="account.id" :value="account.id">{{ account.name }}</option>
+                  </select>
+                </label>
+                <p v-if="billAccounts.isPending.value" role="status">正在读取账户…</p>
+                <button v-else-if="billAccounts.isError.value || !activeBillAccounts.length" type="button" :class="uiMutedButton" @click="billAccounts.refetch()">
+                  {{ billAccounts.isError.value ? '账户读取失败' : '暂无活跃账户' }}，重新读取
+                </button>
+              </template>
+            </div>
               <button
                 v-if="!transactionImportPreview"
                 type="button"
@@ -1302,33 +1406,40 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                 <Check v-if="transactionImportFile" :size="32" class="mx-auto mb-2 text-cyan-600" />
                 <Upload v-else :size="32" class="mx-auto mb-2 text-gray-400" />
                 <span class="block break-all font-medium text-sm text-gray-800 dark:text-gray-100">
-                  {{ transactionImportFile ? transactionImportFile.name : '选择交易 CSV 或 JSON 文件' }}
+                  {{ transactionImportFile ? transactionImportFile.name : billMode ? '选择原始账单文件' : '选择交易 CSV 或 JSON 文件' }}
                 </span>
-                <span class="block" :class="uiQuietHint">最大 5 MB、10,000 行。支持收支导入；转账须包含转入账户。当前导出 CSV 用于查看分析，不是完整备份。</span>
+                <span v-if="billMode" class="block" :class="uiQuietHint">微信支付 CSV / XLSX，支付宝 CSV。请先解压，最大 5 MB、10,000 行。</span>
+                <span v-else class="block" :class="uiQuietHint">最大 5 MB、10,000 行。支持收支导入；转账须包含转入账户。当前导出 CSV 用于查看分析，不是完整备份。</span>
               </button>
 
             <template v-if="transactionImportPreview">
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div class="rounded-2xl bg-gray-50 dark:bg-white/5 p-3">
-                  <div :class="uiQuietCaption">总行数</div>
-                  <div class="text-xl font-bold text-gray-900 dark:text-white mt-1">{{ transactionImportPreview.total_rows }}</div>
+              <p ref="billPreviewTitle" tabindex="-1" class="break-all text-sm font-medium">{{ transactionImportPreview.filename }}
+                <span v-if="billChannel(transactionImportPreview.format)" class="block">
+                  {{ billChannel(transactionImportPreview.format) }} · 目标账户 {{ transactionImportPreview.rows.find(row => row.account)?.account || '未确认' }}
+                </span>
+              </p>
+              <dl class="import-counts" aria-label="批次统计">
+                <div><dt>总行数</dt><dd>{{ transactionImportPreview.total_rows }}</dd></div>
+                <div v-if="transactionImportPreview.status === 'committed'">
+                  <dt>已导入</dt><dd :class="{ 'import-positive': transactionImportPreview.created_rows }">{{ transactionImportPreview.created_rows }}</dd>
                 </div>
-                <div class="rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 p-3">
-                  <div class="text-xs text-emerald-600">有效</div>
-                  <div class="text-xl font-bold text-emerald-700 dark:text-emerald-400 mt-1">{{ transactionImportPreview.valid_rows }}</div>
+                <div v-else-if="transactionImportPreview.status === 'rolled_back'">
+                  <dt>已撤销</dt><dd>{{ transactionImportPreview.rolled_back_rows }}</dd>
                 </div>
-                <div class="rounded-2xl bg-red-50 dark:bg-red-900/20 p-3">
-                  <div class="text-xs text-red-500">错误</div>
-                  <div class="text-xl font-bold text-red-600 dark:text-red-400 mt-1">{{ transactionImportPreview.invalid_rows }}</div>
+                <div v-else>
+                  <dt>去重后</dt><dd :class="{ 'import-positive': transactionImportPreview.valid_rows > transactionImportPreview.duplicate_rows }">{{ transactionImportPreview.valid_rows - transactionImportPreview.duplicate_rows }}</dd>
                 </div>
-                <div class="rounded-2xl bg-amber-50 dark:bg-amber-900/20 p-3">
-                  <div class="text-xs text-amber-600">重复跳过</div>
-                  <div class="text-xl font-bold text-amber-700 dark:text-amber-400 mt-1">{{ transactionImportPreview.duplicate_rows }}</div>
-                </div>
-              </div>
+                <template v-if="billChannel(transactionImportPreview.format) && transactionImportPreview.status === 'committed'">
+                  <div><dt>关联</dt><dd>{{ transactionImportPreview.linked_rows ?? 0 }}</dd></div>
+                  <div><dt>跳过</dt><dd>{{ transactionImportPreview.skipped_rows ?? 0 }}</dd></div>
+                </template>
+                <div><dt>错误</dt><dd :class="{ 'import-issue': transactionImportPreview.invalid_rows }">{{ transactionImportPreview.invalid_rows }}</dd></div>
+                <div><dt>重复</dt><dd :class="{ 'import-warning': transactionImportPreview.duplicate_rows }">{{ transactionImportPreview.duplicate_rows }}</dd></div>
+              </dl>
 
-              <div v-if="transactionImportPreview.status === 'committed'" class="rounded-2xl bg-emerald-50 dark:bg-emerald-900/20 p-4 text-sm text-emerald-700 dark:text-emerald-300">
-                <p>已导入 {{ transactionImportPreview.created_rows }} 条。撤销会移除本批导入的全部记录，不能只撤销其中几条。</p>
+              <p v-if="transactionImportPreview.status === 'committed' && transactionImportPreview.created_rows === 0" role="status" class="import-note"><Info :size="17" aria-hidden="true" />{{ hasBillDecisions ? '对账完成，未新增交易。' : '未新增交易，已跳过重复记录。' }}</p>
+              <div v-else-if="transactionImportPreview.status === 'committed'" role="status" class="rounded-2xl bg-(--ledger-success-surface) p-4 text-sm text-(--ledger-success-text)">
+                <p>已导入 {{ transactionImportPreview.created_rows }} 条。整批撤销会移除这些记录。修改交易后将无法整批撤销。</p>
                 <p v-if="importDeadline !== null" class="mt-2">
                   撤销截止：<time :datetime="transactionImportPreview.expires_at">{{ dayjs(transactionImportPreview.expires_at).format('YYYY-MM-DD HH:mm:ss Z') }}</time>（本地时间）。
                   <span v-if="importExpired">已过期，无法撤销本批导入。</span>
@@ -1336,13 +1447,17 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                 <p v-else class="mt-2">尚未确认撤销截止时间，暂不能撤销。请重新读取本批导入。</p>
                 <button v-if="importDeadline === null" type="button" :class="uiMutedButton" :disabled="transactionImportLoading" @click="selectTransactionImport(transactionImportPreview)">重新读取本批导入</button>
               </div>
-              <div v-else-if="transactionImportPreview.status === 'rolled_back'" class="rounded-2xl bg-gray-100 dark:bg-white/5 p-4 text-sm text-gray-600 dark:text-gray-300">
+              <div v-else-if="transactionImportPreview.status === 'rolled_back'" role="status" class="import-note">
                 已撤销 {{ transactionImportPreview.rolled_back_rows }} 条，本次导入未再影响账本。
               </div>
+              <p v-else role="status" class="import-note">
+                <Info :size="17" aria-hidden="true" />
+                {{ transactionImportPreview.status === 'validated' ? '已重新验证，尚未入账' : '导入预览，尚未入账' }}
+              </p>
 
               <div v-if="transactionImportPreview.rows.length" class="border border-gray-200 dark:border-white/10 rounded-2xl overflow-hidden">
                 <div class="max-h-72 overflow-auto">
-                  <table class="w-full text-sm">
+                  <table class="import-rows w-full text-sm">
                     <thead class="sticky top-0 bg-gray-50 dark:bg-[#252527] text-left text-xs text-gray-500">
                       <tr>
                         <th class="px-3 py-2.5">行</th>
@@ -1363,16 +1478,18 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                           <div :class="uiQuietCaptionBelow">{{ row.category || '无分类' }}</div>
                         </td>
                         <td class="px-3 py-3">
-                          <span v-if="row.valid && !row.duplicate" class="text-emerald-600">可导入</span>
-                          <span v-else-if="row.duplicate" class="text-amber-600">已导入，将跳过</span>
-                          <span v-else class="text-red-500">{{ row.errors?.join('；') }}</span>
+                          <span v-if="hasBillDecisions && row.valid && !row.duplicate">已核对</span>
+                          <span v-else-if="row.valid && !row.duplicate" class="import-positive">{{ transactionImportPreview.status === 'committed' ? '已导入' : transactionImportPreview.status === 'rolled_back' ? '已撤销' : billChannel(transactionImportPreview.format) ? '待对账' : '可导入' }}</span>
+                          <span v-else-if="row.duplicate" class="import-warning">重复，跳过</span>
+                          <div v-for="issue in row.errors" :key="issue" class="import-issue">{{ issue }}</div>
+                          <div v-for="warning in row.warnings" :key="warning" class="import-warning">{{ warning }}</div>
                         </td>
                       </tr>
                     </tbody>
                   </table>
                 </div>
                 <div v-if="transactionImportPreview.rows_truncated" class="px-3 py-2 text-xs text-gray-400 bg-gray-50 dark:bg-white/5">
-                  仅展示前 200 行；所有错误行会优先显示。
+                  最多展示 200 行，优先显示错误行。
                 </div>
               </div>
             </template>
@@ -1380,6 +1497,9 @@ watch(dataToolsReads.state.backupFiles.data, value => {
             <button v-if="transactionImportPreview" type="button" class="min-h-11 inline-flex items-center gap-2 px-3 rounded-xl text-sm font-medium text-cyan-700 dark:text-cyan-300 cursor-pointer hover:bg-cyan-50 dark:hover:bg-cyan-900/20" :disabled="transactionImportWriting" @click="transactionFileInput?.click()">
               <FolderOpen :size="17" />
               选择其他文件
+            </button>
+            <button v-if="transactionImportPreview" type="button" :class="uiMutedButton" @click="changeImportMode(!billMode)">
+              {{ billMode ? '改用标准文件' : '微信支付 / 支付宝' }}
             </button>
 
             <section v-if="transactionImportOtherHistory.length" aria-labelledby="transaction-import-history-title" class="space-y-2">
@@ -1395,20 +1515,20 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                 >
                   <span class="flex-1 min-w-0">
                     <span class="block text-sm font-medium text-gray-800 dark:text-gray-100 truncate">{{ item.filename }}</span>
-                    <span class="block text-xs text-gray-400">{{ item.total_rows }} 条 · {{ transactionImportStatusLabel(item.status, item.expires_at) }}</span>
+                    <span class="block text-xs text-gray-400">{{ item.total_rows }} 条 · {{ item.status === 'committed' && item.created_rows === 0 ? '无新增' : transactionImportStatusLabel(item.status, item.expires_at) }}</span>
                   </span>
                   <ChevronRight :size="17" :class="uiQuietText" />
                 </button>
               </div>
             </section>
           </div></fieldset>
-      <template #footer><button class="min-h-11 px-5 rounded-xl border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-300 font-medium" :disabled="transactionImportLoading" @click="closeTransactionImport">
+      <template v-if="!reconciling" #footer><button class="min-h-11 px-5 rounded-xl border border-gray-200 dark:border-gray-600 text-gray-700 dark:text-gray-300 font-medium" :disabled="transactionImportLoading" @click="closeTransactionImport">
               {{ transactionImportPreview?.status === 'committed' || transactionImportPreview?.status === 'rolled_back' ? '关闭' : '取消' }}
             </button>
             <button :aria-busy="transactionImportLoading"
               v-if="!transactionImportPreview"
               :class="uiCyanButton"
-              :disabled="!transactionImportFile || transactionImportLoading"
+              :disabled="!transactionImportFile || transactionImportLoading || (billMode && (!billTarget || billAccounts.isError.value))"
               @click="previewTransactionImport"
             >
               {{ transactionImportLoading ? '解析中...' : '生成预览' }}
@@ -1418,11 +1538,11 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                 重新验证
               </button>
               <button :aria-busy="transactionImportLoading" :class="uiCyanButton" :disabled="!transactionImportCanCommit || transactionImportLoading" @click="commitTransactionImport">
-                {{ transactionImportLoading ? '提交中...' : `确认导入 ${transactionImportPreview.valid_rows - transactionImportPreview.duplicate_rows} 条` }}
+                {{ billChannel(transactionImportPreview.format) ? '逐笔对账' : transactionImportLoading ? '提交中...' : `确认导入 ${transactionImportPreview.valid_rows - transactionImportPreview.duplicate_rows} 条` }}
               </button>
             </template>
             <button :aria-busy="transactionImportLoading"
-              v-else-if="transactionImportPreview.status === 'committed'"
+              v-else-if="transactionImportPreview.status === 'committed' && transactionImportPreview.created_rows > 0"
               class="min-h-11 px-5 rounded-xl bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 font-semibold disabled:opacity-50"
               :disabled="transactionImportLoading || !transactionImportCanRollback"
               @click="rollbackTransactionImport"
@@ -1628,6 +1748,16 @@ watch(dataToolsReads.state.backupFiles.data, value => {
                   @click="notificationForm.notify_lending_due = !notificationForm.notify_lending_due"
                 >
                   <div :class="[switchThumbClass, notificationForm.notify_lending_due ? 'translate-x-5' : 'translate-x-1']"></div>
+                </button>
+              </div>
+              <div :class="uiRowBetween">
+                <span :class="uiBodyText">物品到期提醒</span>
+                <button
+                  type="button" role="switch" aria-label="物品到期提醒" :aria-checked="notificationForm.notify_inventory_expiry"
+                  :class="[toggleClass, notificationForm.notify_inventory_expiry ? 'bg-primary' : 'bg-gray-300 dark:bg-gray-600']"
+                  @click="notificationForm.notify_inventory_expiry = !notificationForm.notify_inventory_expiry"
+                >
+                  <div :class="[switchThumbClass, notificationForm.notify_inventory_expiry ? 'translate-x-5' : 'translate-x-1']"></div>
                 </button>
               </div>
                             <div :class="uiRowBetween">
@@ -2108,6 +2238,43 @@ watch(dataToolsReads.state.backupFiles.data, value => {
 </template>
 
 <style scoped>
+.import-counts { display:grid; grid-template-columns:repeat(auto-fit,minmax(3.4rem,1fr)); row-gap:12px; align-items:start; padding-block:12px; border-block:1px solid var(--fp-line); text-align:center; }
+.import-counts dt { color:var(--fp-secondary); font-size:.75rem; }
+.import-counts dd { margin:4px 0 0; font-size:1.125rem; font-weight:650; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+.import-note { display:flex; gap:7px; align-items:center; color:var(--fp-secondary); font-size:.875rem; }
+.import-note svg { flex:none; }
+.import-positive { color:var(--ledger-success-text); }
+.import-issue { color:var(--ledger-error-text); }
+.import-warning { color:var(--ledger-warning-text); }
+@media (max-width: 540px) {
+  .import-rows thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .import-rows tr { display:grid; grid-template-columns:auto 1fr; padding:8px; }
+  .import-rows td { padding:2px 6px; overflow-wrap:anywhere; }
+  .import-rows td:first-child { grid-row:span 3; }
+  .import-rows td:first-child::after { content:' 行'; }
+}
+
+.settings-groups { display:grid; grid-template-columns:minmax(0,1fr); gap:20px; }
+.settings-surface,.settings-stats { background:var(--ledger-surface); border:1px solid var(--fp-line); border-radius:var(--ledger-card-radius); overflow:hidden; }
+.settings-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+.settings-stats button { padding:12px 16px; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:4px; align-items:center; text-align:left; font-size:13px; color:var(--fp-secondary); }
+.settings-stats button + button { border-inline-start:1px solid var(--fp-line); }
+.settings-stats strong { font-size:22px; line-height:1.2; color:var(--fp-ink); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.settings-stats svg { grid-area:1/2/3; }
+.settings-row:focus-visible,.settings-stats button:focus-visible { outline:2px solid var(--ledger-focus-ring); outline-offset:-3px; }
+.settings-stats button:is(:hover,:active) { background:var(--ledger-action-subtle); }
+.settings-symbol { display:grid; place-items:center; width:34px; height:34px; border-radius:10px; flex:none; color:var(--ledger-link-ink); background:var(--ledger-action-subtle); }
+.settings-symbol[data-tone="success"] { color:var(--ledger-income-ink); }
+.settings-symbol[data-tone="warning"] { color:var(--ledger-warning-text); }
+.settings-symbol[data-tone="accent"] { color:var(--ledger-series-4); }
+.settings-symbol[data-tone="neutral"] { color:var(--fp-secondary); }
+.settings-symbol[data-tone] { background:color-mix(in srgb,currentColor 10%,var(--ledger-surface)); }
+.settings-chevron { flex:none; color:var(--fp-secondary); }
+#settings-restore-state { font-size:12px; font-weight:600; color:var(--ledger-warning-text); }
+@media (min-width: 1050px) {
+  .settings-groups { grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; gap:14px 20px; }
+  .settings-groups > :first-child { grid-row:span 2; }
+}
 .settings-group-title { margin: 0 12px 8px; color: var(--fp-secondary); font-size: 12px; line-height: 1.55; font-weight: 500; }
 .settings-row { display: flex; align-items: center; width: 100%; min-height: 58px; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--fp-line); text-align: left; transition: background-color var(--ledger-motion-hover) var(--ledger-ease-standard); }
 .settings-row:last-child { border-bottom: 0; }

@@ -1,5 +1,5 @@
 import type { InventoryItem } from './api'
-import { expiryState } from './domain'
+import { day, expiryState } from './domain'
 
 export function batchExpiryLabel(expiresOn: string, today: string) {
   const state = expiryState(expiresOn, today)
@@ -20,4 +20,23 @@ export function rowExpiry(item: InventoryItem, today: string) {
 export function rowLocation(item: InventoryItem) {
   const names = [...new Set(item.batches.map(batch => batch.location).filter(Boolean))]
   return names.length > 1 ? `${names[0]}等${names.length}处` : names[0] || '未设位置'
+}
+
+export function matchExistingInventoryItem(items: InventoryItem[], input: Pick<InventoryItem, 'barcode' | 'name'>) {
+  const barcode = input.barcode.trim()
+  const name = input.name.trim().toLocaleLowerCase()
+  const byCode = barcode && items.find(i => !i.archived && i.barcode?.trim() === barcode)
+  if (byCode) return { item: byCode, reason: 'barcode' as const }
+  const byName = name && items.find(i => !i.archived && i.name.trim().toLocaleLowerCase() === name)
+  return byName ? { item: byName, reason: 'name' as const } : null
+}
+
+export function formatBatchQuantity(quantity: number | null, unit: string) {
+  return quantity == null || !Number.isFinite(quantity) || quantity <= 0 ? '' : [quantity, unit?.trim()].filter(Boolean).join(' ')
+}
+
+export function formatOpenedDays(openedOn: string, today: string) {
+  const days = (day(today) - day(openedOn)) / 86400000
+  if (!Number.isFinite(days)) return ''
+  return days < 0 ? openedOn : days === 0 ? '今天开封' : `已开封 ${days} 天`
 }

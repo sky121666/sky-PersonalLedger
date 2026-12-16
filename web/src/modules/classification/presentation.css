@@ -1,5 +1,5 @@
 .classification-tone {
-  --classification-display: var(--classification-raw, var(--ledger-text-secondary));
+  --classification-display: color-mix(in srgb, var(--classification-raw, var(--ledger-text-secondary)) 68%, var(--ledger-text));
   background-color: color-mix(in srgb, var(--classification-display) 9%, var(--ledger-surface));
   color: var(--classification-display);
 }

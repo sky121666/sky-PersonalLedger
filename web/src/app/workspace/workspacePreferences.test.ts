@@ -52,7 +52,7 @@ describe('owner resolution and draft isolation', () => {
     expect(store.ready).toBe(false)
     expect(spy).not.toHaveBeenCalled()
     expect(store.navigation.mode).toBe('top')
-    expect(store.home.widgets).toHaveLength(6)
+    expect(store.home.widgets).toHaveLength(7)
   })
 
   it('ignores a late profile from the previous session and never loads that user', async () => {
@@ -65,7 +65,7 @@ describe('owner resolution and draft isolation', () => {
     resolve({ id: 9 })
     await pending
     expect(first.store.owner).toBeNull()
-    expect(first.store.home.widgets).toHaveLength(6)
+    expect(first.store.home.widgets).toHaveLength(7)
   })
 
   it('cancels edits without writing storage and keeps old sidebar state untouched', async () => {
@@ -289,11 +289,11 @@ describe('widget edit configuration transactions', () => {
     const next = createDefaultHomeLayout(); next.orders.mobile.reverse()
     store.replaceDraft(next)
     next.orders.mobile.length = 0
-    expect(store.home.orders.mobile).toEqual(['transactions', 'reminders', 'budget', 'monthly-flow', 'accounts', 'net-assets'])
+    expect(store.home.orders.mobile).toEqual(['reminders', 'accounts', 'net-assets', 'transactions', 'spending', 'budget', 'monthly-flow'])
     expect(storage.data.size).toBe(0)
     expect(() => store.replaceDraft(next)).toThrow(/invalid home layout/)
     store.undoEdit()
-    expect(store.home.orders.mobile).toEqual(['net-assets', 'accounts', 'monthly-flow', 'budget', 'reminders', 'transactions'])
+    expect(store.home.orders.mobile).toEqual(['monthly-flow', 'budget', 'spending', 'transactions', 'net-assets', 'accounts', 'reminders'])
     store.cancelEdit(); expect(storage.data.size).toBe(0)
   })
   it('adds a chosen size in one undo step and reconfigures both orders atomically', async () => {
@@ -346,8 +346,8 @@ describe('display memory follows the editing session', () => {
     expect(store.home.widgets.some(widget => widget.id === 'budget')).toBe(false)
     store.replaceDraft(restoreDisplayWidget(store.home, store.displayMemory!, 'budget'))
     expect(store.home.widgets.find(widget => widget.id === 'budget')?.sizes).toEqual({ desktop: 'small', mobile: 'large' })
-    expect(store.home.orders.mobile).toEqual(['net-assets', 'accounts', 'monthly-flow', 'reminders', 'budget', 'transactions'])
-    expect(store.home.orders.desktop).toEqual(['net-assets', 'accounts', 'monthly-flow', 'budget', 'reminders', 'transactions'])
+    expect(store.home.orders.mobile).toEqual(['monthly-flow', 'spending', 'budget', 'transactions', 'net-assets', 'accounts', 'reminders'])
+    expect(store.home.orders.desktop).toEqual(['monthly-flow', 'budget', 'spending', 'transactions', 'net-assets', 'accounts', 'reminders'])
     expect(storage.data.size).toBe(0)
   })
 

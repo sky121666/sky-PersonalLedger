@@ -8,6 +8,7 @@ import ui from '@nuxt/ui/vue-plugin'
 import { connectApplicationSession } from '@/app/session'
 import { installApplicationQueries } from '@/app/query'
 import { installRestorationCoordination } from '@/app/restoration'
+import { installOfflineAccess } from '@/modules/transactions'
 
 const app = createApp(App)
 
@@ -15,6 +16,7 @@ const pinia = createPinia()
 
 app.use(pinia)
 connectApplicationSession(pinia, router)
+installOfflineAccess(pinia)
 installApplicationQueries(app, pinia)
 installRestorationCoordination(app, pinia)
 app.use(router)

@@ -11,6 +11,7 @@ export interface BudgetSummary {
   percentage: number | null;
   daily_available: NullableMoney | null;
   days_remaining: number;
+  alert_threshold?: number;
   over_budget_categories: BudgetSummaryOverBudgetCategoriesItem[];
   scope_basis: BudgetScopeBasis;
   metadata: BudgetMonthMetadata;

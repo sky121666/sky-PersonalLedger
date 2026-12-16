@@ -122,7 +122,8 @@ test.describe('mobile shell', () => {
     await dialog.getByRole('button', { name: '关闭交易表单' }).click()
     await expect(dialog).toHaveCount(0)
 
-    await page.getByRole('button', { name: '设置', exact: true }).click()
+    await page.getByRole('button', { name: '更多导航', exact: true }).click()
+    await page.getByRole('link', { name: '设置', exact: true }).click()
     await expect(page).toHaveURL(/\/#\/settings$/)
     const logoutTrigger = page.getByRole('button', { name: '退出登录' })
     await logoutTrigger.focus()

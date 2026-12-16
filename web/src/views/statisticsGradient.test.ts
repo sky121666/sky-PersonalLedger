@@ -32,7 +32,7 @@ describe('statistics gradient rendering scale', () => {
     ]
     const original = JSON.parse(JSON.stringify(rows))
     const e = await chart(rows)
-    expect(e.pieGradient.value).toBe('conic-gradient(#007AFF 0% 70%, #34C759 70% 100%)')
+    expect(e.pieGradient.value).toBe('conic-gradient(color-mix(in srgb, #007AFF 68%, var(--ledger-text)) 0% 70%, color-mix(in srgb, #34C759 68%, var(--ledger-text)) 70% 100%)')
     expect(e.categoryStats.value).toEqual(original)
     expect(e.categoryStats.value).toHaveLength(4)
     expect(e.categoryTotal.value).toBe(100)
@@ -44,7 +44,7 @@ describe('statistics gradient rendering scale', () => {
       { category_id: 'two', color: '#34C759', percentage: 30, amount: 30 },
       { category_id: 'three', color: '#007AFF', percentage: 50, amount: 50 },
     ])
-    expect(e.pieGradient.value).toBe('conic-gradient(#007AFF 0% 50%, #34C759 50% 80%, #007AFF 80% 100%)')
+    expect(e.pieGradient.value).toBe('conic-gradient(color-mix(in srgb, #007AFF 68%, var(--ledger-text)) 0% 50%, color-mix(in srgb, #34C759 68%, var(--ledger-text)) 50% 80%, color-mix(in srgb, #007AFF 68%, var(--ledger-text)) 80% 100%)')
   })
 
   it('keeps a long same-color history out of the CSS gradient while retaining all categories', async () => {
@@ -53,7 +53,7 @@ describe('statistics gradient rendering scale', () => {
       color: index < 640 ? '#007AFF' : '#34C759', percentage: 0.078125, amount: 1,
     })))
     expect(e.pieGradient.value.length).toBeLessThan(256)
-    expect(e.pieGradient.value).toBe('conic-gradient(#007AFF 0% 50%, #34C759 50% 100%)')
+    expect(e.pieGradient.value).toBe('conic-gradient(color-mix(in srgb, #007AFF 68%, var(--ledger-text)) 0% 50%, color-mix(in srgb, #34C759 68%, var(--ledger-text)) 50% 100%)')
     expect(e.categoryStats.value).toHaveLength(1280)
     expect(e.categoryTotal.value).toBe(1280)
     expect(e.themedPieGradient.value.match(/var\(--ledger-series-/g)).toHaveLength(1280)

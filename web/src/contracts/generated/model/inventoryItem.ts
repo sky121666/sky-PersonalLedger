@@ -7,10 +7,12 @@ export interface InventoryItem {
   name: string;
   spec: string;
   category_id: NullableId | null;
+  need_restock: boolean;
   appearance: NullableInventoryAppearance | null;
   archived: boolean;
   version: number;
   batches: StockBatch[];
   created_at: string;
   updated_at: string;
+  barcode: string;
 }

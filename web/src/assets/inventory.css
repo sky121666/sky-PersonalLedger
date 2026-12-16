@@ -203,3 +203,25 @@
   .inventory-form input:not([type=radio]),.inventory-form select { font-size:16px; }
   .inventory-status-options { gap:2px; }
 }
+
+.inventory-views button, .inventory-detail .finance-button, .inventory-restock-actions button, .inventory-buy { min-height:44px; }
+.inventory-today { background:var(--fp-surface); border:1px solid var(--fp-line); border-radius:18px; padding:14px 18px 6px; }
+.inventory-today h2 { font-size:15px; font-weight:600; margin-bottom:6px; }
+.inventory-restock-actions { display:flex; flex-wrap:wrap; gap:8px; padding:0 14px 12px; justify-content:flex-end; border-bottom:1px solid var(--fp-line); }
+.inventory-batch-actions { display:grid; gap:4px; }
+@media(max-width:420px) {
+  .inventory-views { width:100%; padding:3px; gap:2px; }
+  .inventory-views button { flex:1 1 auto; padding:6px 3px; font-size:12px; }
+  .inventory-today { padding-inline:10px; }
+}
+
+.inventory-form, .inventory-recognize fieldset, .inventory-recognize label { min-width:0; grid-template-columns:minmax(0,1fr); }
+.inventory-recognize, .inventory-duplicate { background:var(--fp-soft); border-radius:12px; padding:0 12px; font-size:13px; overflow-wrap:anywhere; }
+.inventory-recognize summary { cursor:pointer; padding:13px 0; color:var(--inventory-accent-ink); }
+.inventory-recognize fieldset, .inventory-recognize label, .inventory-duplicate { display:grid; gap:10px; padding-bottom:12px; }
+.inventory-recognize textarea { min-width:0; padding:10px; border:1px solid var(--fp-line); border-radius:10px; font-size:16px; background:var(--fp-surface); color:var(--fp-ink); resize:vertical; }
+.inventory-duplicate { padding-top:12px; border-left:3px solid var(--inventory-accent-ink); }
+.inventory-duplicate button { min-height:44px; white-space:normal; overflow-wrap:anywhere; }
+.inventory-barcode { overflow-wrap:anywhere; }
+.inventory-step { display:flex; gap:6px; }
+.inventory-step button { min-height:44px; min-width:44px; flex:1; }

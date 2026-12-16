@@ -27,7 +27,7 @@ function switchSection(value: 'plans' | 'reminders') {
 </script>
 
 <template>
-  <FinancePage title="负债管理" subtitle="账户、分期与还款提醒" :icon="CreditCard" :continuity-name="continuityName('page', 'reminders')">
+  <FinancePage title="负债管理" :icon="CreditCard" :continuity-name="continuityName('page', 'reminders')">
     <template #actions><button v-if="section === 'plans'" :class="uiFinanceIconButton" aria-label="刷新分期数据" :disabled="debtView?.loading || debtView?.saving" @click="debtView?.refresh()"><RefreshCw :size="18" :class="{ 'animate-spin': debtView?.loading }" /></button></template>
     <SelectionControl :model-value="section" label="负债管理视图" :options="sections" solid @update:model-value="switchSection($event as 'plans' | 'reminders')" />
     <!-- Keep pending financial commands mounted while switching the visible section. -->

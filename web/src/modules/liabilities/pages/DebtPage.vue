@@ -16,6 +16,7 @@ import FinancePage from '@/design-system/components/FinancePage.vue'
 import { retryWithFocus } from '@/design-system/retryFocus'
 import OptionPicker from '@/design-system/components/OptionPicker.vue'
 import DebtModal from '../components/DebtModal.vue'
+import PrincipalProgress from '../components/PrincipalProgress.vue'
 import FinanceListFooter from '@/design-system/components/FinanceListFooter.vue'
 import DebtAllocationFields from '../components/DebtAllocationFields.vue'
 import { useDebtWorkspace } from '../workspace'
@@ -25,6 +26,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { useQueryIdentity } from '@/platform/query'
 import { buildDebtAllocation, buildDebtParts, buildDebtPayment, debtAmount, debtCents, formatDebtMoney, sumDebtCents,
   type DebtPartInput, type DebtPaymentInput } from '@/utils/debtAmounts'
+import { debtBalanceBreakdown } from '../debtBalancePresentation'
 import dayjs from 'dayjs'
 
 const props = defineProps<{ embedded?: boolean; active?: boolean }>()
@@ -58,6 +60,26 @@ const totals = computed(() => visiblePlans.value.reduce((sum, plan) => ({
   principal: sum.principal + plan.principal_balance, interest: sum.interest + plan.interest_balance,
   paid: sum.paid + plan.principal_paid + plan.interest_paid,
 }), { principal: 0, interest: 0, paid: 0 }))
+// Account balance composition. Cumulative paid is deliberately excluded: it is
+// historical and must never be folded into the current balance.
+const balanceBreakdown = computed(() => {
+  const account = currentAccount.value
+  if (!account || account.debt_tracking_mode !== 'managed') return null
+  return debtBalanceBreakdown({
+    balance: Number(account.current_balance ?? 0),
+    principal: totals.value.principal,
+    interest: totals.value.interest,
+    unplanned: Number(account.unplanned_debt ?? 0),
+    unapplied: Number(account.unapplied_payment ?? 0),
+  })
+})
+const balanceAriaLabel = computed(() => {
+  const value = balanceBreakdown.value
+  // Never announce a composition when the figures do not reconcile or a payment is unapplied.
+  if (!value || !value.segmentable) return ''
+  const parts = value.segments.map(segment => `${segment.label} ¥${formatDebtMoney(segment.amount)}`).join('，')
+  return `账户欠款 ¥${formatDebtMoney(value.balance)} 由${parts}构成`
+})
 const sourceAccounts = computed(() => accounts.value.filter(account => !account.is_archived && account.id !== currentAccount.value?.id))
 const dialog = ref<'' | 'plan' | 'payment' | 'allocation' | 'interest' | 'reverse'>('')
 const showOperation = ref(false)
@@ -301,7 +323,7 @@ defineExpose({ refresh: loadData, loading, saving })
 
 <template>
   <component :is="props.embedded ? 'div' : FinancePage" class="debt-workspace"
-    v-bind="props.embedded ? {} : { title: '分期管理', subtitle: '每笔计划清楚，每次付款有据', icon: Layers, backLabel: '返回我的钱包' }"
+    v-bind="props.embedded ? {} : { title: '分期管理', icon: Layers, backLabel: '返回我的钱包' }"
     @back="router.push('/accounts')">
     <template v-if="!props.embedded" #actions>
       <button aria-label="刷新分期数据" :disabled="loading || saving" class="debt-icon finance-icon-button" @click="retryWithFocus($event, loadData, () => workspaceHeading)"><RefreshCw :size="19" :class="{ 'animate-spin': loading }" /></button>
@@ -346,21 +368,45 @@ defineExpose({ refresh: loadData, loading, saving })
         <div v-if="currentAccount?.is_archived" class="debt-warning finance-notice is-warning">此账户已归档。请先在我的钱包恢复账户，再登记新的付款。</div>
 
         <section class="debt-panel finance-card overflow-hidden" aria-label="分期余额概览">
-          <div class="debt-overview-metrics">
-            <div><p class="debt-caption">待还本金</p><p class="debt-figure">¥{{ formatDebtMoney(totals.principal) }}</p></div>
-            <div><p class="debt-caption">已入账未付利息</p><p class="debt-figure debt-muted-amount">¥{{ formatDebtMoney(totals.interest) }}</p></div>
-            <div ><p class="debt-caption">累计分配已付</p><p class="debt-figure text-(--ledger-link)">¥{{ formatDebtMoney(totals.paid) }}</p></div>
-          </div>
-          <div v-if="currentAccount?.debt_tracking_mode === 'managed'" class="space-y-3 border-t border-(--ledger-divider) bg-(--ledger-info-surface) p-5  ">
-            <div class="flex flex-wrap justify-between gap-3 text-sm">
-              <span>账户欠款 <strong class="font-nums">¥{{ formatDebtMoney(currentAccount.current_balance) }}</strong></span>
-              <span class="text-(--ledger-text-secondary)">未归计划 ¥{{ formatDebtMoney(currentAccount.unplanned_debt ?? 0) }} · 未分配付款 ¥{{ formatDebtMoney(currentAccount.unapplied_payment ?? 0) }}</span>
+          <div v-if="balanceBreakdown" class="debt-balance-composition border-t border-(--ledger-divider) bg-(--ledger-info-surface) p-5">
+            <div class="flex flex-wrap items-baseline justify-between gap-3">
+              <p class="debt-caption">账户欠款</p>
+              <p class="debt-balance-total font-nums">¥{{ formatDebtMoney(balanceBreakdown.balance) }}</p>
             </div>
-            <div :class="uiWrappingRow"><details class="debt-balance-explainer"><summary>余额说明</summary><p>计划本金与已入账未付利息，加上未归计划欠款，再减去未分配付款，构成账户当前欠款。建立计划只划分已有欠款；预计利息不计入当前欠款。还清当前余额不代表银行已出具合同结清证明。</p></details>
+            <p class="debt-paid-inline">累计已付 <strong class="font-nums">¥{{ formatDebtMoney(totals.paid) }}</strong><span class="debt-caption-sub">（历史，不计入欠款）</span></p>
+            <template v-if="balanceBreakdown.segmentable && balanceBreakdown.gross > 0">
+              <div class="debt-balance-track" role="img" :aria-label="balanceAriaLabel">
+                <i v-for="segment in balanceBreakdown.segments" :key="segment.key" class="debt-balance-segment" :class="`is-${segment.key}`" :style="{ width: `${segment.ratio * 100}%` }"></i>
+              </div>
+              <ul class="debt-balance-legend">
+                <li v-for="segment in balanceBreakdown.segments" :key="segment.key" class="debt-legend-item">
+                  <span class="debt-legend-dot" :class="`is-${segment.key}`" aria-hidden="true"></span>
+                  <span class="debt-legend-label">{{ segment.label }}</span>
+                  <strong class="debt-legend-amount font-nums">¥{{ formatDebtMoney(segment.amount) }}</strong>
+                </li>
+              </ul>
+            </template>
+            <ul v-else-if="balanceBreakdown.gross > 0 || balanceBreakdown.unapplied > 0 || balanceBreakdown.difference !== 0 || balanceBreakdown.anomalies.length" class="debt-balance-raw">
+              <li>待还本金 <strong class="font-nums">¥{{ formatDebtMoney(balanceBreakdown.principal) }}</strong></li>
+              <li>已入账未付利息 <strong class="font-nums">¥{{ formatDebtMoney(balanceBreakdown.interest) }}</strong></li>
+              <li>未归计划欠款 <strong class="font-nums">¥{{ formatDebtMoney(balanceBreakdown.unplanned) }}</strong></li>
+              <li v-if="balanceBreakdown.unapplied < 0">未分配付款 <strong class="font-nums">¥{{ formatDebtMoney(balanceBreakdown.unapplied) }}</strong></li>
+              <li v-else-if="balanceBreakdown.unapplied > 0">未分配付款（扣减） <strong class="font-nums">−¥{{ formatDebtMoney(balanceBreakdown.unapplied) }}</strong></li>
+            </ul>
+            <div v-if="balanceBreakdown.difference !== 0 || balanceBreakdown.anomalies.length" role="status" class="debt-warning finance-notice is-warning debt-balance-notice">
+              <template v-for="message in balanceBreakdown.anomalies" :key="message">{{ message === '构成合计与账户欠款不一致' ? `构成合计与账户欠款相差 ¥${formatDebtMoney(Math.abs(balanceBreakdown.difference))}` : message }}，</template>已按账户原口径展示。
+            </div>
+            <div :class="uiWrappingRow"><details class="debt-balance-explainer"><summary>余额说明</summary><p>计划本金与已入账未付利息，加上未归计划欠款，再减去未分配付款，构成账户当前欠款。建立计划只划分已有欠款；预计利息与累计已付均不计入当前欠款。还清当前余额不代表银行已出具合同结清证明。</p></details>
               <button class="debt-primary finance-button is-primary" :disabled="!canWrite || !accountUsable" @click="openPayment(undefined, $event)"><ArrowUpRight :size="17" />登记付款</button>
             </div>
           </div>
-          <p v-else class="border-t border-(--ledger-divider) p-4 text-xs text-(--ledger-text-secondary) ">选择一个多分期账户可登记跨计划付款；独立计划从各自卡片进入。</p>
+          <div v-else class="p-5">
+            <ul class="debt-balance-raw">
+              <li>待还本金 <strong class="font-nums">¥{{ formatDebtMoney(totals.principal) }}</strong></li>
+              <li>已入账未付利息 <strong class="font-nums">¥{{ formatDebtMoney(totals.interest) }}</strong></li>
+              <li>累计已付 <strong class="font-nums">¥{{ formatDebtMoney(totals.paid) }}</strong></li>
+            </ul>
+          </div>
         </section>
 
         <section aria-label="分期计划">
@@ -371,7 +417,8 @@ defineExpose({ refresh: loadData, loading, saving })
               <div class="flex items-start justify-between gap-3"><div class="min-w-0"><h3 class="wrap-anywhere font-bold">{{ plan.name }}</h3><p class="mt-1 wrap-anywhere text-xs text-(--ledger-text-secondary)">{{ scopeName(plan.account_id) }}</p></div>
                 <span class="shrink-0 rounded-full bg-(--ledger-info-surface) px-2.5 py-1 text-[11px] text-(--ledger-info-text)  ">{{ planStatus(plan) }}</span></div>
               <div class="mt-5 grid grid-cols-2 gap-3 text-sm"><div><p class="debt-caption">待还本金</p><p class="mt-1 font-nums font-bold">¥{{ formatDebtMoney(plan.principal_balance) }}</p></div><div><p class="debt-caption">已入账未付利息</p><p class="mt-1 font-nums font-bold">¥{{ formatDebtMoney(plan.interest_balance) }}</p></div></div>
-              <p class="mt-3 text-xs leading-relaxed text-(--ledger-text-secondary)">已付本金 ¥{{ formatDebtMoney(plan.principal_paid) }} · 已付利息 ¥{{ formatDebtMoney(plan.interest_paid) }}</p>
+              <PrincipalProgress :plan="plan" />
+              <p class="mt-3 font-nums text-xs leading-relaxed text-(--ledger-text-secondary)">已付本金 ¥{{ formatDebtMoney(plan.principal_paid) }} · 已付利息 ¥{{ formatDebtMoney(plan.interest_paid) }}</p>
               <p v-if="plan.estimated_interest !== null" :class="uiCaptionBelow">预计未来利息 ¥{{ formatDebtMoney(plan.estimated_interest) }}（不计入欠款）</p>
               <div class="mt-4 flex flex-wrap gap-2 border-t border-(--ledger-divider) pt-3 ">
                 <template v-if="plan.status !== 'cancelled'">
@@ -518,7 +565,6 @@ defineExpose({ refresh: loadData, loading, saving })
 .debt-workspace { min-width:0; color:var(--ledger-text); overflow-wrap:anywhere; }
 .debt-panel { min-width:0; }
 .debt-caption { font-size:13px; line-height:1.6; color:var(--ledger-text-secondary); }
-.debt-figure { margin-top:6px; font-size:clamp(17px,2.4vw,24px); line-height:1.3; font-weight:600; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .debt-label { display:flex; min-width:0; flex-direction:column; gap:7px; font-size:12px; font-weight:500; color:var(--ledger-text-secondary); }
 .debt-input { min-height:46px; width:100%; padding:8px 12px; font-size:16px; }
 .debt-primary.debt-danger { border-color:var(--ledger-error-line); background:var(--ledger-error-surface); color:var(--ledger-error-text); }
@@ -528,6 +574,7 @@ defineExpose({ refresh: loadData, loading, saving })
 .debt-text-button:not(:disabled):active { color:var(--ledger-action-pressed); }
 .debt-text-button:disabled { color:var(--ledger-text-disabled); }
 .debt-warning { padding:14px; font-size:13px; line-height:1.6; }
+.debt-plan-card { container:plan / inline-size; }
 .debt-plan-card h3 { font-size:15px; font-weight:600; }
 .debt-plan-card .grid > div { min-width:0; }
 .debt-plan-card .grid p.font-nums { font-size:20px; font-weight:600; }
@@ -536,17 +583,35 @@ defineExpose({ refresh: loadData, loading, saving })
 .debt-operation-amount { max-width:45%; min-width:0; text-align:right; }
 .debt-scope { flex:1; min-width:0; }
 .debt-scope > span { display:block; margin-bottom:5px; }
-.debt-overview-metrics { display:flex; flex-wrap:wrap; gap:20px; padding:22px; }
-.debt-overview-metrics > div { flex:1 1 max-content; min-width:0; max-width:100%; }
-.debt-muted-amount { color:var(--ledger-text-secondary); font-weight:500; }
+.debt-caption-sub { font-size:11px; }
+.debt-paid-inline { margin:10px 0 0; display:flex; flex-wrap:wrap; gap:4px; align-items:baseline; font-size:13px; color:var(--ledger-text-secondary); }
+.debt-paid-inline strong { color:var(--ledger-text); font-weight:550; }
+.debt-balance-total { max-width:100%; overflow-wrap:anywhere; font-size:clamp(20px,3vw,28px); font-weight:600; line-height:1.3; }
+.debt-balance-track { display:flex; height:10px; margin:14px 0 12px; border-radius:99px; overflow:hidden; background:var(--ledger-line); }
+.debt-balance-segment { display:block; height:100%; }
+.debt-balance-segment.is-principal { background:var(--ledger-series-1); }
+.debt-balance-segment.is-interest { background:var(--ledger-series-2); }
+.debt-balance-segment.is-unplanned { background:var(--ledger-series-3); }
+.debt-balance-legend { display:flex; flex-wrap:wrap; gap:8px 20px; margin:0; padding:0; list-style:none; }
+.debt-legend-item { display:flex; align-items:center; gap:7px; min-width:0; max-width:100%; font-size:12px; color:var(--ledger-text-secondary); overflow-wrap:anywhere; }
+.debt-legend-dot { flex:none; width:9px; height:9px; border-radius:3px; }
+.debt-legend-dot.is-principal { background:var(--ledger-series-1); }
+.debt-legend-dot.is-interest { background:var(--ledger-series-2); }
+.debt-legend-dot.is-unplanned { background:var(--ledger-series-3); }
+.debt-legend-amount { color:var(--ledger-text); font-weight:550; }
+.debt-balance-raw { display:grid; gap:8px; margin:14px 0 0; padding:0; list-style:none; font-size:12px; color:var(--ledger-text-secondary); }
+.debt-balance-raw li { display:flex; flex-wrap:wrap; gap:6px; justify-content:space-between; min-width:0; overflow-wrap:anywhere; }
+.debt-balance-raw strong { color:var(--ledger-text); font-weight:550; }
+.debt-balance-notice { margin-top:12px; overflow-wrap:anywhere; }
 .debt-balance-explainer { font-size:12px; color:var(--ledger-text-secondary); max-width:100%; }
 .debt-balance-explainer summary { min-height:var(--ledger-control-height); display:flex; align-items:center; cursor:pointer; list-style:none; }
 .debt-balance-explainer summary::-webkit-details-marker { display:none; }
+.debt-balance-explainer summary::after { content:'＋'; margin-inline-start:6px; }
+.debt-balance-explainer[open] summary::after { content:'−'; }
 .debt-balance-explainer p { max-width:520px; padding:12px 0; line-height:1.8; }
 .debt-allocation-summary { flex:1 0 100%; min-width:0; display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; font-size:12px; color:var(--ledger-text-secondary); }
 .debt-allocation-summary > span { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 .debt-allocation-summary strong { margin-left:4px; color:var(--ledger-text); font-weight:550; }
 .debt-allocation-summary strong.text-danger { color:var(--ledger-error-text); }
-@media (max-width:767px) { .debt-overview-metrics { gap:18px 20px; padding:18px 16px; }.debt-overview-metrics > div:first-child { flex-basis:100%; }.debt-overview-metrics .debt-figure { font-size:18px; }.debt-overview-metrics > div:first-child .debt-figure { font-size:26px; } }
-@media (max-width:360px) { .debt-plan-card > .grid { grid-template-columns:minmax(0,1fr); } }
+@container plan (max-width:19rem) { .debt-plan-card > .grid { grid-template-columns:minmax(0,1fr); } }
 </style>

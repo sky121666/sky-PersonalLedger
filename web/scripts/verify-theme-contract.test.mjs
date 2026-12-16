@@ -113,6 +113,7 @@ test('the color audit checks secondary, placeholder, action states, selection an
         ['--ledger-text', '--ledger-canvas'],
         ['--ledger-text-secondary', '--ledger-surface-overlay'],
         ['--ledger-text-placeholder', '--ledger-surface-field'],
+        ['--ledger-control-line', '--ledger-surface-subtle'],
         ['--ledger-text-on-action', '--ledger-action'],
         ['--ledger-text-on-action', '--ledger-action-hover'],
         ['--ledger-text-on-action', '--ledger-action-pressed'],
@@ -120,6 +121,9 @@ test('the color audit checks secondary, placeholder, action states, selection an
         ['--ledger-success-text', '--ledger-success-surface'],
         ['--ledger-warning-text', '--ledger-warning-surface'],
         ['--ledger-error-text', '--ledger-error-surface'],
+        ['--ledger-flow-income', '--ledger-flow-end'],
+        ['--ledger-flow-expense', '--ledger-flow-start'],
+        ['--ledger-flow-highlight', '--ledger-flow-end'],
         ['--ledger-info-text', '--ledger-info-surface'],
       ]) {
         assert.ok(current.some(pair => pair.foreground === foreground && pair.background === background), `${themeId}/${scheme} ${foreground} on ${background}`)
@@ -130,7 +134,7 @@ test('the color audit checks secondary, placeholder, action states, selection an
 
 test('the color audit detects a real low-contrast action state mutation', () => {
   const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
-  const mutated = css.replace('--ledger-action-pressed: #594969;', '--ledger-action-pressed: #ffffff;')
+  const mutated = css.replace('--ledger-action-pressed: #47345f;', '--ledger-action-pressed: #ffffff;')
   const pairs = auditThemeColorPairs(verifyThemeContract({ css: mutated }))
   assert.ok(pairs.some(pair => pair.themeId === 'pearl-lilac' && pair.scheme === 'light'
     && pair.foreground === '--ledger-text-on-action' && pair.background === '--ledger-action-pressed' && !pair.pass))
@@ -147,42 +151,41 @@ function runCliWithCss(css) {
   }
 }
 
-test('the real CLI rejects a classic action contrast regression outside the legacy baseline', () => {
+test('the real CLI rejects a classic action contrast regression', () => {
   const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
-  const result = runCliWithCss(css.replace('--ledger-action: #0066d6;', '--ledger-action: #ffffff;'))
+  const result = runCliWithCss(css.replace('--ledger-action: #146258;', '--ledger-action: #ffffff;'))
   assert.equal(result.status, 1, result.stdout)
   assert.match(result.stderr, /Insufficient contrast.*classic\/light.*--ledger-text-on-action.*--ledger-action/)
 })
 
-test('the real CLI rejects a classic body text regression outside the legacy baseline', () => {
+test('the real CLI rejects a classic body text regression', () => {
   const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
-  const result = runCliWithCss(css.replace('--ledger-text: #1d2b3d;', '--ledger-text: #ffffff;'))
+  const result = runCliWithCss(css.replace('--ledger-text: #192e2b;', '--ledger-text: #ffffff;'))
   assert.equal(result.status, 1, result.stdout)
   assert.match(result.stderr, /Insufficient contrast.*classic\/light.*--ledger-text.*--ledger-canvas/)
 })
 
-test('the real CLI rejects a legacy placeholder pair that becomes worse than its old ratio', () => {
-  const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
-  const result = runCliWithCss(css.replace('--ledger-text-placeholder: #697382;', '--ledger-text-placeholder: #8e98a6;'))
-  assert.equal(result.status, 1, result.stdout)
-  assert.match(result.stderr, /Insufficient contrast.*classic\/light.*--ledger-text-placeholder/)
+test('every shipped color pair meets its threshold in both schemes', () => {
+  const pairs = auditThemeColorPairs(shippedSources().definitions)
+  assert.doesNotThrow(() => verifyThemeContrast(pairs))
+  assert.ok(pairs.every(pair => pair.ratio >= pair.minimum))
 })
 
-test('classic compatibility permits only the nine named old pairs without lowering their old ratios', () => {
+test('the real CLI rejects the original classic placeholder and control colors on every affected surface', () => {
   const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
-  const { exceptions } = verifyThemeContrast(auditThemeColorPairs(verifyThemeContract({ css })))
-  assert.deepEqual(exceptions.map(pair => `${pair.scheme} ${pair.foreground} ${pair.background}`).sort(), [
-    'light --ledger-text-placeholder --ledger-canvas',
-    'light --ledger-text-placeholder --ledger-surface-subtle',
-    'light --ledger-text-placeholder --ledger-finance-canvas',
-    'light --ledger-control-line --ledger-canvas',
-    'light --ledger-control-line --ledger-surface',
-    'light --ledger-control-line --ledger-surface-field',
-    'dark --ledger-control-line --ledger-canvas',
-    'dark --ledger-control-line --ledger-surface',
-    'dark --ledger-control-line --ledger-surface-field',
-  ].sort())
-  assert.ok(exceptions.every(pair => pair.ratio >= pair.legacyFloor))
+  const result = runCliWithCss(css
+    .replace('--ledger-text-placeholder: #606d68;', '--ledger-text-placeholder: #697382;')
+    .replace('--ledger-control-line: #788880;', '--ledger-control-line: #d4dae3;')
+    .replace('--ledger-control-line: #7d918a;', '--ledger-control-line: #454b57;'))
+  assert.equal(result.status, 1, result.stdout)
+  for (const background of ['canvas', 'surface-subtle', 'finance-canvas']) {
+    assert.match(result.stderr, new RegExp(`classic/light --ledger-text-placeholder on --ledger-${background}: .* < 4\\.5`))
+  }
+  for (const scheme of ['light', 'dark']) {
+    for (const background of ['canvas', 'surface', 'surface-field', 'surface-subtle']) {
+      assert.match(result.stderr, new RegExp(`classic/${scheme} --ledger-control-line on --ledger-${background}: .* < 3`))
+    }
+  }
 })
 
 function shippedSources() {
@@ -197,7 +200,7 @@ function shippedSources() {
   }
 }
 
-test('new system roles reject a green success color while classic retains its legacy colors', () => {
+test('new system roles reject a green success color while classic supports green', () => {
   const { definitions } = shippedSources()
   assert.ok(verifyNoGreenThemeColors(definitions) > 0)
   const pearl = definitions.find(definition => definition.themeId === 'pearl-lilac' && definition.scheme === 'light')
@@ -225,57 +228,57 @@ test('mapping validation rejects reversed aliases and an unresolved semantic rol
   assert.throws(() => verifyThemeMappings(input), /Mapping mismatch|Unresolved/)
 })
 
-test('classic keeps every old ledger value and both main canvas values', () => {
+test('classic resolves the approved ledger colors and both main canvas values', () => {
   const { definitions, sources } = shippedSources()
   const aliases = new Map(parseThemeCss(sources.legacy).flatMap(rule => [...rule.tokens]))
   const expected = {
     light: {
-      '--ledger-canvas': '#f2f2f7',
-      '--ledger-bg': '#f2f4f8',
+      '--ledger-canvas': '#f5f5f0',
+      '--ledger-bg': '#f5f5f0',
       '--ledger-surface': '#ffffff',
-      '--ledger-soft': '#eaf0f7',
-      '--ledger-ink': '#1d2b3d',
-      '--ledger-secondary': '#5c6b80',
-      '--ledger-line': '#dfe5ef',
-      '--ledger-scroll-thumb': '#b8c5d7',
-      '--ledger-selection-bg': '#d5e5ff',
-      '--ledger-selection-ink': '#173b6b',
-      '--ledger-control-line': '#d4dae3',
-      '--ledger-control-surface': '#f8f9fb',
-      '--ledger-placeholder': '#697382',
-      '--ledger-primary-solid': '#0066d6',
-      '--ledger-primary-hover': '#005bbf',
-      '--ledger-primary-pressed': '#004fa8',
-      '--ledger-link-ink': '#0066d6',
-      '--ledger-income-ink': '#167649',
-      '--ledger-expense-ink': '#c33b43',
-      '--fp-blue-fill': '#007aff',
-      '--fp-green-fill': '#159b67',
-      '--fp-red-fill': '#dc4c50',
+      '--ledger-soft': '#edf1ec',
+      '--ledger-ink': '#192e2b',
+      '--ledger-secondary': '#586966',
+      '--ledger-line': '#e0e6df',
+      '--ledger-scroll-thumb': '#b6c5bd',
+      '--ledger-selection-bg': '#dceee6',
+      '--ledger-selection-ink': '#114f46',
+      '--ledger-control-line': '#788880',
+      '--ledger-control-surface': '#f6f8f5',
+      '--ledger-placeholder': '#606d68',
+      '--ledger-primary-solid': '#146258',
+      '--ledger-primary-hover': '#0d544c',
+      '--ledger-primary-pressed': '#0b453e',
+      '--ledger-link-ink': '#146258',
+      '--ledger-income-ink': '#1c7059',
+      '--ledger-expense-ink': '#aa493a',
+      '--fp-blue-fill': '#207365',
+      '--fp-green-fill': '#29816b',
+      '--fp-red-fill': '#c46147',
     },
     dark: {
-      '--ledger-canvas': '#000000',
-      '--ledger-bg': '#101620',
-      '--ledger-surface': '#1a2330',
-      '--ledger-soft': '#243145',
-      '--ledger-ink': '#eef3fa',
-      '--ledger-secondary': '#b1bfd3',
-      '--ledger-line': '#303e52',
-      '--ledger-scroll-thumb': '#465a76',
-      '--ledger-selection-bg': '#294e7e',
-      '--ledger-selection-ink': '#f1f6ff',
-      '--ledger-control-line': '#454b57',
-      '--ledger-control-surface': '#202b3a',
-      '--ledger-placeholder': '#abb3c0',
-      '--ledger-primary-solid': '#0066d6',
-      '--ledger-primary-hover': '#005bbf',
-      '--ledger-primary-pressed': '#004fa8',
-      '--ledger-link-ink': '#409cff',
-      '--ledger-income-ink': '#45cc97',
-      '--ledger-expense-ink': '#ff7b81',
-      '--fp-blue-fill': '#409cff',
-      '--fp-green-fill': '#45cc97',
-      '--fp-red-fill': '#ff7b81',
+      '--ledger-canvas': '#101817',
+      '--ledger-bg': '#101817',
+      '--ledger-surface': '#1b2624',
+      '--ledger-soft': '#253330',
+      '--ledger-ink': '#edf5ef',
+      '--ledger-secondary': '#a9bcb6',
+      '--ledger-line': '#34443f',
+      '--ledger-scroll-thumb': '#4c6359',
+      '--ledger-selection-bg': '#274b43',
+      '--ledger-selection-ink': '#d6f9ec',
+      '--ledger-control-line': '#7d918a',
+      '--ledger-control-surface': '#253330',
+      '--ledger-placeholder': '#a4b6b2',
+      '--ledger-primary-solid': '#89d5bf',
+      '--ledger-primary-hover': '#a2e5d1',
+      '--ledger-primary-pressed': '#72c4ac',
+      '--ledger-link-ink': '#89d5bf',
+      '--ledger-income-ink': '#88d8b8',
+      '--ledger-expense-ink': '#f6a28b',
+      '--fp-blue-fill': '#82cdb8',
+      '--fp-green-fill': '#88d8b8',
+      '--fp-red-fill': '#f6a28b',
     },
   }
   for (const scheme of ['light', 'dark']) {
@@ -288,5 +291,26 @@ test('classic keeps every old ledger value and both main canvas values', () => {
       '--ledger-content-width': '816px', '--ledger-wide-width': '1280px', '--ledger-card-radius': '16px',
       '--ledger-control-radius': '10px', '--ledger-control-height': '44px',
     })) assert.equal(resolveThemeValue(name, tokens, definition.globals), value, `${scheme} ${name}`)
+  }
+})
+
+test('自选色叠加于八套实际明暗基底后，金额、选中态、渐变与按钮均达到对比度要求', async () => {
+  const { customProperties, defaultPalette } = await import('../src/design-system/themes/customPalette.ts')
+  const css = readFileSync(new URL('../src/design-system/themes/presets.css', import.meta.url), 'utf8')
+  const definitions = verifyThemeContract({ css })
+  for (const seed of ['#000000', '#FFFFFF', '#ffff00', '#00ffff', '#777777', '#ff0080', '#1100ff', '#395b93']) {
+    const colors = { ...defaultPalette, enabled: true, primary: seed, card: seed, income: seed, expense: seed }
+    const combined = definitions.map(definition => {
+      const tokens = new Map(definition.tokens)
+      const overrides = customProperties(colors, definition.scheme)
+      for (const [key, value] of Object.entries(overrides)) tokens.set(key, value)
+      assert.equal(tokens.get('--ledger-series-income'), tokens.get('--ledger-income'))
+      assert.equal(tokens.get('--ledger-series-expense'), tokens.get('--ledger-expense'))
+      for (const surface of ['surface-raised', 'surface-subtle', 'surface-field', 'canvas', 'surface']) {
+        assert.ok(contrastRatio(tokens.get('--ledger-action'), resolveThemeValue('--ledger-' + surface, tokens, definition.globals)) >= 4.5)
+      }
+      return { ...definition, tokens }
+    })
+    verifyThemeContrast(auditThemeColorPairs(combined))
   }
 })

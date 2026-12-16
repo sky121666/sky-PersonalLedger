@@ -18,6 +18,8 @@ export function useIdentityCommands() {
     return result
   }
   return {
+    updateHomePreset: (preset: Parameters<typeof profileApi.updateHomePreset>[0]) =>
+      change(config => profileApi.updateHomePreset(preset, config), 'profile'),
     async updateProfile(value: Parameters<typeof profileApi.update>[0]) {
       const owner = identity.value
       const result = await change(config => profileApi.update(value, config), 'profile')

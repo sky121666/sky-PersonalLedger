@@ -95,9 +95,9 @@ describe('transaction filter choices retain the applied query identity', () => {
     try {
       const applied = ref<TransactionListFilters>({ type: 'expense', account_id: 'bank', unassigned_member: true, keyword: '采购' })
       const { state, description } = scope.run(() => useTransactionFilterOptions(computed(() => applied.value)))!
-      expect(description.value).toBe('支出 · 账户：原筛选（bank） · 未归属 · 搜索：采购')
+      expect(description.value).toBe('支出 · 账户：原筛选（bank） · 未归属')
       state.choices.account_id = [{ value: 'bank', label: '旧银行卡', detail: '已归档' }]
-      expect(description.value).toBe('支出 · 账户：旧银行卡 · 未归属 · 搜索：采购')
+      expect(description.value).toBe('支出 · 账户：旧银行卡 · 未归属')
       expect(applied.value).toEqual({ type: 'expense', account_id: 'bank', unassigned_member: true, keyword: '采购' })
     } finally { scope.stop() }
   })

@@ -3,9 +3,9 @@ import type { InventoryItem, StockBatch } from './api'
 import { selectExpiryRows } from './expiryRows'
 
 const batch = (id: string, expires_on: string, status: StockBatch['status'] = 'have'): StockBatch =>
-  ({ id, item_id: 'milk', location: '冷藏', status, expires_on, confirmed_on: '', version: 1 })
+  ({ id, item_id: 'milk', location: '冷藏', status, expires_on, quantity: null, unit: '', opened_on: '', confirmed_on: '', version: 1 })
 const item = (id: string, batches: StockBatch[]): InventoryItem =>
-  ({ id, name: id, spec: '', category_id: null, appearance: null, archived: false, version: 1, batches, created_at: '', updated_at: '' })
+  ({ id, name: id, spec: '', category_id: null, appearance: null, archived: false, version: 1, batches, barcode: '', need_restock: false, created_at: '', updated_at: '' })
 
 describe('expiry list and filter preview share the same batch selection', () => {
   it('counts batches, excludes used-up stock, and sorts the current scope by expiry', () => {

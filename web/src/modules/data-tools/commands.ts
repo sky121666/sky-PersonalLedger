@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/vue-query'
 import { invalidateLedgerChange, ledgerQueryKey, useQueryIdentity } from '@/platform/query'
 import { sessionRequestOptions } from '@/platform/http/sessionRequest'
 import { transactionImportApi, type TransactionImportPreview } from './importApi'
+import { reconciliationApi, type ReconciliationRequest } from './reconciliationApi'
 import { backupApi } from './backupApi'
 import { dataToolsQueries } from './queries'
 
@@ -18,7 +19,9 @@ export function useDataToolsCommands() {
     let result: TransactionImportPreview
     try {
       result = await operation(sessionRequestOptions(owner))
+      if (owner !== identity.value) throw Error('会话已变化，请重新读取导入状态')
       await client.cancelQueries({ queryKey: ledgerQueryKey(owner, 'dataTools', 'import', { id: result.id }) })
+      if (owner !== identity.value) throw Error('会话已变化，请重新读取导入状态')
       client.setQueryData(dataToolsQueries.importDetail(owner, result.id).queryKey, result)
     } finally {
       await client.invalidateQueries({ queryKey: ledgerQueryKey(owner, 'dataTools', 'imports') })
@@ -37,9 +40,14 @@ export function useDataToolsCommands() {
   }
   return {
     imports: {
-      preview: (file: File) => importChange(config => transactionImportApi.preview(file, config)),
+      preview: (file: File, accountId?: string) => importChange(config => transactionImportApi.preview(file, config, accountId)),
       validate: (id: string) => importChange(config => transactionImportApi.validate(id, config)),
       commit: (id: string) => importChange(config => transactionImportApi.commit(id, config), true),
+      reconcile: (id: string, data: ReconciliationRequest) => importChange(async config => {
+        const result = await reconciliationApi.commit(id, data, config)
+        if (result?.id !== id || result.status !== 'committed') throw Error('对账结果未确认')
+        return result
+      }, true),
       rollback: (id: string) => importChange(config => transactionImportApi.rollback(id, config), true),
     },
     backup: {

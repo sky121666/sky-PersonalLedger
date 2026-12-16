@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { defaultPalette } from '@/design-system/themes/customPalette'
 import { describe, expect, it } from 'vitest'
 import { APPEARANCE_KEY, readAppearancePreferences } from './appearancePreferences'
 
@@ -7,6 +8,9 @@ const html = readFileSync(new URL('../../../index.html', import.meta.url), 'utf8
 const script = html.match(/<script>([\s\S]*?)<\/script>/)![1]!
 const valid = (themeId: string, mode: string) => JSON.stringify({ version: 1, revision: 'saved', value: { themeId, mode } })
 const records = [
+  ...[{ ...defaultPalette, enabled: true }, defaultPalette, null, { ...defaultPalette, version: 2 },
+    { ...defaultPalette, primary: '#oops' }, { ...defaultPalette, unused: true }].map(custom =>
+    JSON.stringify({ version: 1, revision: 'custom', value: { themeId: 'smoky-rose', mode: 'dark', custom } })),
   null, '{broken', 'null', '{}', valid('pearl-lilac', 'dark'), valid('mist-blue', 'light'),
   valid('smoky-rose', 'system'), valid('future-theme', 'dark'), valid('mist-blue', 'invalid'),
   JSON.stringify({ version: 2, revision: 'next', value: { themeId: 'pearl-lilac', mode: 'light' } }),

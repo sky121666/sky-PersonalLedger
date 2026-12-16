@@ -43,7 +43,7 @@ async function setup(page: Page) {
   const errors = await financeFixture(page, 'top', { contextRoutes: true, clock: false })
   await page.clock.setFixedTime(new Date('2026-10-28T04:00:00Z'))
   await page.emulateMedia({ reducedMotion: 'reduce' })
-  const control = { fail: false, empty: false, hold: Promise.resolve(), loads: { overview: 0, categories: 0, trend: 0 } }
+  const control = { trendMonths: [] as string[], fail: false, empty: false, hold: Promise.resolve(), loads: { overview: 0, categories: 0, trend: 0 } }
   const writes: string[] = []
   page.on('request', request => {
     const path = new URL(request.url()).pathname
@@ -55,13 +55,16 @@ async function setup(page: Page) {
     const key = url.pathname.split('/').pop() as keyof typeof control.loads
     if (!['overview', 'categories', 'trend'].includes(key)) return route.fallback()
     control.loads[key]++
+    if (key === 'trend') control.trendMonths.push(url.searchParams.get('month') ?? '')
     if (key === 'categories') {
       await control.hold
       if (control.fail) return route.fulfill({ status: 503, json: { code: 500, message: '统计暂不可用' } })
     }
     const data = key === 'categories' ? { total: control.empty ? 0 : amount + 3100, items: control.empty ? [] : categories }
       : key === 'overview' ? { income: control.empty ? 0 : amount, expense: control.empty ? 0 : 87654321.09, balance: control.empty ? 0 : 123369134691.25, income_change: 0, expense_change: 0, daily_average: 0, transaction_count: control.empty ? 0 : 32 }
-        : { total_income: control.empty ? 0 : amount, total_expense: control.empty ? 0 : 87654321.09, items: control.empty ? [] : [{ date: `${url.searchParams.get('month')}-10`, income: amount, expense: 87654321.09, balance: 123369134691.25 }] }
+        : { total_income: control.empty ? 0 : amount, total_expense: control.empty ? 0 : 87654321.09, items: control.empty ? [] : [{ date: `${url.searchParams.get('month')}-10`, income: amount, expense: 87654321.09, balance: 123369134691.25 },
+          { date: `${url.searchParams.get('month')}-15`, income: 0, expense: 1, balance: -1 },
+          { date: `${url.searchParams.get('month')}-18`, income: 0, expense: 2, balance: -2 }] }
     await route.fulfill({ json: { code: 0, data } })
   })
   return { control, errors, writes }
@@ -126,6 +129,7 @@ for (const width of [320, 390, 768, 1440]) test(`长金额和环图四主题明�
   await page.setViewportSize({ width, height: 900 })
   const audit = await setup(page)
   await page.goto('/#/statistics?month=2026-09&type=expense')
+  await page.getByRole('button', { name: '同看', exact: true }).click()
   const day = page.locator('[data-trend-day="2026-09-10"]')
   await day.focus()
   const tooltip = page.getByRole('tooltip')
@@ -213,6 +217,7 @@ for (const width of [390, 1440]) for (const activation of ['click', 'enter', 'sp
 test('键盘Arrow Home End Escape与主题切换保留日期', async ({ page }) => {
   const audit = await setup(page)
   await page.goto('/#/statistics?month=2026-09&type=income')
+  await page.getByRole('button', { name: '同看', exact: true }).click()
   const first = page.locator('[data-trend-day="2026-09-01"]'), last = page.locator('[data-trend-day="2026-09-30"]')
   await last.focus()
   await last.press('Home'); await expect(first).toBeFocused()
@@ -230,7 +235,8 @@ test('键盘Arrow Home End Escape与主题切换保留日期', async ({ page }) 
   await expect(page.getByRole('tooltip')).toBeHidden()
   await selected.press('ArrowRight')
   await expect(page.getByRole('tooltip')).toContainText('9月30日')
-  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 1 })
+  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 2 })
+  expect([...audit.control.trendMonths].sort()).toEqual(['2026-08', '2026-09'])
   expect(audit.errors).toEqual([])
 })
 
@@ -292,7 +298,8 @@ for (const back of ['button', 'browser'] as const) test(`主题切换保留阅�
   await expect(target).toBeFocused()
   expect(Math.abs((await target.boundingBox())!.y - offset)).toBeLessThan(3)
   expect(Math.abs(await content.evaluate(element => element.scrollTop) - before)).toBeLessThan(3)
-  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 1 })
+  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 2 })
+  expect([...audit.control.trendMonths].sort()).toEqual(['2026-08', '2026-09'])
   expect(audit.errors).toEqual([])
   expect(audit.writes).toEqual([])
 })
@@ -320,7 +327,8 @@ test('加载和空状态在四主题明暗下不制造零值柱子', async ({ pa
     await expect(page.locator('.statistics-summary')).toContainText('¥0.00')
     expect(await contrast(page.locator('.statistics-trend-message'))).toBeGreaterThanOrEqual(4.5)
   }
-  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 1 })
+  expect(audit.control.loads).toEqual({ overview: 1, categories: 1, trend: 2 })
+  expect([...audit.control.trendMonths].sort()).toEqual(['2026-08', '2026-09'])
   expect(audit.errors).toEqual([])
   expect(audit.writes).toEqual([])
 })
@@ -447,7 +455,7 @@ test('1280分类保留classic同原色压缩与新主题独立分界', async ({ 
   await page.getByRole('button', { name: '上个月', exact: true }).click()
   await expect(page).toHaveURL(/month=2026-08/)
   await expect(page.locator('.statistics-summary')).toHaveAttribute('aria-busy', 'false')
-  await page.getByRole('button', { name: '收入', exact: true }).click()
+  await page.getByRole('group', { name: '分类类型' }).getByRole('button', { name: '收入', exact: true }).click()
   await expect(page).toHaveURL(/type=income/)
   await expect(page.locator('.statistics-category-row')).toHaveCount(1280)
   expect(loads).toBe(3)

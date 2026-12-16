@@ -13,12 +13,14 @@ export function homeWidgetContinuity(instance: WidgetInstance): string | undefin
     netAssets: 'accounts',
     accounts: 'accounts',
     monthlyFlow: 'statistics',
+    spending: 'statistics',
     budget: 'budget',
     reminders: 'reminders',
     transactions: 'transactions',
     calendar: 'transactions',
     lending: 'lending',
     family: 'family',
+    inventory: 'inventory',
     ai: 'ai',
   }
   const destination = destinations[instance.kind]

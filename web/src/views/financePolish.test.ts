@@ -1,3 +1,4 @@
+import { calendarTrend } from '@/modules/statistics/chartDisplay'
 import { reactive } from 'vue'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { componentScript, flushWork } from '@/test/transactionComponent'
@@ -121,22 +122,15 @@ describe('family attribution presentation', () => {
     views.push({ ...view, unmount: () => { view.unmount(); query.dispose() } })
     const e = view.entry
     await flushWork()
-    expect(e.attribution.value).toEqual({ assigned: 60, unassigned: 40 })
+    expect(e.attribution.value).toMatchObject({ assigned: 60, unassigned: 40, assignedRatio: 0.6, unassignedRatio: 0.4 })
     expect(e.displayMembers.value.map((member: { member_id: string }) => member.member_id)).toContain('history')
   })
 })
 
 it('spaces sparse recorded days on the real calendar without changing their amounts', () => {
-  const view = componentScript('modules/statistics/StatisticsTrendChart.vue', ['dailyTrend'], {}, {
-    month: '2025-02', ready: true, loading: false,
-    items: [{ date: '2025-02-10', income: 100, expense: 0, balance: 100 }],
-  })
-  views.push(view)
-  const e = view.entry
-  expect(e.dailyTrend.value).toHaveLength(28)
-  expect(e.dailyTrend.value[0]).toEqual({ date: '2025-02-01', income: 0, expense: 0, balance: 0 })
-  expect(e.dailyTrend.value[9].income).toBe(100)
-  expect(e.dailyTrend.value.reduce((sum: number, row: { income: number }) => sum + row.income, 0)).toBe(100)
-  view.props.ready = false
-  expect(e.dailyTrend.value).toEqual([])
+  const trend = calendarTrend([{ date: '2025-02-10', income: 100, expense: 0, balance: 100 }], '2025-02', '2025-03-01')
+  expect(trend).toHaveLength(28)
+  expect(trend[0]).toEqual({ date: '2025-02-01', income: 0, expense: 0, balance: 0 })
+  expect(trend[9].income).toBe(100)
+  expect(trend.reduce((sum, row) => sum + row.income, 0)).toBe(100)
 })

@@ -51,7 +51,7 @@ test('home CSS does not change the transaction list after client navigation', as
   })
   const direct = await readStyle()
   await page.getByRole('button', { name: '首页', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '首页', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: /^首页 · \d{4}年\d{1,2}月$/ })).toBeVisible()
   await page.getByRole('button', { name: '明细', exact: true }).click()
   await expect(page).toHaveURL(/\/#\/transactions$/)
   await expect(page.getByRole('heading', { name: '账单明细', exact: true })).toBeVisible()
@@ -67,7 +67,8 @@ test('320px home preserves complete large amounts in separate metric rows', asyn
     json: { code: 0, data: { income: 123456789.12, expense: 98765432.10, balance: 24691357.02 } },
   }))
   await page.goto('/#/')
-  const amounts = page.locator('.flow-grid strong')
+  const amounts = page.locator('.home-widget-flow .cash-metric strong')
+  await expect(amounts).toHaveCount(2)
   await expect(amounts.first()).toHaveText('+123,456,789.12')
   for (const amount of await amounts.all()) {
     expect(await amount.evaluate(element => {

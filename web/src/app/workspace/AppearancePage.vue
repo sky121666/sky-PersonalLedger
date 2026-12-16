@@ -6,12 +6,15 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Check, ChevronRight, House, PanelLeft, Wallet } from '@lucide/vue'
 import FinancePage from '@/design-system/components/FinancePage.vue'
+import HomePresetPicker from './home/HomePresetPicker.vue'
 import SelectionControl from '@/design-system/components/SelectionControl.vue'
 import { useThemeStore, type ThemePreference } from '@/stores/theme'
 import { useWorkspacePreferencesStore } from './workspacePreferences'
 import { toast } from '@/composables/useToast'
 import { THEMES, getTheme, isThemeId } from '@/design-system/themes/registry'
 import { resolveAppearance } from '@/design-system/themes/resolve'
+import CustomPaletteEditor from './CustomPaletteEditor.vue'
+import { customProperties, samePalette, type CustomPalette } from '@/design-system/themes/customPalette'
 import type { AppearancePreference } from '@/design-system/themes/contract'
 
 const router = useRouter()
@@ -25,16 +28,20 @@ const canCustomize = computed(() => preferences.ready && !preferences.navigation
 const modes: { value: ThemePreference; label: string }[] = [
   { value: 'light', label: '浅色' }, { value: 'dark', label: '深色' }, { value: 'system', label: '跟随系统' },
 ]
-const currentValue = (): AppearancePreference => ({ themeId: theme.themeId, mode: theme.preference })
+const currentValue = (): AppearancePreference => ({ themeId: theme.themeId, mode: theme.preference, custom: theme.custom })
 const baseline = ref<AppearancePreference>(currentValue())
 const draft = ref<AppearancePreference>(currentValue())
 const baselineRevision = ref(theme.appearanceRevision)
 const saveError = ref('')
 const externalChange = ref(false)
-const dirty = computed(() => draft.value.themeId !== baseline.value.themeId || draft.value.mode !== baseline.value.mode)
+const editorKey = ref(0)
+const invalidColor = ref(false)
+const dirty = computed(() => invalidColor.value || draft.value.themeId !== baseline.value.themeId ||
+  draft.value.mode !== baseline.value.mode || !samePalette(draft.value.custom, baseline.value.custom))
 const preview = computed(() => resolveAppearance(draft.value, theme.systemDark))
+const previewColors = computed(() => customProperties(draft.value.custom, preview.value.scheme))
 const previewName = computed(() => getTheme(preview.value.themeId)?.name)
-const canApply = computed(() => dirty.value && isThemeId(draft.value.themeId) && theme.canSave && !externalChange.value && !theme.saving)
+const canApply = computed(() => dirty.value && !invalidColor.value && isThemeId(draft.value.themeId) && theme.canSave && !externalChange.value && !theme.saving)
 const issueMessage = computed(() => {
   if (theme.appearanceIssue === 'invalid') return '外观记录无法读取，原记录已保留。当前显示兼容外观，暂不能覆盖保存。'
   if (theme.appearanceIssue === 'unsupported') return '外观记录来自更高版本，原记录已保留。当前显示兼容外观，暂不能覆盖保存。'
@@ -42,7 +49,13 @@ const issueMessage = computed(() => {
   if (theme.appearanceIssue === 'unknown-theme') return '当前配色来自其他版本，原主题 ID 已保留。请选择一种受支持的配色后应用。'
   return ''
 })
+function selectColors(custom: CustomPalette) {
+  draft.value = { ...draft.value, custom }
+  saveError.value = ''
+}
 function resetPreview() {
+  editorKey.value++
+  invalidColor.value = false
   baseline.value = currentValue()
   draft.value = { ...baseline.value }
   baselineRevision.value = theme.appearanceRevision
@@ -76,7 +89,7 @@ function reloadAppearance() {
   theme.reload()
   if (!dirty.value) resetPreview()
 }
-watch(() => [theme.appearanceRevision, theme.themeId, theme.preference, theme.appearanceIssue, theme.saving], () => {
+watch(() => [theme.appearanceRevision, theme.themeId, theme.preference, theme.custom, theme.appearanceIssue, theme.saving], () => {
   if (theme.saving) return
   if (!dirty.value) resetPreview()
   else if (baselineRevision.value !== theme.appearanceRevision) externalChange.value = true
@@ -123,13 +136,19 @@ onMounted(async () => {
         <span class="appearance-setting-label">明暗模式</span>
         <SelectionControl :model-value="draft.mode" :disabled="theme.saving" :options="modes" label="明暗模式" @update:model-value="selectMode" />
       </div>
-      <div class="appearance-preview" :data-ledger-theme="preview.themeId" :data-ledger-scheme="preview.scheme" aria-label="外观局部预览">
-        <div class="appearance-preview-header"><Wallet :size="17" aria-hidden="true" /><strong>{{ previewName }}</strong><span>示意数据</span></div>
-        <div class="appearance-preview-main"><span>净资产</span><strong class="font-nums">¥12,580.00</strong><small>本月结余 <b class="font-nums">+¥2,180.00</b></small></div>
-        <div class="appearance-preview-row"><span>最近交易</span><span class="font-nums">−¥68.00</span></div>
-        <div class="appearance-preview-footer"><span>清晰内容 · 柔和层次</span><span class="appearance-preview-action">记一笔</span></div>
+      <CustomPaletteEditor :key="editorKey" :palette="draft.custom" :disabled="theme.saving"
+        @change="selectColors" @invalid="invalidColor = $event" />
+      <div class="appearance-preview" :style="previewColors" :data-ledger-theme="preview.themeId" :data-ledger-scheme="preview.scheme" aria-label="外观局部预览">
+        <div class="appearance-preview-header"><Wallet :size="17" aria-hidden="true" /><strong role="status">{{ draft.custom?.enabled ? '自定义配色' : previewName }} · {{ preview.scheme === 'dark' ? '深色' : '浅色' }}</strong><span>示意数据</span></div>
+        <div class="appearance-preview-main">
+          <span>本月结余</span><strong class="font-nums">¥2,180.00</strong>
+          <div class="appearance-preview-amounts font-nums"><span>收入 +¥8,400</span><span>支出 −¥6,220</span></div>
+        </div>
+        <div class="appearance-preview-footer">
+          <div class="appearance-preview-recent font-nums"><span>薪资 +¥8,400</span><span>餐饮 −¥68</span></div>
+          <span class="appearance-preview-action">记一笔</span>
+        </div>
       </div>
-      <p class="appearance-preview-caption" role="status">预览：{{ previewName }} · {{ preview.scheme === 'dark' ? '深色' : '浅色' }}{{ draft.mode === 'system' ? '（跟随系统）' : '' }}</p>
       <div v-if="issueMessage" role="status" class="appearance-notice">
         <p>{{ issueMessage }}</p>
         <button v-if="theme.appearanceIssue === 'unavailable'" type="button" class="finance-button is-subtle" @click="reloadAppearance">重新读取外观</button>
@@ -145,6 +164,7 @@ onMounted(async () => {
     </form>
     <section :class="uiFinanceCard" aria-labelledby="appearance-display-title">
       <h2 id="appearance-display-title" class="text-sm font-semibold">首页与导航</h2>
+      <HomePresetPicker v-if="preferences.ready && preferences.homePreset" />
       <button ref="homeDisplayEntry" type="button" class="appearance-entry" aria-label="首页卡片" :disabled="!preferences.ready || openingHome" @click="openHomeDisplay">
         <House :size="18" aria-hidden="true" /><span><strong>首页卡片</strong><small>选择卡片，调整顺序和大小</small></span><ChevronRight :size="16" aria-hidden="true" />
       </button>
@@ -179,19 +199,20 @@ onMounted(async () => {
 .appearance-theme-label { display: flex; min-height: 38px; align-items: center; padding: 4px 7px; font-size: 13px; }
 .appearance-check { position: absolute; display: grid; place-items: center; top: 11px; right: 11px; width: 19px; height: 19px; border-radius: 50%; background: var(--ledger-action); color: var(--ledger-text-on-action); }
 .appearance-preview { padding: 18px; border-radius: var(--ledger-card-radius); color: var(--ledger-text); background: var(--ledger-canvas); }
-.appearance-preview-header { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+.appearance-preview-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 16px; }
 .appearance-preview-header strong { font-size: 13px; font-weight: 600; }
 .appearance-preview-header > span { margin-left: auto; font-size: 11px; color: var(--ledger-text-secondary); }
-.appearance-preview-main { display: grid; gap: 9px; padding: 18px; border-radius: var(--ledger-card-radius); background: var(--ledger-surface); box-shadow: var(--ledger-shadow-card); }
-.appearance-preview-main > span { font-size: 12px; color: var(--ledger-text-secondary); }
+.appearance-preview-main { display: grid; gap: 9px; padding: 18px; border-radius: var(--ledger-card-radius); color: var(--ledger-palette-white); background: linear-gradient(116deg,var(--ledger-flow-start),var(--ledger-flow-end)); }
+.appearance-preview-main > span { font-size: 12px; }
 .appearance-preview-main > strong { font-size: clamp(24px,5vw,30px); line-height: 1.2; font-weight: 650; letter-spacing: -.025em; }
-.appearance-preview-main small { font-size: 12px; color: var(--ledger-text-secondary); }
-.appearance-preview-main b { margin-left: 5px; color: var(--ledger-income); font-weight: 500; }
-.appearance-preview-row,.appearance-preview-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; }
-.appearance-preview-row { margin-top: 12px; padding: 12px; border-radius: var(--ledger-control-radius); background: var(--ledger-surface); }
-.appearance-preview-footer { margin-top: 16px; color: var(--ledger-text-secondary); font-size: 12px; }
+.appearance-preview-header svg { color: var(--ledger-action); }
+.appearance-preview-amounts,.appearance-preview-recent,.appearance-preview-footer { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; font-size: 13px; font-weight: 500; }
+.appearance-preview-amounts span:first-child { color: var(--ledger-flow-income); }
+.appearance-preview-amounts span:last-child { color: var(--ledger-flow-expense); }
+.appearance-preview-recent span:first-child { color: var(--ledger-income); }
+.appearance-preview-recent span:last-child { color: var(--ledger-expense); }
+.appearance-preview-footer { margin-top: 14px; justify-content: space-between; }
 .appearance-preview-action { display: inline-flex; align-items: center; min-height: 34px; padding: 0 14px; border-radius: var(--ledger-control-radius); color: var(--ledger-text-on-action); background: var(--ledger-action); }
-.appearance-preview-caption { margin-top: 10px; font-size: 12px; line-height: 1.6; color: var(--ledger-text-secondary); }
 .appearance-notice,.appearance-error { margin-top: 16px; padding: 12px; border-radius: var(--ledger-control-radius); font-size: 13px; line-height: 1.7; }
 .appearance-notice { background: var(--ledger-info-surface); color: var(--ledger-info-text); }
 .appearance-error { background: var(--ledger-error-surface); color: var(--ledger-error-text); }

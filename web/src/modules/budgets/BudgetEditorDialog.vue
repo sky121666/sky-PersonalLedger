@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, useId } from 'vue'
+import { computed, nextTick, useId } from 'vue'
 import { ChevronDown } from '@lucide/vue'
 import UForm from '@nuxt/ui/components/Form.vue'
 import UFormField from '@nuxt/ui/components/FormField.vue'
@@ -16,10 +16,20 @@ const emit = defineEmits<{
   saved: []
 }>()
 const {
-  title, form, schema, saving, stopping, pendingRequest, conflicted, draftLocked, effectiveMonths,
+  title, form, schema, saving, stopping, pendingRequest, conflicted, conflictReason, draftLocked, effectiveMonths,
   conflictDraft, latestBudget, latestLoaded, conflictError, reloading, scopeLocked, editorMetadata, reloadLatest, resumeEditing,
   availableCategories, expenseCategories, enabledMembers, submitForm
 } = useBudgetEditor(props, () => emit('saved'))
+const conflictMessage = computed(() => conflictReason.value === 'existing'
+  ? '该范围已有预算。原输入保留在上方，加载最新版核对后才能继续编辑，不会自动提交。'
+  : '预算规则已变更。原输入保留在上方，加载最新版核对后才能继续编辑，不会自动提交。')
+const reviewedAllowance = computed(() => {
+  const row = latestBudget.value
+  if (!row || row.scope_basis === 'unknown') return '额度未记录'
+  if (row.scope_basis === 'inactive' || row.is_active === false) return '已停用'
+  if (row.amount == null) return '额度未记录'
+  return row.scope_basis === 'current_settings_trial' ? `按当前设置试算 ¥${row.amount}，非该月额度记录` : `额度 ¥${row.amount}`
+})
 const validationId = useId()
 const errorId = (name: string) => `${validationId}-error-${name}`
 async function focusFirstError() {
@@ -92,12 +102,12 @@ async function focusFirstError() {
       <p v-if="!editorMetadata || editorMetadata.contract_version !== 1" role="alert" class="finance-hint">当前服务尚不支持按生效月保存预算，请升级服务后重新加载。</p>
       <p v-if="pendingRequest && !saving" role="status" class="finance-hint">上次保存结果尚未确认。重试会发送原生效月、原金额和原版本；请先重试确认结果。</p>
       <section v-if="conflictDraft" class="finance-notice is-warning budget-conflict" aria-label="预算版本核对" :aria-busy="reloading">
-        <p v-if="conflicted" role="alert">预算规则已变更。原输入保留在上方，加载最新版核对后才能继续编辑，不会自动提交。</p>
-        <p v-else>已按最新版本继续编辑；下方保留冲突时的输入供核对。</p>
+        <p v-if="conflicted" role="alert">{{ conflictMessage }}</p>
+        <p v-else>已按最新版本继续编辑。下方保留原输入供核对。</p>
         <p>原输入：{{ stopping ? '停用预算' : `¥${conflictDraft.amount} · 提醒 ${conflictDraft.alertThreshold}%` }} · {{ conflictDraft.effectiveMonth }} 起生效</p>
         <div v-if="latestLoaded && latestBudget" aria-label="最新预算规则">
           <p>最新规则版本 {{ latestBudget.latest_revision }}</p>
-          <p>{{ conflictDraft.effectiveMonth }}：{{ latestBudget.scope_basis === 'unknown' || latestBudget.amount == null ? '额度未记录' : latestBudget.scope_basis === 'inactive' || latestBudget.is_active === false ? '已停用' : latestBudget.scope_basis === 'current_settings_trial' ? `按当前设置试算 ¥${latestBudget.amount}，非该月额度记录` : `额度 ¥${latestBudget.amount}` }} · 提醒 {{ latestBudget.alert_threshold }}%</p>
+          <p>{{ conflictDraft.effectiveMonth }}：{{ reviewedAllowance }} · 提醒 {{ latestBudget.alert_threshold }}%</p>
           <p v-if="latestBudget.scope_basis === 'recorded' && latestBudget.effective_month">该月采用 {{ latestBudget.effective_month }} 起生效的额度</p>
         </div>
         <p v-if="conflictError" role="alert" class="finance-notice is-error p-2">{{ conflictError }}</p>

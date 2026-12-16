@@ -56,6 +56,39 @@ async function changeAppearance(page: Page, scheme: 'light' | 'dark') {
 }
 
 for (const width of [390, 1440]) {
+  test(`adding an existing member budget requires review before the second write ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const { errors, writes } = await budgetFixture(page)
+    await page.goto('/#/budgets')
+    const add = page.getByRole('button', { name: '添加成员预算', exact: true })
+    const dialog = page.getByRole('dialog', { name: '添加成员预算', exact: true })
+    const amount = dialog.getByRole('textbox', { name: '预算金额', exact: true })
+    const save = dialog.getByRole('button', { name: '保存', exact: true })
+    await add.click()
+    await amount.fill('500')
+    await save.click()
+    await expect(dialog).toHaveCount(0)
+    await add.click()
+    await amount.fill('650')
+    await save.click()
+    const review = dialog.getByRole('region', { name: '预算版本核对' })
+    await expect(review).toBeVisible()
+    await expect(save).toBeDisabled()
+    expect(writes).toHaveLength(1)
+    await review.getByRole('button', { name: '重新加载最新版' }).click()
+    await expect(review.getByLabel('最新预算规则')).toContainText('500')
+    await expect(amount).toHaveValue('650')
+    await review.getByRole('button', { name: '已核对，继续编辑' }).click()
+    await expect(dialog.getByRole('combobox', { name: '选择成员' })).toBeDisabled()
+    await expect(dialog.getByRole('combobox', { name: '选择分类' })).toBeDisabled()
+    expect(writes).toHaveLength(1)
+    await save.click()
+    await expect(dialog).toHaveCount(0)
+    expect(writes.map(({ payload }) => [payload.member_id, payload.amount, payload.expected_revision]))
+      .toEqual([['member', 500, 0], ['member', 650, 1]])
+    expect(errors).toEqual([])
+  })
+
   test(`total and category budget drafts preserve their scope after save and refresh ${width}`, async ({ page }, info) => {
     await page.setViewportSize({ width, height: 844 })
     await page.emulateMedia({ colorScheme: 'light' })
@@ -104,7 +137,9 @@ for (const width of [390, 1440]) {
     await page.getByRole('dialog', { name: '停用预算', exact: true }).getByRole('button', { name: '确认停用', exact: true }).click()
     await expect(remove).toHaveCount(0)
     await expect(page.getByRole('button', { name: '编辑交通预算', exact: true })).toBeVisible()
-    await expect(page.getByText('已停用 · 仍展示实际消费', { exact: true })).toBeVisible()
+    const stopped = page.locator('.budget-row').filter({ hasText: '交通' })
+    await expect(stopped.locator('.budget-state-chip')).toHaveText('已停用')
+    await expect(stopped.getByRole('link', { name: '查看交通已用明细' })).toBeVisible()
     expect(writes).toEqual([
       { path: '/budgets/revisions', payload: { amount: 7000.25, alert_threshold: 80, expected_revision: 0, effective_month: '2026-10', is_active: true } },
       { path: '/budgets/revisions', payload: { category_id: 'travel', amount: 350.5, alert_threshold: 80, expected_revision: 0, effective_month: '2026-10', is_active: true } },

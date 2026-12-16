@@ -52,6 +52,44 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole('navigation', { name: '主导航' })).toBeVisible()
 }
 
+for (const count of [1, 2, 3, 4]) {
+  test(`手机底栏显示 ${count} 个常用项时记账居中，所有点击区不重叠`, async ({ page }) => {
+    await page.addInitScript(({ key, count }) => {
+      localStorage.setItem(key, JSON.stringify({
+        version: 1, revision: 'geometry',
+        value: { mode: 'top', pinned: [...['home', 'transactions', 'statistics', 'budgets'].slice(0, count), 'more'] },
+      }))
+    }, { key: navKey, count })
+    await page.setViewportSize({ width: 320, height: 740 })
+    await openWorkspace(page)
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await expect(nav.getByRole('button')).toHaveCount(count + 2)
+    const more = nav.getByRole('button', { name: '更多导航', exact: true })
+    await expect(more).toHaveText('')
+    await expect(more.locator('svg.lucide-ellipsis-vertical')).toBeVisible()
+    for (const width of [320, 335, 352, 360, 390, 430]) {
+      await page.setViewportSize({ width, height: 740 })
+      const dock = (await nav.boundingBox())!
+      expect(dock.x).toBeGreaterThanOrEqual(4)
+      if (width >= 352) expect(dock.x).toBe(12)
+      expect(dock.x + dock.width / 2).toBeCloseTo(width / 2, 1)
+      expect(dock.y + dock.height).toBeLessThan(740)
+      const add = nav.getByRole('button', { name: '记一笔' })
+      const quick = (await add.boundingBox())!
+      expect(quick.x + quick.width / 2).toBeCloseTo(width / 2, 1)
+      expect(quick.width).toBe(quick.height)
+      expect(quick.width).toBeLessThanOrEqual(48)
+      await expect(add).toHaveCSS('border-radius', '50%')
+      const boxes = await nav.getByRole('button').evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()))
+      for (const [i, rect] of boxes.entries()) {
+        expect(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(44)
+        expect(rect.left).toBeGreaterThanOrEqual(i === 0 ? 0 : boxes[i - 1]!.right)
+        expect(rect.right).toBeLessThanOrEqual(width)
+      }
+    }
+  })
+}
+
 for (const width of [320, 390, 1440]) {
   test(`navigation shell stays coherent at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 })
@@ -67,7 +105,11 @@ for (const width of [320, 390, 1440]) {
       await expect(page.getByRole('button', { name: '切换到侧栏导航' })).toBeVisible()
     }
     await expect(nav.getByRole('button', { name: '首页', exact: true })).toHaveAttribute('aria-current', 'page')
-    await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible()
+    if (width < 768) {
+      const functions = await openFunctions(page)
+      await expect(functions.getByRole('link', { name: '设置', exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+    } else await expect(page.getByRole('button', { name: '设置', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '记一笔', exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await page.screenshot({ path: testInfo.outputPath(`navigation-${width}.png`) })
@@ -171,7 +213,8 @@ test('keyboard disclosure and unlimited rail selections fit narrow desktop and m
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
   await page.setViewportSize({ width: 320, height: 700 })
   await expect(nav).toHaveAttribute('data-projection', 'mobile')
-  await expect(nav.getByRole('button')).toHaveCount(5)
+  await expect(nav.getByRole('button')).toHaveCount(6)
+  await expect(nav.getByRole('button', { name: '记一笔', exact: true })).toBeVisible()
   await openFunctions(page)
   await expect(menu.getByRole('link', { name: 'AI 分析', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -388,7 +431,10 @@ for (const width of [320, 390, 768, 1440]) {
     await expect(nav.getByRole('button').nth(1)).toHaveText('借贷')
     await openFunctions(page)
     await menu.getByRole('link', { name: '设置', exact: true }).click()
-    await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveAttribute('aria-current', 'page')
+    if (width < 768) {
+      await expect(page).toHaveURL(/#\/settings$/)
+      await expect(more).toHaveClass(/has-current-page/)
+    } else await expect(page.getByRole('button', { name: '设置', exact: true })).toHaveAttribute('aria-current', 'page')
     await expect(more).not.toHaveClass(/is-active/)
     expect(JSON.parse((await storedNavigation(page, navKey))!).value.pinned).toEqual(expected)
   })
@@ -413,10 +459,10 @@ test('failed reorder retains its draft and retries saving without changing the l
   expect(await navigationDraft(dialog)).toEqual(['home', 'statistics', 'transactions', 'budgets'])
   await dialog.getByRole('button', { name: '保存导航', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(nav.getByRole('button')).toHaveText(['首页', '统计', '明细', '预算', ''])
+  await expect(nav.getByRole('button')).toHaveText(['首页', '统计', '', '明细', '预算', ''])
   expect(JSON.parse((await storedNavigation(page, navKey))!).value.pinned).toEqual(['home', 'statistics', 'transactions', 'budgets', 'more'])
   await page.reload()
-  await expect(nav.getByRole('button')).toHaveText(['首页', '统计', '明细', '预算', ''])
+  await expect(nav.getByRole('button')).toHaveText(['首页', '统计', '', '明细', '预算', ''])
 })
 
 // A resized projection invalidates the draft just like a change from another

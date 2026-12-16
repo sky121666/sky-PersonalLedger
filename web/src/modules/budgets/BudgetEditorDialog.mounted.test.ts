@@ -11,6 +11,7 @@ import { bindSessionPort } from '@/platform/session/port'
 import { createLedgerQueryClient } from '@/platform/query'
 import BudgetEditorDialog from './BudgetEditorDialog.vue'
 import { budgetApi } from './api'
+import type { FamilyMember } from '@/modules/family'
 import type { BudgetEditorOptions } from './useBudgetEditor'
 
 const disposals: (() => void)[] = []
@@ -28,7 +29,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-async function editor(withMetadata = true) {
+async function editor(withMetadata = true, overrides: Partial<BudgetEditorOptions> = {}) {
   const client = createLedgerQueryClient()
   const router = createRouter({
     history: createMemoryHistory(), routes: [{ path: '/', component: { template: '<div />' } }],
@@ -44,6 +45,7 @@ async function editor(withMetadata = true) {
       contract_version: 1, month: '2026-11', current_month: '2026-11', next_month: '2026-12',
       month_timezone: 'UTC', month_utc_offset_seconds: 0, month_timezone_basis: 'server_local', unknown_scope_count: 1,
     } : undefined,
+    ...overrides,
   })
   const saved = vi.fn()
   const wrapper = mount(defineComponent({
@@ -204,4 +206,58 @@ it('keeps an expired original effective month visible after review and requires 
     amount: 250.25, alert_threshold: 80, expected_revision: 8, effective_month: '2026-12', is_active: true,
   }, expect.any(Object))
   expect(view.input().value).toBe('250.25')
+})
+
+it.each([
+  ['recorded', 500, '额度 ¥500'],
+  ['inactive', null, '已停用'],
+  ['unknown', null, '额度未记录'],
+] as const)('reviews an existing %s member budget before an add can write', async (basis, amount, label) => {
+  const parent: FamilyMember = {
+    id: 'parent', name: '家人', relationship: '', avatar: '', color: '#007aff',
+    sort_order: 1, is_enabled: true, is_default: true,
+  }
+  const existing = {
+    id: 'existing', member_id: 'parent', category_id: null, amount, alert_threshold: 80,
+    latest_revision: 3, scope_basis: basis, is_active: basis === 'recorded',
+  }
+  const view = await editor(true, {
+    target: { mode: 'member', budget: null }, members: [parent], memberBudgets: [existing],
+  })
+  expect(document.querySelector<HTMLSelectElement>('select[name="member_id"]')?.value).toBe('parent')
+  await view.enter('650')
+  await view.submit()
+  expect(budgetApi.setRevision).not.toHaveBeenCalled()
+  expect(view.saved).not.toHaveBeenCalled()
+  const review = document.querySelector('[aria-label="预算版本核对"]')!
+  expect(review.textContent).toContain('该范围已有预算')
+  expect(review.textContent).toContain('原输入：¥650')
+  expect(view.input().value).toBe('650')
+  expect(view.input().disabled).toBe(true)
+  expect(document.querySelector<HTMLButtonElement>('button[form="budget-form"]')?.disabled).toBe(true)
+
+  const reading = vi.spyOn(budgetApi, 'getList').mockResolvedValue({
+    total_budget: null, category_budgets: [], member_budgets: [existing], metadata: view.options.metadata,
+  })
+  const reload = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('重新加载最新版'))
+  expect(reload).toBeDefined()
+  reload!.click()
+  await flushPromises()
+  expect(reading).toHaveBeenCalledExactlyOnceWith('2026-11', expect.any(Object))
+  expect(document.querySelector('[aria-label="最新预算规则"]')?.textContent).toContain(label)
+  expect(view.input().value).toBe('650')
+  await view.submit()
+  expect(budgetApi.setRevision).not.toHaveBeenCalled()
+
+  const resume = [...document.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.includes('已核对，继续编辑'))
+  expect(resume).toBeDefined()
+  resume!.click()
+  await flushPromises()
+  expect(view.input().disabled).toBe(false)
+  expect(view.input().value).toBe('650')
+  await view.submit()
+  expect(budgetApi.setRevision).toHaveBeenCalledExactlyOnceWith({
+    member_id: 'parent', amount: 650, alert_threshold: 80, expected_revision: 3, effective_month: '2026-11', is_active: true,
+  }, expect.objectContaining({ _sessionGeneration: 3 }))
+  expect(view.saved).toHaveBeenCalledOnce()
 })

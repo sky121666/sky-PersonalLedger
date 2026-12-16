@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises'
 import { resolve, sep } from 'node:path'
-import type { Page } from '@playwright/test'
+import type { BrowserContext, Page } from '@playwright/test'
 import { buildResourcePath, isApplicationApi, productionDocumentUrl } from '../scripts/loading-contract.mjs'
 
 // Read-only suites can exercise real production chunks through the existing
 // dev-server origin, without starting another server or writing ledger data.
-// Install before the suite's API fixtures (Playwright runs newer routes first).
-export async function installBuiltAssets(page: Page) {
+// Install on the same router as the API mocks, before them. Page handlers
+// always take precedence over context handlers, regardless of registration order.
+export async function installBuiltAssets(routing: Page | BrowserContext) {
   const directory = process.env.LEDGER_WEB_E2E_DIST_DIR
   if (!directory) return
   const root = resolve(directory)
@@ -21,8 +22,11 @@ export async function installBuiltAssets(page: Page) {
     svg: 'image/svg+xml', png: 'image/png', ico: 'image/x-icon',
     json: 'application/json', webmanifest: 'application/manifest+json'
   }
-  await page.route('**/*', async route => {
+  await routing.route('**/*', async route => {
     const url = new URL(route.request().url())
+    // WebKit sends object URLs for in-memory attachment previews through
+    // context routes. Their origin matches the app, but they are not files.
+    if (url.protocol === 'blob:') return route.fallback()
     if (url.origin !== appUrl.origin && url.origin !== assetOrigin) return route.fallback()
     // An incomplete fixture must fail instead of reaching the live ledger.
     if (isApplicationApi(url.href, appUrl) || route.request().method() !== 'GET') {

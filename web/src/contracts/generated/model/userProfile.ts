@@ -1,5 +1,7 @@
+import type { HomePreset } from './homePreset.ts';
 
 export interface UserProfile {
+  home_preset?: HomePreset;
   id: number;
   username: string;
   nickname: string;

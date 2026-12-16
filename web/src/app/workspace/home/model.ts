@@ -5,7 +5,7 @@ export type ViewportKind = 'desktop' | 'mobile'
 
 export const WIDGET_KINDS = [
   'netAssets', 'monthlyFlow', 'budget', 'reminders', 'transactions', 'accounts',
-  'account', 'calendar', 'lending', 'family', 'ai',
+  'account', 'calendar', 'lending', 'family', 'ai', 'spending', 'inventory',
 ] as const
 
 export type WidgetKind = typeof WIDGET_KINDS[number]
@@ -14,6 +14,7 @@ export type EmptyWidgetConfig = Record<string, never>
 export type WidgetConfigByKind = {
   netAssets: EmptyWidgetConfig
   monthlyFlow: EmptyWidgetConfig
+  spending: EmptyWidgetConfig
   budget: EmptyWidgetConfig
   reminders: EmptyWidgetConfig
   transactions: EmptyWidgetConfig
@@ -22,6 +23,7 @@ export type WidgetConfigByKind = {
   calendar: EmptyWidgetConfig
   lending: EmptyWidgetConfig
   family: EmptyWidgetConfig
+  inventory: EmptyWidgetConfig
   ai: EmptyWidgetConfig
 }
 
@@ -57,6 +59,7 @@ export type WidgetRendererMap = Record<WidgetKind, Component>
 const DEFINITIONS: Record<WidgetKind, WidgetDefinition> = {
   netAssets: { kind: 'netAssets', title: '账户净值', category: 'finance', supportedSizes: ['medium'], repeatable: false, requiresAccount: false },
   monthlyFlow: { kind: 'monthlyFlow', title: '本月收支', category: 'finance', supportedSizes: ['medium'], repeatable: false, requiresAccount: false },
+  spending: { kind: 'spending', title: '支出去向', category: 'finance', supportedSizes: ['medium'], repeatable: false, requiresAccount: false },
   budget: { kind: 'budget', title: '本月预算', category: 'finance', supportedSizes: ['small', 'medium', 'large'], repeatable: false, requiresAccount: false },
   reminders: { kind: 'reminders', title: '还款提醒', category: 'reminders', supportedSizes: ['small', 'medium'], repeatable: false, requiresAccount: false },
   transactions: { kind: 'transactions', title: '最近交易', category: 'finance', supportedSizes: ['medium', 'large'], repeatable: false, requiresAccount: false },
@@ -65,16 +68,18 @@ const DEFINITIONS: Record<WidgetKind, WidgetDefinition> = {
   calendar: { kind: 'calendar', title: '收支日历', category: 'finance', supportedSizes: ['large'], repeatable: false, requiresAccount: false },
   lending: { kind: 'lending', title: '借贷往来', category: 'finance', supportedSizes: ['small', 'medium'], repeatable: false, requiresAccount: false },
   family: { kind: 'family', title: '家庭支出', category: 'finance', supportedSizes: ['small', 'medium'], repeatable: false, requiresAccount: false },
+  inventory: { kind: 'inventory', title: '物品待办', category: 'more', supportedSizes: ['small', 'medium'], repeatable: false, requiresAccount: false },
   ai: { kind: 'ai', title: 'AI 分析', category: 'more', supportedSizes: ['small', 'medium'], repeatable: false, requiresAccount: false },
 }
 
 const DEFAULT_WIDGETS: readonly { id: string; kind: WidgetKind; sizes: Record<ViewportKind, WidgetSize> }[] = [
-  { id: 'net-assets', kind: 'netAssets', sizes: { desktop: 'medium', mobile: 'medium' } },
-  { id: 'accounts', kind: 'accounts', sizes: { desktop: 'medium', mobile: 'medium' } },
   { id: 'monthly-flow', kind: 'monthlyFlow', sizes: { desktop: 'medium', mobile: 'medium' } },
   { id: 'budget', kind: 'budget', sizes: { desktop: 'small', mobile: 'small' } },
-  { id: 'reminders', kind: 'reminders', sizes: { desktop: 'small', mobile: 'medium' } },
-  { id: 'transactions', kind: 'transactions', sizes: { desktop: 'large', mobile: 'large' } },
+  { id: 'spending', kind: 'spending', sizes: { desktop: 'medium', mobile: 'medium' } },
+  { id: 'transactions', kind: 'transactions', sizes: { desktop: 'medium', mobile: 'medium' } },
+  { id: 'net-assets', kind: 'netAssets', sizes: { desktop: 'medium', mobile: 'medium' } },
+  { id: 'accounts', kind: 'accounts', sizes: { desktop: 'medium', mobile: 'medium' } },
+  { id: 'reminders', kind: 'reminders', sizes: { desktop: 'medium', mobile: 'medium' } },
 ]
 
 const VIEWPORTS: readonly ViewportKind[] = ['desktop', 'mobile']

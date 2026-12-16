@@ -75,6 +75,7 @@ describe('published HTTP wire contract', () => {
     ['/family/statistics', ['get']],
     ['/restore', ['post']],
     ['/restore/{operationID}', ['get']],
+    ['/restore/{operationID}/cancel', ['post']],
     ['/upload', ['post', 'delete']],
     ['/upload/avatar', ['post']],
     ['/upload/list', ['get']],

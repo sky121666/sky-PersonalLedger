@@ -3,6 +3,7 @@ import {
   uiWidgetMuted
 } from '@/design-system/uiClasses'
 import dayjs from 'dayjs'
+import { ReceiptText } from '@lucide/vue'
 import WidgetFrame from '../WidgetFrame.vue'
 import DynamicIcon from '@/design-system/icons/DynamicIcon.vue'
 import type { HomeReadModels } from '../readModels'
@@ -15,6 +16,7 @@ const emit = defineEmits<{ (e: 'navigate'): void; (e: 'select', transaction: Tra
 </script>
 <template>
   <WidgetFrame title="最近交易" :size="size" class="home-widget-transactions" interactive @activate="emit('navigate')">
+    <template #icon><ReceiptText :size="18" aria-hidden="true" /></template>
     <p v-if="state.phase === 'error'" class="widget-error">{{ state.error }}</p>
     <div v-else-if="state.data?.length" class="transaction-list">
       <button v-for="item in state.data.slice(0, size === 'large' ? 5 : 3)" :key="item.transaction.id" type="button" class="transaction-row" :aria-label="`查看交易 ${item.transaction.remark || item.presentation.title}`" :style="continuityStyle(item.transaction.id === transitionTransactionId ? continuityName('transaction', item.transaction.id) : undefined)" @click="($event.currentTarget as HTMLElement).focus({ preventScroll: true }); isManagedTransaction(item.transaction) ? emit('navigate') : emit('select', item.transaction)">

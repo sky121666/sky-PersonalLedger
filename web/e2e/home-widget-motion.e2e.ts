@@ -18,7 +18,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     const grid = page.getByRole('region', { name: '首页小组件' })
     const order = () => grid.locator('[data-widget-id]').evaluateAll(elements => elements.map(element => element.getAttribute('data-widget-id')))
     const before = await order()
-    expect(before[0]).toBe('net-assets')
+    expect(before[0]).toBe('monthly-flow')
     // Observe native Animation objects without replacing their execution or waiting for a lucky frame.
     await grid.locator('[data-widget-id]').evaluateAll(elements => {
       const probe: MotionSample[] = []
@@ -47,7 +47,10 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       }
     })
     await grid.getByRole('button', { name: '拖动账户净值', exact: true }).press('ArrowDown')
-    await expect.poll(order).toEqual([before[1], before[0], ...before.slice(2)])
+    // 账户净值 defaults to index 4 and swaps with 我的账户 at index 5.
+    const moved = [...before]
+    ;[moved[4], moved[5]] = [before[5]!, before[4]!]
+    await expect.poll(order).toEqual(moved)
     if (reducedMotion === 'no-preference') {
       await expect.poll(() => page.evaluate(() => {
         const samples = (window as unknown as MotionWindow).widgetMotionProbe

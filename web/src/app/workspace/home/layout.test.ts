@@ -32,12 +32,13 @@ describe('deterministic widget packing', () => {
     const layout = createDefaultHomeLayout()
     const placements = packWidgets(layout.widgets, layout.orders.desktop, 4, 'desktop')
     expect(placements.map(({ id, row, column, rowSpan, columnSpan }) => [id, row, column, rowSpan, columnSpan])).toEqual([
-      ['net-assets', 0, 0, 1, 4],
-      ['accounts', 1, 0, 1, 4],
-      ['monthly-flow', 2, 0, 1, 4],
-      ['budget', 3, 0, 1, 2],
-      ['reminders', 3, 2, 1, 2],
-      ['transactions', 4, 0, 1, 4],
+      ['monthly-flow', 0, 0, 1, 2],
+      ['budget', 0, 2, 1, 2],
+      ['spending', 1, 0, 1, 2],
+      ['transactions', 1, 2, 1, 2],
+      ['net-assets', 2, 0, 1, 2],
+      ['accounts', 2, 2, 1, 2],
+      ['reminders', 3, 0, 1, 4],
     ])
     const occupied = new Set<string>()
     for (const p of placements) {

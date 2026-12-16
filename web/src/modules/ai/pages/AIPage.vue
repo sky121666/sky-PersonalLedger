@@ -14,6 +14,7 @@ import AppDialog from '@/design-system/components/AppDialog.vue'
 import ActionMenu from '@/design-system/components/ActionMenu.vue'
 import AIReportDocument from '../AIReportDocument.vue'
 import AIGenerateDialog from '../AIGenerateDialog.vue'
+import QuickEntryDialog from '../QuickEntryDialog.vue'
 import type { AIProvider, AIReport, GenerateAIReportParams } from '../api'
 import { useAIReads } from '../queries'
 import { useAICommands } from '../commands'
@@ -36,6 +37,7 @@ const selectedReport = ref<AIReport | null>(null)
 const enabledProviders = computed(() => providers.value.filter(provider => provider.enabled))
 const displayReport = computed(() => selectedReport.value?.status === 'completed' ? selectedReport.value : reports.value.find(report => report.status === 'completed') || null)
 const showGenerate = ref(false)
+const showQuickEntry = ref(false)
 const showHistory = ref(false)
 const dialogTrigger = ref<HTMLElement | null>(null)
 const contentRegion = ref<HTMLElement | null>(null)
@@ -227,6 +229,7 @@ async function deleteReport() {
 <template>
   <FinancePage title="AI 分析" :icon="Sparkles" class="ai-page" :continuity-name="continuityName('page', 'ai')">
     <template #actions>
+      <button type="button" :class="uiFinanceSubtleButton" @click="showQuickEntry = true">智能快记</button>
       <button v-if="reports.length || generating" type="button" :class="uiFinancePrimaryButton" :disabled="!canStart" @click="openGenerate(false, $event)"><Plus :size="17" />新建分析</button>
       <button type="button" aria-label="AI 设置" title="AI 设置" :class="uiFinanceIconButton" @click="router.push('/ai/settings')"><SlidersHorizontal :size="19" /></button>
     </template>
@@ -255,6 +258,7 @@ async function deleteReport() {
       <div class="ai-welcome-foot"><ShieldCheck :size="16" />由你发起分析，不会自动修改账本</div>
     </section>
     <p v-if="reportsReady && !reports.length && !loadError" class="ai-setup-note">生成时会发送财务汇总，不发送交易备注或附件。成员与账户名称默认替换。</p>
+    <QuickEntryDialog v-model:open="showQuickEntry" />
     <AIGenerateDialog :return-focus="dialogTrigger" :fallback-focus="contentRegion" v-if="showGenerate" :providers="providers" :initial="initialRequest" :uncertain="notice?.status === 'unknown'" @close="showGenerate = false" @generate="generateReport" />
     <AppDialog v-if="showHistory" title="历史报告" :return-focus="dialogTrigger" :fallback-focus="contentRegion" sheet @close="showHistory = false">
       <div class="ai-history"><button v-for="report in reports" :key="report.id" type="button" :aria-pressed="selectedReport?.id === report.id" class="ai-history-row" @click="selectHistory(report)"><Clock3 :size="20" /><span><strong>{{ typeText(report.report_type) }}</strong><span>{{ reportPeriod(report) }}</span><small>{{ statusText(report.status) }} · {{ report.provider_name }} · {{ report.model }}</small></span><Check v-if="selectedReport?.id === report.id" :size="17" /></button></div>
@@ -263,3 +267,7 @@ async function deleteReport() {
     </div>
   </FinancePage>
 </template>
+
+<style scoped>
+.ai-page :deep(.finance-page-head), .ai-page :deep(.finance-head-actions) { flex-wrap: wrap; }
+</style>

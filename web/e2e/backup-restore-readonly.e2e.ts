@@ -41,6 +41,9 @@ for (const width of [390, 834, 1440]) for (const theme of ['light', 'dark']) {
     await expect(dialog.getByRole('button', { name: '开始恢复' })).toHaveCount(0)
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(trigger).toBeFocused()
+    await expect(trigger).toHaveAccessibleDescription('待核对')
+    await expect(trigger).not.toContainText('synthetic-legacy.json')
+    await page.screenshot({ path: info.outputPath(`settings-${width}-${theme}.png`) })
     await trigger.click()
     await expect(dialog.getByText('synthetic-legacy.json', { exact: true })).toBeVisible()
     expect(writes).toBe(1)
@@ -68,6 +71,7 @@ for (const width of [390, 834, 1440]) for (const theme of ['light', 'dark']) {
     await expect(dialog).toContainText('旧备份缺少导入去重依据')
     await dialog.getByRole('button', { name: '完成并刷新', exact: true }).click()
     await expect(trigger).toBeVisible()
+    await expect(trigger).not.toContainText('待核对')
     await trigger.click()
     await expect(dialog.getByRole('button', { name: '选择 JSON 备份文件', exact: true })).toBeEnabled()
     state = 'not_committed'

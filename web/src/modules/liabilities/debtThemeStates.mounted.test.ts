@@ -52,6 +52,25 @@ function button(text: string) {
   return [...document.querySelectorAll<HTMLButtonElement>('button')].find(node => node.textContent?.trim() === text)
 }
 
+it('checks tracked principal independently of interest and never rounds an open balance to complete', async () => {
+  const plan = { id: 'a', name: '追踪', account_id: null, original_principal: 1000, opening_principal: 800,
+    principal_paid: 100, principal_balance: 700, interest_paid: 88, interest_balance: 77, estimated_interest: 34,
+    status: 'active', version: 1, created_at: payment.created_at }
+  vi.mocked(debtApi.plans).mockResolvedValue([plan,
+    { ...plan, id: 'b', principal_paid: 799.99, principal_balance: 0.01 },
+    { ...plan, id: 'c', principal_paid: 801, principal_balance: 0 },
+    { ...plan, id: 'd', principal_balance: 701 },
+    { ...plan, id: 'e', opening_principal: 0, principal_balance: 0, principal_paid: 0 },
+    { ...plan, id: 'f', status: 'cancelled' },
+  ])
+  const view = await host()
+  expect(view.findAll('.principal-progress .track')).toHaveLength(2)
+  expect(view.text()).toContain('12.5%')
+  expect(view.text()).toContain('>99.9%')
+  expect(view.text()).toContain('已付本金超过追踪起点')
+  expect(view.text()).toContain('本金构成不一致')
+})
+
 it('restores keyboard focus after the first load retry removes the error panel', async () => {
   vi.mocked(debtApi.plans).mockRejectedValueOnce(Error('读取失败'))
   const view = await host()

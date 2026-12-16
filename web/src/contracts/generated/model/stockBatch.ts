@@ -8,4 +8,8 @@ export interface StockBatch {
   expires_on: string;
   confirmed_on: string;
   version: number;
+  /** @nullable */
+  quantity: number | null;
+  unit: string;
+  opened_on: string;
 }
