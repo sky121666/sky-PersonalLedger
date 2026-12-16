@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${CI:-}" != true && "${LEDGER_ALLOW_ISOLATED_E2E:-}" != 1 ]]; then
+  echo "This suite starts a separate API. For an explicitly approved rehearsal set LEDGER_ALLOW_ISOLATED_E2E=1." >&2
+  exit 2
+fi
+
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 tmp_dir="$(mktemp -d)"
 backend_pid=""

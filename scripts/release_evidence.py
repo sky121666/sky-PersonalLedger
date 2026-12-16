@@ -30,10 +30,20 @@ def nul_paths(output):
 
 
 def changed_paths(root, base, candidate='HEAD'):
-    # Disable rename collapsing so both removed and added names are inventoried.
-    return (nul_paths(git(root, 'diff', '--no-renames', '--name-only', '-z', base, candidate))
-            | nul_paths(git(root, 'diff', '--no-renames', '--name-only', '-z', candidate))
-            | nul_paths(git(root, 'ls-files', '--others', '--exclude-standard', '-z')))
+    def diff(*refs):
+        return nul_paths(git(root, 'diff', '--no-renames', '--name-only', '-z', *refs))
+
+    pending = diff(candidate)
+    committed = diff(base, candidate)
+    untracked = nul_paths(git(root, 'ls-files', '--others', '--exclude-standard', '-z'))
+    if candidate == 'HEAD' and pending:
+        # Project the actual release tree. A change reverted since the baseline
+        # must not reappear just because the revert has not been committed yet.
+        # Check forbidden names even on the cancelled side of a change.
+        diff_from_base = diff(base)
+        cancelled = (pending | committed) - diff_from_base
+        return diff_from_base | untracked | {p for p in cancelled if forbidden_path(p)}
+    return committed | pending | untracked
 
 
 def forbidden_path(path):

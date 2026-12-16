@@ -24,7 +24,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          version: 12.11.2
+          version: 12.29.0
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -52,6 +52,19 @@ jobs:
 
       - name: Verify the vulnerable brace parser is absent
         run: pnpm verify:brace-depth
+
+      - name: Check references and local preview settings without starting services
+        run: |
+          python3 ../scripts/test_doc_references.py
+          python3 ../scripts/test_dev_preview.py
+          node --test scripts/dev-preview.test.mjs
+
+      - name: Enforce module boundaries, themes and generated clients
+        run: |
+          pnpm lint
+          pnpm verify:architecture
+          pnpm verify:themes
+          pnpm verify:contracts
 
       - name: Run tests
         run: pnpm test
@@ -104,7 +117,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
         with:
-          version: 12.11.2
+          version: 12.29.0
 
       - name: Setup Node
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0

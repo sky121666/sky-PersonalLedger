@@ -8,6 +8,14 @@ runtime = backend / 'data/development'
 with socket.socket() as check:
     if check.connect_ex(('127.0.0.1', 30551)) == 0:
         raise SystemExit('30551 已在运行，请复用当前后端；未启动第二个实例。')
+binary = out / 'ledger-server'
+if not (runtime / 'ledger.db').is_file():
+    raise SystemExit('Existing Demo database missing; refusing to create a new ledger.')
+sources = [backend / 'go.mod', backend / 'go.sum']
+for directory in ('cmd/server', 'internal', 'pkg'):
+    sources.extend(p for p in (backend / directory).rglob('*.go') if not p.name.endswith('_test.go'))
+if not binary.is_file() or any(p.stat().st_mtime_ns > binary.stat().st_mtime_ns for p in sources):
+    raise SystemExit('Rebuild the API first: (cd backend && go build -o ../output/dev/ledger-server ./cmd/server)')
 env = {k:v for k,v in os.environ.items() if not k.startswith('LEDGER_')}
 for line in (root / '.env').read_text().splitlines():
     line = line.strip().removeprefix('export ')
@@ -31,9 +39,9 @@ env.update({
 out.mkdir(parents=True, exist_ok=True)
 logpath = out/'api.log'
 with logpath.open('a') as log:
-    process = subprocess.Popen([str(out/'ledger-server')], cwd=backend, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
+    process = subprocess.Popen([str(binary)], cwd=backend, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True)
 os.chmod(logpath, 0o600)
-state = {'pid':process.pid,'port':30551,'database':str(runtime/'ledger.db'),'uploads':str(runtime/'uploads'),'backups':str(runtime/'backups'),'binary':str(out/'ledger-server'),'launcher':str(root/'scripts/dev-api.py'),'config_sources':['backend/config.yaml','.env'],'log':str(logpath)}
+state = {'pid':process.pid,'port':30551,'database':str(runtime/'ledger.db'),'uploads':str(runtime/'uploads'),'backups':str(runtime/'backups'),'binary':str(binary),'launcher':str(root/'scripts/dev-api.py'),'config_sources':['backend/config.yaml','.env'],'log':str(logpath)}
 (out/'api-state.json').write_text(json.dumps(state,indent=2)+'\n')
 for attempt in range(120):
     if process.poll() is not None: raise RuntimeError('API exited before readiness; inspect the protected local log')

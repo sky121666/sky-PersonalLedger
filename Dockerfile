@@ -1,12 +1,12 @@
 # ============================================
 # Stage 1: 构建前端
 # ============================================
-FROM node:26.12.0-alpine3.24@sha256:6f08a523443ddedf52941874c203475b0ad503e859ad70cb26ab8be9a517dbd5 AS frontend-builder
+FROM node:26.15.0-alpine3.25@sha256:86e5f875d14818ce8131f24a3e8936c20694140045b8f03b645e60534852424e AS frontend-builder
 
 WORKDIR /app/web
 
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
-RUN npm install --global pnpm@12.11.2 && pnpm install --frozen-lockfile
+RUN npm install --global pnpm@12.29.0 && pnpm install --frozen-lockfile
 
 COPY web/ ./
 RUN pnpm run build
@@ -14,7 +14,7 @@ RUN pnpm run build
 # ============================================
 # Stage 2: 构建后端
 # ============================================
-FROM golang:1.26.11-alpine3.24@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS backend-builder
+FROM golang:1.27.5-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS backend-builder
 
 WORKDIR /app/backend
 
@@ -31,7 +31,7 @@ RUN CGO_ENABLED=1 GOOS=linux go build -mod=readonly -ldflags="-s -w -X main.Vers
 # ============================================
 # Stage 3: 最终镜像
 # ============================================
-FROM alpine:3.24.2@sha256:294b683cb724975bec92580e1e685676bd4b50bda910ddb8c51d4cabeaec77e6
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 
 WORKDIR /app
 

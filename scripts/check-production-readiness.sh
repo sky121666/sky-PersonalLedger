@@ -152,18 +152,19 @@ require_text "backend/internal/service/tag.go" 'gorm\.ErrRecordNotFound'
 require_absent_text "backend/internal/service/backup.go" 'notificationSettings, _'
 require_absent_text "backend/internal/middleware/rate_limiter.go" 'strings\.HasPrefix\(path, "/uploads/"\)[[:space:]]*\|\|'
 require_text "backend/internal/middleware/rate_limiter.go" 'isPublicUploadPath'
-require_absent_text "web/src/views/SettingsView.vue" '至少6位|至少6 位|至少 6 位'
-require_absent_text "web/src/views/LoginView.vue" '数据本地加密存储|安全无忧'
-require_text "web/src/views/LoginView.vue" '数据由你自行托管，敏感凭据加密保存'
-require_text "web/src/views/SettingsView.vue" '文件未加密，请妥善保管'
+require_absent_text "web/src/modules/settings/pages/SettingsPage.vue" '至少6位|至少6 位|至少 6 位'
+require_absent_text "web/src/modules/identity/pages/LoginPage.vue" '数据本地加密存储|安全无忧'
+require_text "web/src/modules/identity/pages/LoginPage.vue" '数据由你自行托管，敏感凭据加密保存'
+require_text "web/src/modules/settings/pages/SettingsPage.vue" '文件未加密，请妥善保管'
+require_file "mobile/lib/features/data_management/presentation/data_management_page.dart"
 require_text "mobile/lib/features/data_management/presentation/data_management_page.dart" '文件未加密，请妥善保管'
-require_absent_text "web/src/views/SettingsView.vue" 'v-model="notificationForm\.(dingtalk_secret|smtp_password|webhook_secret)"[^>]*type="text"'
-require_absent_text "web/src/views/SettingsView.vue" 'notificationApi\.updateSettings\(notificationForm\.value\)'
+require_absent_text "web/src/modules/settings/pages/SettingsPage.vue" 'v-model="notificationForm\.(dingtalk_secret|smtp_password|webhook_secret)"[^>]*type="text"'
+require_absent_text "web/src/modules/settings/pages/SettingsPage.vue" '(notificationApi\.updateSettings|settingsCommands\.updateNotifications)\(notificationForm\.value\)'
 require_absent_text "mobile/lib/features/notifications/data/notification_repository.dart" "^[[:space:]]*'(dingtalk_secret|webhook_secret)': (dingtalkSecret|webhookSecret),"
 require_absent_text "mobile/lib/features/ai/data/ai_report_repository.dart" "^[[:space:]]*'api_key': apiKey,"
-require_absent_text "web/src/views/AIView.vue" 'api_key: providerForm\.api_key\.trim\(\)'
-require_absent_text "web/src/utils/request.ts" 'error\.message'
-require_text "web/src/utils/request.ts" "error\\.response \\? '请求失败' : '网络连接失败'"
+require_absent_text "web/src/modules/ai/pages/AISettingsPage.vue" 'api_key: (providerForm|form)\.api_key\.trim\(\)'
+require_absent_text "web/src/platform/http/client.ts" 'error\.message'
+require_text "web/src/platform/http/client.ts" "error\\.response \\? '请求失败' : '网络连接失败'"
 require_absent_text "mobile/lib/core/network/api_client.dart" 'message: error\.message'
 require_text "mobile/lib/core/network/api_client.dart" "message: error\\.response == null \\? '网络连接失败' : '请求失败'"
 require_text "mobile/lib/core/config/server_config_service.dart" 'if \(!_isAllowedScheme\(uri\)\)'

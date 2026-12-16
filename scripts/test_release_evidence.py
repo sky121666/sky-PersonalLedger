@@ -106,6 +106,31 @@ class EvidenceContracts(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('pinned release base', result.stderr)
 
+    def test_inventory_is_stable_when_an_addition_is_removed_before_release(self):
+        (self.root / self.changed).unlink()
+        self.manifest(['docs/quality/release-change-inventory.json'])
+        before = self.checker('check-release-change-inventory.sh')
+        self.assertEqual(before.returncode, 0, before.stderr)
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'remove addition')
+        after = self.checker('check-release-change-inventory.sh')
+        self.assertEqual(after.returncode, 0, after.stderr)
+        (self.root / 'backend/main.go').unlink()
+        missing = self.checker('check-release-change-inventory.sh')
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('backend/main.go', missing.stderr)
+
+    def test_projecting_worktree_does_not_hide_forbidden_candidate_paths(self):
+        unsafe = self.root / 'backend/accidental.db'
+        unsafe.touch()
+        self.git('add', str(unsafe))
+        self.git('commit', '-qm', 'unsafe fixture')
+        unsafe.unlink()
+        self.manifest([self.changed, 'docs/quality/release-change-inventory.json'])
+        result = self.checker('check-release-change-inventory.sh')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('accidental.db', result.stderr)
+
     def test_current_manifest_covers_clean_and_unusual_paths(self):
         unusual = 'backend/file with spaces\nand newline.go'
         (self.root / unusual).write_text('package main\n')
