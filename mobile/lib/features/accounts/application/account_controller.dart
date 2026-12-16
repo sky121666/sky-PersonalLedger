@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/core_providers.dart';
@@ -16,21 +18,20 @@ final accountCreationIntentProvider = Provider<AccountCreationIntent>((ref) {
 });
 
 final accountListControllerProvider =
-    StateNotifierProvider<AccountListController, AsyncValue<AccountListResult>>(
-      (ref) {
-        ref.watch(accountRepositoryProvider);
-        final intent = ref.watch(accountCreationIntentProvider);
-        return AccountListController(ref, intent)..load();
-      },
+    NotifierProvider<AccountListController, AsyncValue<AccountListResult>>(
+      AccountListController.new,
     );
 
-class AccountListController
-    extends StateNotifier<AsyncValue<AccountListResult>> {
-  AccountListController(this._ref, this._creation)
-    : super(const AsyncValue.loading());
+class AccountListController extends Notifier<AsyncValue<AccountListResult>> {
+  @override
+  AsyncValue<AccountListResult> build() {
+    ref.watch(accountRepositoryProvider);
+    _creation = ref.watch(accountCreationIntentProvider);
+    unawaited(_fetch());
+    return const AsyncLoading();
+  }
 
-  final Ref _ref;
-  final AccountCreationIntent _creation;
+  late AccountCreationIntent _creation;
   int _loadGeneration = 0;
 
   CreateAccountRequest? get pendingCreation => _creation.request;
@@ -44,70 +45,81 @@ class AccountListController
 
   /// 加载账户列表。
   Future<void> load() async {
-    if (!mounted) return;
-    final generation = ++_loadGeneration;
+    if (!ref.mounted) return;
     state = const AsyncValue.loading();
+    await _fetch();
+  }
+
+  Future<void> _fetch() async {
+    final lifecycle = ref;
+    final generation = ++_loadGeneration;
     final result = await AsyncValue.guard(
-      () => _ref.read(accountRepositoryProvider).list(),
+      () => ref.read(accountRepositoryProvider).list(),
     );
-    if (mounted && generation == _loadGeneration) state = result;
+    if (lifecycle.mounted && generation == _loadGeneration) state = result;
   }
 
   /// 创建账户并刷新列表。
   Future<void> create(CreateAccountRequest request) async {
-    if (_creation.saving) {
+    final lifecycle = ref;
+    final intent = _creation;
+    if (intent.saving) {
       throw const ApiException(message: '账户创建正在提交，请稍候');
     }
     // Restoration may replace repositories, but only an authenticated session
     // change replaces the immutable creation intent.
-    final repository = _ref.read(accountRepositoryProvider);
+    final repository = ref.read(accountRepositoryProvider);
     final original =
-        _creation.request ??
+        intent.request ??
         request.withIdempotencyKey(
           request.idempotencyKey ?? newAccountCreationKey(),
         );
-    _creation.request = original;
-    final attempt = ++_creation.attempt;
-    _creation.saving = true;
+    intent.request = original;
+    final attempt = ++intent.attempt;
+    intent.saving = true;
     try {
       await repository.create(original);
-      _creation.complete();
-      if (mounted) await load();
+      intent.complete();
+      if (lifecycle.mounted) await load();
     } on ApiException catch (error) {
       if (attempt == 1 && [400, 404, 422].contains(error.statusCode)) {
-        _creation.complete();
+        intent.complete();
       }
-      _creation.terminal =
+      intent.terminal =
           error.statusCode == 409 && [40903, 40913].contains(error.code);
       rethrow;
     } finally {
-      _creation.saving = false;
+      intent.saving = false;
     }
   }
 
   /// 更新账户并刷新列表。
   Future<void> update(String id, UpdateAccountRequest request) async {
-    await _ref.read(accountRepositoryProvider).update(id, request);
-    await load();
+    final lifecycle = ref;
+    await ref.read(accountRepositoryProvider).update(id, request);
+    if (lifecycle.mounted) await load();
   }
 
   /// 切换账户归档状态并刷新列表。
   Future<void> archive(Account account) async {
-    await _ref
+    final lifecycle = ref;
+    await ref
         .read(accountRepositoryProvider)
         .archive(account.id, !account.isArchived);
-    await load();
+    if (lifecycle.mounted) await load();
   }
 
   /// 删除账户并刷新列表。
   Future<void> delete(String id) async {
-    await _ref.read(accountRepositoryProvider).delete(id);
-    await load();
+    final lifecycle = ref;
+    await ref.read(accountRepositoryProvider).delete(id);
+    if (lifecycle.mounted) await load();
   }
 
   /// 更新账户排序并刷新列表。
   Future<void> updateSort(List<String> ids) async {
-    await _ref.read(accountRepositoryProvider).updateSort(ids);
-    await load();
+    final lifecycle = ref;
+    await ref.read(accountRepositoryProvider).updateSort(ids);
+    if (lifecycle.mounted) await load();
   }
 }

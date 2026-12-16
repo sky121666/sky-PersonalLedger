@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/features/smart_quick_ledger/data/quick_ledger_draft.dart';
 import 'package:personal_ledger/features/smart_quick_ledger/data/quick_ledger_repository.dart';
@@ -62,10 +63,15 @@ void main() {
     });
 
     test('重复导入同一文本只保留一个候选', () {
-      final controller = QuickLedgerDraftController(
-        transactionWriter: _UnusedQuickLedgerWriter(),
-      );
-      addTearDown(controller.dispose);
+      final controller = ProviderContainer.test(
+        overrides: [
+          quickLedgerDraftsProvider.overrideWith(
+            () => QuickLedgerDraftController(
+              transactionWriter: _UnusedQuickLedgerWriter(),
+            ),
+          ),
+        ],
+      ).read(quickLedgerDraftsProvider.notifier);
 
       final first = controller.importText(' 微信支付   付款 18.00 元 ');
       final second = controller.importText('微信支付 付款 18.00 元');

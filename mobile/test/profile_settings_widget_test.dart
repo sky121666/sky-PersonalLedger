@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:personal_ledger/features/profile/presentation/profile_page.dart';
 import 'package:personal_ledger/app/theme/theme_mode_controller.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
 import 'package:personal_ledger/features/profile/data/profile_repository.dart';
@@ -29,28 +30,34 @@ void main() {
       final repository = _FakeProfileRepository();
       await _pumpPage(tester, repository);
 
-      expect(find.byType(PremiumSurface), findsAtLeastNWidgets(2));
+      expect(find.byType(PremiumSurface), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('profile-settings-theme-panel')),
+        find.ancestor(
+          of: find.byKey(const ValueKey('profile-save')),
+          matching: find.byType(PremiumSurface),
+        ),
         findsOneWidget,
       );
+      expect(find.text('外观'), findsNothing);
       expect(find.byKey(const ValueKey('profile-save')), findsOneWidget);
       expect(find.text('保存资料'), findsOneWidget);
     });
 
-    testWidgets('个人资料设置页可直接切换主题模式和主题色模板', (tester) async {
+    testWidgets('功能页唯一外观面板可直接切换主题模式和主题色模板', (tester) async {
       final semantics = tester.ensureSemantics();
-      final repository = _FakeProfileRepository();
-      await _pumpPage(tester, repository);
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: ProfilePage())),
+      );
 
       await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('profile-settings-theme-panel')),
+        find.byKey(const ValueKey('profile-appearance-panel')),
         360,
         scrollable: find.byType(Scrollable).first,
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('profile-settings-theme-panel')),
+        find.byKey(const ValueKey('profile-appearance-panel')),
         findsOneWidget,
       );
       expect(find.text('外观'), findsOneWidget);
@@ -60,17 +67,60 @@ void main() {
       expect(find.text('模板适配矩阵'), findsNothing);
       expect(find.text('主题 DNA'), findsNothing);
       expect(find.text('预算状态'), findsNothing);
-      expect(find.text('浅色模式'), findsOneWidget);
+      expect(find.text('浅色'), findsOneWidget);
       expect(find.text('绿色'), findsOneWidget);
       expect(find.text('稳健'), findsNothing);
       expect(find.text('清晰'), findsNothing);
       expect(find.text('低调'), findsNothing);
-      expect(find.bySemanticsLabel('主色 绿色，已选择'), findsOneWidget);
+      expect(find.bySemanticsLabel('收支配色 绿色，已选择'), findsOneWidget);
 
-      await tester.tap(find.text('深色模式'));
+      await tester.tap(find.text('深色'));
       await tester.pumpAndSettle();
       final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getKeys(), isEmpty);
+      final apply = find.byKey(const ValueKey('profile-theme-apply'));
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
       expect(preferences.getString('app_theme_mode'), AppThemeMode.dark.name);
+      semantics.dispose();
+    });
+
+    testWidgets('功能页唯一外观面板可切换整套外观并持久化', (tester) async {
+      final semantics = tester.ensureSemantics();
+      SharedPreferences.setMockInitialValues({});
+      await tester.pumpWidget(
+        const ProviderScope(child: MaterialApp(home: ProfilePage())),
+      );
+
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('profile-theme-appearance-mist-blue')),
+        360,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('整套外观'), findsOneWidget);
+      expect(find.text('经典外观'), findsOneWidget);
+      expect(find.text('珍珠灰紫'), findsOneWidget);
+      expect(find.text('雾银蓝'), findsOneWidget);
+      expect(find.text('暖银烟玫瑰'), findsOneWidget);
+      expect(find.bySemanticsLabel('整套外观 经典外观，已选择'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('profile-theme-appearance-mist-blue')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.bySemanticsLabel('整套外观 雾银蓝，已选择'), findsOneWidget);
+      expect(find.bySemanticsLabel('整套外观 经典外观，已选择'), findsNothing);
+      final preferences = await SharedPreferences.getInstance();
+      expect(preferences.getKeys(), isEmpty);
+      final apply = find.byKey(const ValueKey('profile-theme-apply'));
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      expect(preferences.getString('app_theme_appearance'), 'mist-blue');
       semantics.dispose();
     });
 

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'premium_surface.dart';
 
@@ -210,10 +210,8 @@ class _AuthHeroPanel extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               subtitleText,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-                height: 1.45,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant, height: 1.45),
             ),
           ],
         ],

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -8,6 +8,7 @@ import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../auth/application/auth_controller.dart';
 import '../data/security_repository.dart';
+import 'device_protection.dart';
 
 class SecuritySettingsPage extends ConsumerStatefulWidget {
   const SecuritySettingsPage({super.key});
@@ -195,9 +196,8 @@ class _SecuritySettingsPageState extends ConsumerState<SecuritySettingsPage> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -219,33 +219,32 @@ class _SecuritySettingsPageState extends ConsumerState<SecuritySettingsPage> {
   }
 
   Widget _buildBody() {
-    if (_loading) {
-      return const AppLoadingView(message: '安全设置加载中...');
-    }
-    final error = _error;
-    if (error != null) {
-      return AppErrorView(message: '安全设置加载失败', onRetry: _loadEntryPath);
-    }
-
     final rows = [
-      _SecurityRow(
-        _PasswordSummaryCard(
-          submitting: _passwordSubmitting,
-          onTap: _openPasswordSheet,
+      const _SecurityRow(DeviceProtectionSetting(), 0),
+      if (_loading)
+        const _SecurityRow(AppLoadingView(message: '安全设置加载中...'))
+      else if (_error != null)
+        _SecurityRow(AppErrorView(message: '安全设置加载失败', onRetry: _loadEntryPath))
+      else ...[
+        _SecurityRow(
+          _PasswordSummaryCard(
+            submitting: _passwordSubmitting,
+            onTap: _openPasswordSheet,
+          ),
         ),
-      ),
-      _SecurityRow(
-        _EntryPathCard(
-          entryPath: _entryPath,
-          controller: _entryPathController,
-          submitting: _entrySubmitting,
-          onSave: _saveEntryPath,
-          onGenerate: _generateEntryPath,
-          onDisable: _disableEntryPath,
-          onToggle: _toggleEntryPath,
+        _SecurityRow(
+          _EntryPathCard(
+            entryPath: _entryPath,
+            controller: _entryPathController,
+            submitting: _entrySubmitting,
+            onSave: _saveEntryPath,
+            onGenerate: _generateEntryPath,
+            onDisable: _disableEntryPath,
+            onToggle: _toggleEntryPath,
+          ),
+          0,
         ),
-        0,
-      ),
+      ],
     ];
 
     return ListView.builder(
@@ -321,16 +320,14 @@ class _PasswordSummaryCard extends StatelessWidget {
               children: [
                 Text(
                   '密码',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '下次登录生效',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -595,9 +592,8 @@ class _SecuritySectionHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
         Icon(icon, size: 18, color: color),

@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
@@ -10,6 +10,7 @@ import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/ledger_icon.dart';
 import '../../../app/widgets/premium_surface.dart';
+import '../../net_worth/presentation/asset_trend_card.dart';
 import '../data/yearly_report_models.dart';
 import '../data/yearly_report_repository.dart';
 
@@ -115,6 +116,8 @@ class _ReportContent extends StatelessWidget {
       _ReportRow(_SummaryCard(report: report)),
       _ReportRow(_AnnualHighlightsCard(report: report)),
       _ReportRow(_MonthlyTrendCard(items: report.monthlyData)),
+      if (selectedYear == DateTime.now().year)
+        _ReportRow(const AssetTrendCard()),
       _ReportRow(
         _CategoryRankCard(
           title: '支出 Top',
@@ -181,9 +184,8 @@ class _YearSelector extends StatelessWidget {
         Expanded(
           child: Text(
             '$selectedYear 年',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w900),
           ),
         ),
         DropdownMenu<int>(
@@ -355,9 +357,8 @@ class _AnnualHighlightsCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '摘要',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Icon(
@@ -483,9 +484,8 @@ class _HighlightLine extends StatelessWidget {
           Expanded(
             child: Text(
               label,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: Theme.of(context).colorScheme.outline,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: Theme.of(context).colorScheme.outline),
             ),
           ),
           const SizedBox(width: 12),
@@ -493,9 +493,8 @@ class _HighlightLine extends StatelessWidget {
             child: Text(
               value.isEmpty ? '-' : value,
               textAlign: TextAlign.right,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
         ],
@@ -544,9 +543,8 @@ class _MonthlyTrendCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '月度收支',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Icon(
@@ -819,9 +817,8 @@ class _CategoryRankCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Icon(
@@ -909,16 +906,14 @@ class _CategoryRankLine extends StatelessWidget {
                       item.categoryName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '${item.count} 笔 · ${item.percentage.toStringAsFixed(1)}%',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.outline,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colorScheme.outline),
                     ),
                   ],
                 ),
@@ -960,9 +955,8 @@ class _EmptyLine extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 12),
       child: Text(
         text,
-        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-          color: Theme.of(context).colorScheme.outline,
-        ),
+        style: Theme.of(context).textTheme.bodyMedium
+            ?.copyWith(color: Theme.of(context).colorScheme.outline),
       ),
     );
   }

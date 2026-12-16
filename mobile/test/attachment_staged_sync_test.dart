@@ -79,77 +79,71 @@ void main() {
     },
   );
 
-  test(
-    'committed metadata with lost response remains linked and retries idempotently',
-    () async {
-      final repository = _FakeAttachmentRepository();
-      var persistFailures = 1;
-      var serverMetadata = <String>[];
-      final attempts = <List<String>>[];
+  test('committed metadata with lost response remains linked and retries idempotently', () async {
+    final repository = _FakeAttachmentRepository();
+    var persistFailures = 1;
+    var serverMetadata = <String>[];
+    final attempts = <List<String>>[];
 
-      final error = await _captureAttachmentError(
-        () => syncPendingAttachments(
-          repository: repository,
-          category: 'reminders',
-          refId: 'reminder-1',
-          retainedAttachments: const [],
-          pendingFiles: const [
-            PendingAttachmentFile(path: '/tmp/a.pdf', name: 'a.pdf'),
-          ],
-          persistAttachments: (attachments) async {
-            final paths = attachments.map((item) => item.path).toList();
-            attempts.add(paths);
-            serverMetadata = paths;
-            if (persistFailures > 0) {
-              persistFailures -= 1;
-              throw StateError('response lost after commit');
-            }
-          },
-          failureMessage: '附件未完成',
-        ),
-      );
+    final error = await _captureAttachmentError(
+      () => syncPendingAttachments(
+        repository: repository,
+        category: 'reminders',
+        refId: 'reminder-1',
+        retainedAttachments: const [],
+        pendingFiles: const [
+          PendingAttachmentFile(path: '/tmp/a.pdf', name: 'a.pdf'),
+        ],
+        persistAttachments: (attachments) async {
+          final paths = attachments.map((item) => item.path).toList();
+          attempts.add(paths);
+          serverMetadata = paths;
+          if (persistFailures > 0) {
+            persistFailures -= 1;
+            throw StateError('response lost after commit');
+          }
+        },
+        failureMessage: '附件未完成',
+      ),
+    );
 
-      expect(serverMetadata, ['reminders/reminder-1/a.pdf']);
-      expect(repository.deletePaths, isEmpty);
+    expect(serverMetadata, ['reminders/reminder-1/a.pdf']);
+    expect(repository.deletePaths, isEmpty);
 
-      await error.retry!();
+    await error.retry!();
 
-      expect(repository.uploadNames, ['a.pdf']);
-      expect(attempts, [
-        ['reminders/reminder-1/a.pdf'],
-        ['reminders/reminder-1/a.pdf'],
-      ]);
-      expect(serverMetadata, ['reminders/reminder-1/a.pdf']);
-    },
-  );
+    expect(repository.uploadNames, ['a.pdf']);
+    expect(attempts, [
+      ['reminders/reminder-1/a.pdf'],
+      ['reminders/reminder-1/a.pdf'],
+    ]);
+    expect(serverMetadata, ['reminders/reminder-1/a.pdf']);
+  });
 
-  test(
-    'uncommitted metadata leaves only a GC-eligible orphan when retry is abandoned',
-    () async {
-      final repository = _FakeAttachmentRepository();
-      var serverMetadata = <String>['reminders/reminder-1/old.pdf'];
+  test('uncommitted metadata leaves only a GC-eligible orphan when retry is abandoned', () async {
+    final repository = _FakeAttachmentRepository();
+    var serverMetadata = <String>['reminders/reminder-1/old.pdf'];
 
-      await _captureAttachmentError(
-        () => syncPendingAttachments(
-          repository: repository,
-          category: 'reminders',
-          refId: 'reminder-1',
-          retainedAttachments: const [],
-          pendingFiles: const [
-            PendingAttachmentFile(path: '/tmp/a.pdf', name: 'a.pdf'),
-          ],
-          persistAttachments: (_) async {
-            throw StateError('metadata rejected before commit');
-          },
-          failureMessage: '附件未完成',
-        ),
-      );
+    await _captureAttachmentError(
+      () => syncPendingAttachments(
+        repository: repository,
+        category: 'reminders',
+        refId: 'reminder-1',
+        retainedAttachments: const [],
+        pendingFiles: const [
+          PendingAttachmentFile(path: '/tmp/a.pdf', name: 'a.pdf'),
+        ],
+        persistAttachments: (_) async {
+          throw StateError('metadata rejected before commit');
+        },
+        failureMessage: '附件未完成',
+      ),
+    );
 
-      expect(repository.uploadNames, ['a.pdf']);
-      expect(repository.deletePaths, isEmpty);
-      expect(serverMetadata, ['reminders/reminder-1/old.pdf']);
-    },
-  );
+    expect(repository.uploadNames, ['a.pdf']);
+    expect(repository.deletePaths, isEmpty);
+    expect(serverMetadata, ['reminders/reminder-1/old.pdf']);
+  });
 
   test(
     'metadata failure after partial upload retries only the missing file',

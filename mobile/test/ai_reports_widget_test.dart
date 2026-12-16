@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -22,10 +22,8 @@ void main() {
                 periodEnd: '2026-05-24T23:59:59Z',
                 providerName: 'DeepSeek',
                 model: 'deepseek-v4-flash',
-                contentJson:
-                    '{"summary":"支出可控","highlights":["净现金流为正"],"risks":["预算偏高"],"suggestions":["继续记录"]}',
-                snapshotJson:
-                    '{"account_changes":[{"account_name":"账户1","balance_delta":380}]}',
+                contentJson: '{"summary":"支出可控","highlights":["净现金流为正"],"risks":["预算偏高"],"suggestions":["继续记录"]}',
+                snapshotJson: '{"account_changes":[{"account_name":"账户1","balance_delta":380}]}',
               ),
             ];
           }),
@@ -37,7 +35,7 @@ void main() {
                 const AIProviderSetupData(presets: [], providers: []),
           ),
           themeControllerProvider.overrideWith(
-            (ref) => _FixedThemeController(AppThemePalette.teal),
+            () => _FixedThemeController(AppThemePalette.teal),
           ),
         ],
         child: const MaterialApp(home: AIReportsPage()),
@@ -135,10 +133,8 @@ void main() {
                 periodEnd: '2026-05-24T23:59:59Z',
                 providerName: 'DeepSeek',
                 model: 'deepseek-v4-flash',
-                contentJson:
-                    '{"summary":"支出可控","highlights":["净现金流为正"],"risks":["预算偏高"],"suggestions":["继续记录"]}',
-                snapshotJson:
-                    '{"account_changes":[{"account_name":"账户1","balance_delta":380}]}',
+                contentJson: '{"summary":"支出可控","highlights":["净现金流为正"],"risks":["预算偏高"],"suggestions":["继续记录"]}',
+                snapshotJson: '{"account_changes":[{"account_name":"账户1","balance_delta":380}]}',
               ),
             ];
           }),
@@ -150,7 +146,7 @@ void main() {
                 const AIProviderSetupData(presets: [], providers: []),
           ),
           themeControllerProvider.overrideWith(
-            (ref) => _FixedThemeController(AppThemePalette.graphite),
+            () => _FixedThemeController(AppThemePalette.graphite),
           ),
         ],
         child: MaterialApp(
@@ -577,9 +573,10 @@ bool _isInTapArea(WidgetTester tester, Finder finder) {
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.palette);
+  final AppThemePalette palette;
+  @override
+  AppThemeSettings build() => AppThemeSettings(palette: palette);
 
   @override
   Future<void> load() async {}

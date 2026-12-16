@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -281,8 +281,8 @@ Future<_TestAuthController> _pumpPage(
       overrides: [
         securityRepositoryProvider.overrideWithValue(repository),
         authRepositoryProvider.overrideWithValue(fakeAuthRepository),
-        authControllerProvider.overrideWith((ref) {
-          controller = _TestAuthController(ref, repository: fakeAuthRepository);
+        authControllerProvider.overrideWith(() {
+          controller = _TestAuthController(repository: fakeAuthRepository);
           return controller;
         }),
       ],
@@ -380,18 +380,16 @@ class _ChangePasswordCall {
 }
 
 class _TestAuthController extends AuthController {
-  _TestAuthController(super.ref, {required _FakeAuthRepository repository})
-    : _repository = repository {
-    state = const AuthState(
-      stage: AuthStage.authenticated,
-      serverUrl: 'https://ledger.example.com',
-      initialized: true,
-    );
-  }
+  _TestAuthController({required this._repository});
+  @override
+  AuthState build() => const AuthState(
+    stage: AuthStage.authenticated,
+    serverUrl: 'https://ledger.example.com',
+    initialized: true,
+  );
 
   final _FakeAuthRepository _repository;
 
-  @override
   AuthState get debugState => state;
 
   @override

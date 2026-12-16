@@ -17,18 +17,51 @@ class MainActivity : FlutterActivity() {
     private val smartQuickLedgerChannel = "personal_ledger/smart_quick_ledger"
     private val networkPolicyChannel = "personal_ledger/network_policy"
 
+    private var shortcuts: LedgerShortcuts? = null
+    private var protection: DeviceProtection? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) shortcuts?.accept(this, intent)
         preferHighestRefreshRate()
     }
 
     override fun onResume() {
         super.onResume()
+        protection?.foreground(true)
+        shortcuts?.foreground(true)
         preferHighestRefreshRate()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        shortcuts?.accept(this, intent)
+    }
+
+    override fun onPause() {
+        protection?.foreground(false)
+        shortcuts?.foreground(false)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        shortcuts?.reset()
+        super.onStop()
+    }
+
+    override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        protection?.dispose()
+        protection = null
+        shortcuts?.dispose()
+        shortcuts = null
+        super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        shortcuts = LedgerShortcuts(messenger)
+        protection = DeviceProtection(this, messenger)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             smartQuickLedgerChannel,

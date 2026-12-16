@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/features/ai/data/ai_report_repository.dart';
@@ -23,17 +23,14 @@ void main() {
     },
   );
 
-  test(
-    'legacy report keeps account facts without inventing a monthly budget period',
-    () {
-      final snapshot = AIReportSnapshotData.parse('''{
+  test('legacy report keeps account facts without inventing a monthly budget period', () {
+    final snapshot = AIReportSnapshotData.parse('''{
       "budget":{"monthly_budget":300,"spent":120,"remaining":180},
       "account_changes":[{"account_name":"账户1","balance_delta":380}]
     }''');
-      expect(snapshot.budget, isNull);
-      expect(snapshot.accountChanges.single.balanceDelta, 380);
-    },
-  );
+    expect(snapshot.budget, isNull);
+    expect(snapshot.accountChanges.single.balanceDelta, 380);
+  });
 
   test('missing total budget does not become a zero allowance', () {
     final budget = AIReportBudgetData.parse({

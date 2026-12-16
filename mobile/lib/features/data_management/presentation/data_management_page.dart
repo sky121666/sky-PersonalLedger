@@ -1,26 +1,30 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/premium_surface.dart';
+import '../../../core/providers/core_providers.dart';
+import '../../../core/formatters/money_formatter.dart';
+import '../../accounts/data/account.dart';
 import '../../transactions/application/ledger_refresh.dart';
+import 'bill_import.dart';
+import 'reconciliation_page.dart';
+import '../data/reconciliation.dart';
 import '../data/data_management_repository.dart';
+import '../data/restore_session.dart';
 
 typedef BackupFilePicker = Future<PlatformFile?> Function();
 
 final backupFilePickerProvider = Provider<BackupFilePicker>((ref) {
   return () async {
-    final result = await FilePicker.platform.pickFiles(
+    final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['json'],
-      allowMultiple: false,
-      withData: false,
     );
-    final files = result?.files ?? const <PlatformFile>[];
-    return files.isEmpty ? null : files.single;
+    return file;
   };
 });
 
@@ -47,6 +51,22 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
   bool _showAutoBackupSettings = false;
   bool _showAutoBackupFiles = false;
   bool _showRecovery = false;
+  RestoreOutcome? _restore;
+  String? _restoreError;
+  int _importGeneration = 0;
+  bool _currentImport(int generation) =>
+      mounted && generation == _importGeneration;
+  void _resetImports() {
+    if (_busyAction == 'transaction-import' ||
+        _busyAction == 'transaction-pick') {
+      _busyAction = null;
+    }
+    _transactionImportPreview = null;
+    _transactionImportHistory = const [];
+    _showTransactionImport = false;
+    _loadRecentTransactionImport();
+  }
+
   bool _showTransactionImport = false;
   bool _transactionImportLoading = true;
   TransactionImportPreview? _transactionImportPreview;
@@ -69,6 +89,13 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(ledgerSessionRevisionProvider, (_, _) {
+      _restore = null;
+      _restoreError = null;
+      _showRecovery = false;
+      _resetImports();
+    });
+    ref.listen(ledgerDataRevisionProvider, (_, _) => _resetImports());
     final colorScheme = Theme.of(context).colorScheme;
     final financeColors = AppTheme.financeColors(context);
     final rows = _buildRows(colorScheme, financeColors);
@@ -137,7 +164,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
           onToggle: () {
             setState(() => _showTransactionImport = !_showTransactionImport);
           },
-          onPick: _pickTransactionImport,
+          onPick: () => _pickTransactionImport(false),
+          onBill: () => _pickTransactionImport(true),
           onValidate: _validateTransactionImport,
           onCommit: _commitTransactionImport,
           onRollback: _rollbackTransactionImport,
@@ -149,7 +177,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
           icon: Icons.restore_outlined,
           accentColor: colorScheme.error,
           title: '恢复账本',
-          buttonLabel: '选择副本',
+          result: _restore,
+          error: _restoreError,
           busy: _busyAction == 'restore',
           enabled: !_isBusy,
           expanded: _showRecovery,
@@ -157,8 +186,10 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
             setState(() {
               _showRecovery = !_showRecovery;
             });
+            if (_showRecovery) _runRestore();
           },
-          onPressed: _pickAndRestoreBackup,
+          onPressed: () => _runRestore(interactive: true),
+          onCancel: () => _runRestore(cancel: true),
         ),
       ),
       _DataManagementRow(
@@ -243,50 +274,139 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
     );
   }
 
-  Future<void> _pickAndRestoreBackup() async {
-    final file = await ref.read(backupFilePickerProvider)();
-    if (file == null) {
+  Future<void> _runRestore({
+    bool interactive = false,
+    bool cancel = false,
+  }) async {
+    if (_isBusy) return;
+    final session = ref.read(restoreSessionProvider);
+    final previous = _restore;
+    if (cancel &&
+        (previous?.state != RestoreState.unknown || previous?.id == null)) {
       return;
     }
-
-    if (!mounted) {
-      return;
-    }
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: '确认恢复账本',
-      message:
-          '已选择：${file.name}\n文件大小：${_formatFileSize(file.size)}\n\n恢复将覆盖当前账本；服务端会先创建恢复前副本。',
-      confirmText: '确认恢复',
-      isDanger: true,
-    );
-    if (!confirmed || !mounted) {
-      return;
-    }
-
+    final pick = interactive && previous?.state == RestoreState.ready;
     setState(() {
-      _busyAction = 'restore';
+      _busyAction = cancel
+          ? 'confirmCancel'
+          : pick
+          ? 'selectBackup'
+          : 'restore';
+      _restoreError = null;
       _errorMessage = null;
       _lastSavedName = null;
     });
 
     final completeRestore = ref.read(ledgerRestoreCompletionProvider)();
-    final repository = ref.read(dataManagementRepositoryProvider);
     try {
-      await repository.restoreBackup(file);
-      if (!completeRestore() || !mounted) {
+      final RestoreOutcome outcome;
+      if (cancel) {
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            scrollable: true,
+            title: const Text('终止本次恢复？'),
+            content: const Text('服务端将阻止尚未送达的恢复请求。已提交的恢复无法撤销，届时将显示实际结果。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Theme.of(context).colorScheme.error,
+                  foregroundColor: Theme.of(context).colorScheme.onError,
+                ),
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('确认终止'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted ||
+            confirmed != true ||
+            !identical(previous, _restore) ||
+            !identical(session, ref.read(restoreSessionProvider))) {
+          return;
+        }
+        setState(() => _busyAction = 'restore');
+        session.checkSession();
+        outcome = await session.cancel(previous!.id!);
+      } else if (pick) {
+        final file = await ref.read(backupFilePickerProvider)();
+        if (!mounted || file == null) return;
+        session.checkSession();
+        final size = await file.length();
+        if (!mounted) return;
+        session.checkSession();
+        final name = file.name.split(RegExp(r'[/\\]')).last;
+        final confirmed = await showAppConfirmDialog(
+          context: context,
+          title: '确认恢复账本',
+          message:
+              '已选择：$name\n文件大小：${size == null ? '未知' : _formatFileSize(size)}\n\n恢复将覆盖当前账本；服务端会先创建恢复前副本。请仅选择可信备份。',
+          confirmText: '确认恢复',
+          isDanger: true,
+        );
+        if (!mounted || !confirmed) return;
+        session.checkSession();
+        setState(() => _busyAction = 'restore');
+        outcome = await session.start(file);
+      } else if (interactive && previous?.state == RestoreState.notCommitted) {
+        outcome = await session.acknowledgeFailure(previous!.id!);
+      } else {
+        outcome = await session.check();
+      }
+      session.checkSession();
+      // The ledger is already replaced even when extracting files is pending.
+      // Do not repeatedly invalidate the new ledger for the same status check.
+      if (outcome.state == RestoreState.pending &&
+          (previous?.state != RestoreState.pending ||
+              previous?.id != outcome.id)) {
+        if (!completeRestore()) return;
+      }
+      if (outcome.state != RestoreState.completed) {
+        if (mounted) {
+          setState(() {
+            _restore = outcome;
+            if (cancel &&
+                outcome.state == RestoreState.unknown &&
+                outcome.id == previous?.id) {
+              _restoreError = '未能确认终止，请稍后核对结果。';
+            }
+          });
+        }
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('数据已恢复')));
-    } catch (error) {
-      if (!mounted) {
-        return;
+      if (mounted && outcome.warnings.isNotEmpty) {
+        setState(() => _busyAction = 'reviewRestore');
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            scrollable: true,
+            title: const Text('恢复提示'),
+            content: Text(outcome.warnings.join('\n')),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
       }
-      final message = _friendlyDataMessage(error);
-      setState(() => _errorMessage = message);
-      _showDataError(message);
+      session.checkSession();
+      if (!completeRestore() || !mounted) return;
+      setState(() => _restore = const RestoreOutcome(RestoreState.ready));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('数据已恢复')));
+    } catch (_) {
+      if (mounted && identical(session, ref.read(restoreSessionProvider))) {
+        setState(() {
+          _restore = null;
+          _restoreError = '无法核对恢复记录，请重试。';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() => _busyAction = null);
@@ -295,15 +415,20 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
   }
 
   Future<void> _loadRecentTransactionImport() async {
+    final generation = ++_importGeneration;
     setState(() => _transactionImportLoading = true);
     try {
       final repository = ref.read(dataManagementRepositoryProvider);
       final history = await repository.listRecentTransactionImports();
+      if (!_currentImport(generation)) return;
       final preview = history.isEmpty
           ? null
           : await repository.getTransactionImport(history.first.id);
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
+      }
+      if (preview != null && preview.id != history.first.id) {
+        throw const FormatException('导入批次不匹配，请重新读取');
       }
       setState(() {
         _transactionImportHistory = history;
@@ -314,54 +439,57 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
         _showTransactionImport = history.isNotEmpty;
       });
     } catch (error) {
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
       }
       setState(() => _errorMessage = _friendlyDataMessage(error));
     } finally {
-      if (mounted) {
+      if (_currentImport(generation)) {
         setState(() => _transactionImportLoading = false);
       }
     }
   }
 
-  Future<void> _pickTransactionImport() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['csv', 'json'],
-      allowMultiple: false,
-      withData: false,
-    );
-    final files = result?.files ?? const <PlatformFile>[];
-    if (files.isEmpty || !mounted) {
-      return;
-    }
-
+  Future<void> _pickTransactionImport(bool bill) async {
+    if (_isBusy || _transactionImportLoading) return;
+    final generation = ++_importGeneration;
     setState(() {
-      _busyAction = 'transaction-import';
+      _busyAction = 'transaction-pick';
       _errorMessage = null;
       _lastSavedName = null;
     });
     try {
-      final preview = await ref
-          .read(dataManagementRepositoryProvider)
-          .previewTransactionImport(files.single);
-      if (!mounted) {
-        return;
-      }
+      final account = bill
+          ? await showDialog<Account>(
+              context: context,
+              builder: (_) => const BillAccountDialog(),
+            )
+          : null;
+      if (!_currentImport(generation) || (bill && account == null)) return;
+      final file = await ref.read(transactionFilePickerProvider)(bill);
+      if (!_currentImport(generation) || file == null) return;
+      setState(() {
+        _transactionImportPreview = null;
+        _busyAction = 'transaction-import';
+      });
+      final preview = account == null
+          ? await ref
+                .read(dataManagementRepositoryProvider)
+                .previewTransactionImport(file)
+          : await ref.read(billPreviewProvider)(file, account.id);
+      if (!mounted || !_currentImport(generation)) return;
       setState(() => _upsertTransactionImport(preview));
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('预览已生成，账本尚未发生变化')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('预览已生成，账本尚未发生变化')));
     } catch (error) {
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
       }
       final message = _friendlyDataMessage(error);
       setState(() => _errorMessage = message);
       _showDataError(message);
     } finally {
-      if (mounted) {
+      if (_currentImport(generation)) {
         setState(() => _busyAction = null);
       }
     }
@@ -373,9 +501,11 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
       return;
     }
     await _runTransactionImportAction(
+      expected: preview,
       request: () => ref
           .read(dataManagementRepositoryProvider)
           .validateTransactionImport(preview.id),
+      expectedStatus: 'validated',
       successMessage: '已按当前账户和分类重新检查',
     );
   }
@@ -383,6 +513,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
   Future<void> _selectTransactionImport(
     TransactionImportPreview summary,
   ) async {
+    if (_isBusy || _transactionImportLoading) return;
+    final generation = ++_importGeneration;
     setState(() {
       _busyAction = 'transaction-import';
       _errorMessage = null;
@@ -391,19 +523,22 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
       final preview = await ref
           .read(dataManagementRepositoryProvider)
           .getTransactionImport(summary.id);
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
+      }
+      if (preview.id != summary.id) {
+        throw const FormatException('导入批次不匹配，请重新读取');
       }
       setState(() => _upsertTransactionImport(preview));
     } catch (error) {
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
       }
       final message = _friendlyDataMessage(error);
       setState(() => _errorMessage = message);
       _showDataError(message);
     } finally {
-      if (mounted) {
+      if (_currentImport(generation)) {
         setState(() => _busyAction = null);
       }
     }
@@ -414,20 +549,48 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
     if (preview == null || !preview.canCommit) {
       return;
     }
+    if (_isBusy || _transactionImportLoading) return;
+    if (preview.channel != null) {
+      final generation = ++_importGeneration;
+      final repository = ref.read(reconciliationProvider);
+      setState(() {
+        _busyAction = 'transaction-import';
+        _errorMessage = null;
+      });
+      try {
+        final result = await Navigator.of(context)
+            .push<TransactionImportPreview>(
+              MaterialPageRoute(
+                builder: (_) =>
+                    ReconciliationPage(batch: preview, repository: repository),
+              ),
+            );
+        if (_currentImport(generation) &&
+            result != null &&
+            identical(repository, ref.read(reconciliationProvider))) {
+          setState(() => _upsertTransactionImport(result));
+        }
+      } finally {
+        if (_currentImport(generation)) setState(() => _busyAction = null);
+      }
+      return;
+    }
     final confirmed = await showAppConfirmDialog(
       context: context,
       title: '导入 ${preview.importableRows} 条交易',
-      message: '系统会一次性写入全部有效交易；24 小时内可以完整撤销。',
+      message: '一次写入全部有效交易。24 小时内可整批撤销，修改后无法撤销。',
       confirmText: '确认导入',
     );
-    if (!confirmed || !mounted) {
+    if (!confirmed || !mounted || preview != _transactionImportPreview) {
       return;
     }
     await _runTransactionImportAction(
+      expected: preview,
       request: () => ref
           .read(dataManagementRepositoryProvider)
           .commitTransactionImport(preview.id),
-      successMessage: '交易已导入，24 小时内可以撤销',
+      expectedStatus: 'committed',
+
       refreshLedger: true,
     );
   }
@@ -440,52 +603,76 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
     final confirmed = await showAppConfirmDialog(
       context: context,
       title: '撤销本次导入',
-      message: '将删除本批次创建的 ${preview.createdRows} 条交易，并原子恢复账户余额。',
+      message: preview.linkedRows > 0
+          ? '将删除新增的 ${preview.createdRows} 条交易并恢复余额。已关联的 ${preview.linkedRows} 条交易保留关联。'
+          : '将删除本批次创建的 ${preview.createdRows} 条交易，并原子恢复账户余额。',
       confirmText: '撤销导入',
       isDanger: true,
     );
-    if (!confirmed || !mounted) {
+    if (!confirmed || !mounted || preview != _transactionImportPreview) {
       return;
     }
     await _runTransactionImportAction(
+      expected: preview,
       request: () => ref
           .read(dataManagementRepositoryProvider)
           .rollbackTransactionImport(preview.id),
-      successMessage: '本次导入已完整撤销',
+      expectedStatus: 'rolled_back',
+      successMessage: preview.linkedRows > 0 ? '新增交易已撤销，原交易关联已保留' : '本次导入已完整撤销',
       refreshLedger: true,
     );
   }
 
   Future<void> _runTransactionImportAction({
     required Future<TransactionImportPreview> Function() request,
-    required String successMessage,
+    String? successMessage,
+    required TransactionImportPreview expected,
+    required String expectedStatus,
     bool refreshLedger = false,
   }) async {
+    if (_isBusy ||
+        _transactionImportLoading ||
+        expected != _transactionImportPreview) {
+      return;
+    }
+    final generation = ++_importGeneration;
     setState(() {
       _busyAction = 'transaction-import';
       _errorMessage = null;
     });
     try {
       final preview = await request();
-      if (!mounted) {
+      if (!mounted || !_currentImport(generation)) {
         return;
+      }
+      if (preview.id != expected.id || preview.status != expectedStatus) {
+        throw const FormatException('操作结果未确认，请重新读取批次');
       }
       setState(() => _upsertTransactionImport(preview));
       if (refreshLedger) {
         ref.invalidateLedgerMutationViews();
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage)));
+      final feedback =
+          successMessage ??
+          (preview.createdRows == 0
+              ? '未新增交易，已跳过重复记录'
+              : '已导入 ${preview.createdRows} 条，跳过重复 ${preview.duplicateRows} 条');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(feedback)));
     } catch (error) {
-      if (!mounted) {
+      if (!_currentImport(generation)) {
         return;
       }
-      final message = _friendlyDataMessage(error);
-      setState(() => _errorMessage = message);
+      final message = refreshLedger
+          ? '${_friendlyDataMessage(error)}，请重新读取近期批次'
+          : _friendlyDataMessage(error);
+      setState(() {
+        if (refreshLedger) _transactionImportPreview = null;
+        _errorMessage = message;
+      });
       _showDataError(message);
     } finally {
-      if (mounted) {
+      if (_currentImport(generation)) {
         setState(() => _busyAction = null);
       }
     }
@@ -557,9 +744,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
         _autoBackupSettings = saved ?? settings;
         _maxBackupsController.text = _autoBackupSettings.maxBackups.toString();
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('自动保存设置已保存')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('自动保存设置已保存')));
     } catch (error) {
       if (!mounted) {
         return;
@@ -589,9 +775,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
         return;
       }
       setState(() => _autoBackupFiles = files ?? const []);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('自动保存已开始')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('自动保存已开始')));
     } catch (error) {
       if (!mounted) {
         return;
@@ -623,9 +808,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
         return;
       }
       if (result.isCancelled) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已取消保存')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('已取消保存')));
         return;
       }
       if (result.isDownloadRequested) {
@@ -635,9 +819,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
         return;
       }
       setState(() => _lastSavedName = result.filename);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage(result))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(successMessage(result))));
     } catch (error) {
       if (!mounted) {
         return;
@@ -662,9 +845,8 @@ class _DataManagementPageState extends ConsumerState<DataManagementPage> {
   }
 
   void _showDataError(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
@@ -731,9 +913,8 @@ class _AutoBackupCard extends StatelessWidget {
                   children: [
                     Text(
                       '自动保存',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -741,9 +922,8 @@ class _AutoBackupCard extends StatelessWidget {
                               settings.lastBackup!.isEmpty
                           ? '还没有保存记录'
                           : '最近：${settings.lastBackup}',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodyMedium
+                          ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -945,16 +1125,14 @@ class _SwitchPanel extends StatelessWidget {
                   children: [
                     Text(
                       '启用自动保存',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       value ? '当前已开启' : '当前未开启',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -1002,18 +1180,16 @@ class _BackupFileRow extends StatelessWidget {
                     _compactBackupName(file.filename),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     _formatFileSize(file.size),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -1048,9 +1224,8 @@ class _MessagePanel extends StatelessWidget {
           Expanded(
             child: Text(
               message,
-              style: Theme.of(
-                context,
-              ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(width: 10),
@@ -1069,6 +1244,7 @@ class _TransactionImportPanel extends StatelessWidget {
     required this.enabled,
     required this.expanded,
     required this.onToggle,
+    required this.onBill,
     required this.onPick,
     required this.onValidate,
     required this.onCommit,
@@ -1082,6 +1258,7 @@ class _TransactionImportPanel extends StatelessWidget {
   final bool enabled;
   final bool expanded;
   final VoidCallback onToggle;
+  final VoidCallback onBill;
   final VoidCallback onPick;
   final VoidCallback onValidate;
   final VoidCallback onCommit;
@@ -1137,7 +1314,7 @@ class _TransactionImportPanel extends StatelessWidget {
                                 Text(
                                   activePreview == null
                                       ? '先预览，再一次性写入账本'
-                                      : '${_transactionImportStatusLabel(activePreview.status)} · ${activePreview.filename}',
+                                      : '${_transactionImportStatusLabel(activePreview)} · ${activePreview.filename}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context).textTheme.bodySmall
@@ -1176,8 +1353,10 @@ class _TransactionImportPanel extends StatelessWidget {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
-              child: activePreview == null
-                  ? SizedBox(
+              child: Column(
+                children: [
+                  if (activePreview == null)
+                    SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
                         key: const ValueKey('transaction-import-pick'),
@@ -1186,31 +1365,33 @@ class _TransactionImportPanel extends StatelessWidget {
                         label: const Text('选择 CSV 或 JSON'),
                       ),
                     )
-                  : Column(
-                      children: [
-                        _TransactionImportDetails(
-                          preview: activePreview,
-                          loading: loading,
-                          enabled: enabled,
-                          onPick: onPick,
-                          onValidate: onValidate,
-                          onCommit: onCommit,
-                          onRollback: onRollback,
-                        ),
-                        if (history.any(
-                          (item) => item.id != activePreview.id,
-                        )) ...[
-                          const SizedBox(height: 12),
-                          _TransactionImportHistory(
-                            items: history
-                                .where((item) => item.id != activePreview.id)
-                                .toList(growable: false),
-                            enabled: enabled && !loading,
-                            onSelect: onSelect,
-                          ),
-                        ],
-                      ],
+                  else
+                    _TransactionImportDetails(
+                      preview: activePreview,
+                      loading: loading,
+                      enabled: enabled,
+                      onPick: onPick,
+                      onValidate: onValidate,
+                      onCommit: onCommit,
+                      onRollback: onRollback,
                     ),
+                  TextButton.icon(
+                    onPressed: enabled && !loading ? onBill : null,
+                    icon: const Icon(Icons.receipt_long_outlined),
+                    label: const Text('微信支付 / 支付宝账单'),
+                  ),
+                  if (history.any((item) => item.id != activePreview?.id)) ...[
+                    const SizedBox(height: 12),
+                    _TransactionImportHistory(
+                      items: history
+                          .where((item) => item.id != activePreview?.id)
+                          .toList(growable: false),
+                      enabled: enabled && !loading,
+                      onSelect: onSelect,
+                    ),
+                  ],
+                ],
+              ),
             ),
           ],
         ],
@@ -1242,8 +1423,10 @@ class _TransactionImportDetails extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final diagnosticRows = preview.rows
-        .where((row) => row.errors.isNotEmpty || row.warnings.isNotEmpty)
-        .take(3)
+        .where(
+          (row) =>
+              row.errors.isNotEmpty || row.warnings.isNotEmpty || row.duplicate,
+        )
         .toList(growable: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1255,14 +1438,13 @@ class _TransactionImportDetails extends StatelessWidget {
                 preview.filename,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
             const SizedBox(width: 8),
             Text(
-              _transactionImportStatusLabel(preview.status),
+              _transactionImportStatusLabel(preview),
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
                 color: preview.invalidRows > 0
                     ? colorScheme.error
@@ -1281,42 +1463,93 @@ class _TransactionImportDetails extends StatelessWidget {
             _ImportStat(label: '重复', value: preview.duplicateRows),
           ],
         ),
+        if (preview.channel != null)
+          Text('${preview.channel} · 目标账户 ${preview.targetAccount ?? '未确认'}'),
+        if (preview.rows.isNotEmpty)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text('预览明细（${preview.rows.length}）'),
+            children: [
+              for (final row in preview.rows)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '第 ${row.row} 行 · ${switch (row.type) {
+                      'expense' => '支出',
+                      'income' => '收入',
+                      'transfer' => '转账',
+                      _ => row.type,
+                    }} ${formatMoney(row.amount)}',
+                  ),
+                  subtitle: Text(
+                    [
+                      row.transactionDate,
+                      row.account,
+                      row.category,
+                    ].where((text) => text.isNotEmpty).join(' · '),
+                  ),
+                ),
+            ],
+          ),
         if (diagnosticRows.isNotEmpty) ...[
           const SizedBox(height: 12),
-          for (final row in diagnosticRows)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color:
-                      (row.errors.isNotEmpty
-                              ? colorScheme.errorContainer
-                              : colorScheme.tertiaryContainer)
-                          .withValues(alpha: 0.5),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  '第 ${row.row} 行 · ${(row.errors.isNotEmpty ? row.errors : row.warnings).join('；')}',
-                  style: Theme.of(context).textTheme.bodySmall,
+          if (preview.channel != null && diagnosticRows.length > 3)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('检查提示（${diagnosticRows.length}）'),
+              children: [
+                for (final row in diagnosticRows)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      '第 ${row.row} 行 · ${[if (row.duplicate) '重复，跳过', ...row.errors, ...row.warnings].join('；')}',
+                    ),
+                  ),
+              ],
+            )
+          else
+            for (final row in diagnosticRows)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color:
+                        (row.errors.isNotEmpty
+                                ? colorScheme.errorContainer
+                                : colorScheme.tertiaryContainer)
+                            .withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '第 ${row.row} 行 · ${[if (row.duplicate) '重复，跳过', ...row.errors, ...row.warnings].join('；')}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 ),
               ),
-            ),
         ],
         if (preview.rowsTruncated) ...[
           const SizedBox(height: 4),
           Text(
-            '仅显示前 200 行预览，提交仍会处理全部记录。',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            preview.channel != null && preview.canCommit
+                ? '预览仅显示前 200 行，逐笔对账可查看全部记录。'
+                : '最多展示 200 行，确认后将处理全部记录。',
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
         ],
         const SizedBox(height: 12),
+        if (preview.channel != null && preview.status == 'committed')
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              '新增 ${preview.createdRows} 笔 · 关联 ${preview.linkedRows} 笔 · 本次跳过 ${preview.skippedRows} 笔',
+            ),
+          ),
         if (preview.canRollback)
           SizedBox(
             width: double.infinity,
@@ -1327,9 +1560,13 @@ class _TransactionImportDetails extends StatelessWidget {
               label: Text('撤销已导入的 ${preview.createdRows} 条'),
             ),
           )
-        else if (preview.status == 'rolled_back')
+        else if (preview.status == 'committed') ...[
+          if (preview.channel == null) const Text('未新增交易，已跳过重复记录'),
+        ] else if (preview.status == 'rolled_back')
           Text(
-            '本批次已撤销，账户余额已恢复。',
+            preview.linkedRows > 0
+                ? '新增交易已撤销，保留 ${preview.linkedRows} 条关联。'
+                : '本批次已撤销，账户余额已恢复。',
             style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               color: colorScheme.primary,
               fontWeight: FontWeight.w700,
@@ -1352,7 +1589,23 @@ class _TransactionImportDetails extends StatelessWidget {
                   onPressed: enabled && !loading && preview.canCommit
                       ? onCommit
                       : null,
-                  child: Text('导入 ${preview.importableRows} 条'),
+                  child: preview.channel == null
+                      ? Text('导入 ${preview.importableRows} 条')
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text('逐笔对账'),
+                            Text(
+                              '导入 ${preview.importableRows} 条',
+                              style: TextStyle(
+                                fontSize: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall
+                                    ?.fontSize,
+                              ),
+                            ),
+                          ],
+                        ),
                 ),
               ),
             ],
@@ -1392,9 +1645,8 @@ class _TransactionImportHistory extends StatelessWidget {
       children: [
         Text(
           '近期批次',
-          style: Theme.of(
-            context,
-          ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+          style: Theme.of(context).textTheme.labelLarge
+              ?.copyWith(fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 6),
         for (final item in items)
@@ -1425,7 +1677,7 @@ class _TransactionImportHistory extends StatelessWidget {
                                   ?.copyWith(fontWeight: FontWeight.w600),
                             ),
                             Text(
-                              '${_transactionImportStatusLabel(item.status)} · ${item.totalRows} 条',
+                              '${_transactionImportStatusLabel(item)} · ${item.totalRows} 条',
                               style: Theme.of(context).textTheme.bodySmall
                                   ?.copyWith(
                                     color: colorScheme.onSurfaceVariant,
@@ -1465,16 +1717,14 @@ class _ImportStat extends StatelessWidget {
         children: [
           Text(
             '$value',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 2),
           Text(
             label,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
         ],
       ),
@@ -1482,7 +1732,9 @@ class _ImportStat extends StatelessWidget {
   }
 }
 
-String _transactionImportStatusLabel(String status) {
+String _transactionImportStatusLabel(TransactionImportPreview item) {
+  final status = item.status;
+  if (status == 'committed' && item.createdRows == 0) return '无新增';
   return switch (status) {
     'previewed' => '待确认',
     'validated' => '已检查',
@@ -1497,27 +1749,38 @@ class _RecoveryPanel extends StatelessWidget {
     required this.icon,
     required this.accentColor,
     required this.title,
-    required this.buttonLabel,
+    required this.result,
+    required this.error,
     required this.busy,
     required this.enabled,
     required this.expanded,
     required this.onToggle,
     required this.onPressed,
+    required this.onCancel,
   });
 
   final IconData icon;
   final Color accentColor;
   final String title;
-  final String buttonLabel;
+  final RestoreOutcome? result;
+  final String? error;
   final bool busy;
   final bool enabled;
   final bool expanded;
   final VoidCallback onToggle;
   final VoidCallback onPressed;
+  final VoidCallback onCancel;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final (status, action, actionIcon) = switch (result?.state) {
+      RestoreState.ready => ('', '选择副本', Icons.upload_file),
+      RestoreState.notCommitted => ('本次未恢复，账本未覆盖。', '确认并返回', Icons.check),
+      RestoreState.pending => ('账本已恢复，附件待恢复。请勿重复恢复。', '核对结果', Icons.refresh),
+      RestoreState.unknown => (error ?? '结果待确认，请勿重复恢复。', '核对结果', Icons.refresh),
+      _ => (error ?? '', '重试', Icons.refresh),
+    };
     return PremiumSurface(
       accentColor: accentColor,
       padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
@@ -1530,9 +1793,8 @@ class _RecoveryPanel extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1552,15 +1814,38 @@ class _RecoveryPanel extends StatelessWidget {
               color: colorScheme.outlineVariant.withValues(alpha: 0.72),
             ),
             const SizedBox(height: 12),
+            if (status.isNotEmpty) ...[
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, size: 18, color: accentColor),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(status)),
+                ],
+              ),
+              for (final warning in result?.warnings ?? const <String>[])
+                Text(warning),
+              const SizedBox(height: 8),
+            ],
             SizedBox(
               width: double.infinity,
               child: FilledButton.tonalIcon(
                 key: const ValueKey('restore-backup-button'),
                 onPressed: enabled ? onPressed : null,
-                icon: _ButtonIcon(busy: busy, fallback: Icons.upload_file),
-                label: Text(busy ? '恢复中' : buttonLabel),
+                icon: _ButtonIcon(busy: busy, fallback: actionIcon),
+                label: Text(
+                  busy
+                      ? (result?.state == RestoreState.ready ? '恢复中' : '核对中')
+                      : action,
+                ),
               ),
             ),
+            if (result?.state == RestoreState.unknown && result?.id != null)
+              TextButton(
+                onPressed: enabled ? onCancel : null,
+                style: TextButton.styleFrom(foregroundColor: colorScheme.error),
+                child: const Text('请求终止恢复'),
+              ),
           ],
         ],
       ),
@@ -1665,9 +1950,8 @@ class _DataActionLine extends StatelessWidget {
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(
-              context,
-            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w900),
           ),
         ),
         if (onSecondaryPressed != null) ...[
@@ -1752,9 +2036,8 @@ class _CsvExportFilterSheetState extends State<_CsvExportFilterSheet> {
           children: [
             Text(
               '筛选明细',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 16),
             SegmentedButton<String>(

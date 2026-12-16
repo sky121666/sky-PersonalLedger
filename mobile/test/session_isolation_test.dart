@@ -19,220 +19,205 @@ import 'package:personal_ledger/features/statistics/data/statistics_repository.d
 import 'package:personal_ledger/features/transactions/application/ledger_refresh.dart';
 
 void main() {
-  test(
-    'restore completion captured before real logout cannot refresh or reauthenticate the logged-out ledger',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      final completeRestore = fixture.container.read(
-        ledgerRestoreCompletionProvider,
-      )();
-      final before = fixture.container.read(ledgerDataRevisionProvider);
-      await fixture.auth.logout();
-      expect(completeRestore(), isFalse);
-      expect(fixture.container.read(ledgerDataRevisionProvider), before);
-      expect(fixture.storage.accessToken, isNull);
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.loginRequired,
-      );
-    },
-  );
+  test('restore completion captured before real logout cannot refresh or reauthenticate the logged-out ledger', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    final completeRestore = fixture.container.read(
+      ledgerRestoreCompletionProvider,
+    )();
+    final before = fixture.container.read(ledgerDataRevisionProvider);
+    await fixture.auth.logout();
+    expect(completeRestore(), isFalse);
+    expect(fixture.container.read(ledgerDataRevisionProvider), before);
+    expect(fixture.storage.accessToken, isNull);
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.loginRequired,
+    );
+  });
 
-  test(
-    'restore reloads account category home and statistics caches and rejects late old state without logout',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      final accountSubscription = fixture.container.listen(
-        accountListControllerProvider,
-        (_, __) {},
-      );
-      final categorySubscription = fixture.container.listen(
-        categoryListControllerProvider,
-        (_, __) {},
-      );
-      const homeQuery = HomeSummaryQuery(month: '2026-10');
-      const statsQuery = StatisticsDashboardQuery(
-        month: '2026-10',
-        categoryType: 'expense',
-      );
-      final homeSubscription = fixture.container.listen(
-        homeSummaryByPeriodProvider(homeQuery),
-        (_, __) {},
-      );
-      final statsSubscription = fixture.container.listen(
-        statisticsDashboardProvider(statsQuery),
-        (_, __) {},
-      );
-      addTearDown(accountSubscription.close);
-      addTearDown(categorySubscription.close);
-      addTearDown(homeSubscription.close);
-      addTearDown(statsSubscription.close);
-      await _waitFor(
-        () =>
-            fixture.accountName == 'a.example' &&
-            fixture.categoryName == 'a.example',
-      );
-      expect(
-        (await fixture.container.read(
-          homeSummaryByPeriodProvider(homeQuery).future,
-        )).accounts.netAssets,
-        123,
-      );
-      expect(
-        (await fixture.container.read(
-          statisticsDashboardProvider(statsQuery).future,
-        )).overview.balance,
-        123,
-      );
-      final held = Completer<void>();
-      fixture.adapter.accountResponse = held;
-      final oldLoad = fixture.container
-          .read(accountListControllerProvider.notifier)
-          .load();
-      await _waitFor(() => fixture.adapter.accountRequestHeld);
-      fixture.adapter.accountResponse = null;
-      fixture.adapter.datasetName = 'restored';
-      fixture.container.read(ledgerDataRevisionProvider.notifier).state++;
-      await _waitFor(
-        () =>
-            fixture.accountName == 'restored' &&
-            fixture.categoryName == 'restored',
-      );
-      expect(
-        (await fixture.container.read(
-          homeSummaryByPeriodProvider(homeQuery).future,
-        )).accounts.netAssets,
-        456,
-      );
-      expect(
-        (await fixture.container.read(
-          statisticsDashboardProvider(statsQuery).future,
-        )).overview.balance,
-        456,
-      );
-      held.complete();
-      await oldLoad;
-      expect(fixture.accountName, 'restored');
-      expect(fixture.storage.accessToken, 'a.example-access');
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.authenticated,
-      );
-    },
-  );
+  test('restore reloads account category home and statistics caches and rejects late old state without logout', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    final accountSubscription = fixture.container.listen(
+      accountListControllerProvider,
+      (_, _) {},
+    );
+    final categorySubscription = fixture.container.listen(
+      categoryListControllerProvider,
+      (_, _) {},
+    );
+    const homeQuery = HomeSummaryQuery(month: '2026-10');
+    const statsQuery = StatisticsDashboardQuery(
+      month: '2026-10',
+      categoryType: 'expense',
+    );
+    final homeSubscription = fixture.container.listen(
+      homeSummaryByPeriodProvider(homeQuery),
+      (_, _) {},
+    );
+    final statsSubscription = fixture.container.listen(
+      statisticsDashboardProvider(statsQuery),
+      (_, _) {},
+    );
+    addTearDown(accountSubscription.close);
+    addTearDown(categorySubscription.close);
+    addTearDown(homeSubscription.close);
+    addTearDown(statsSubscription.close);
+    await _waitFor(
+      () =>
+          fixture.accountName == 'a.example' &&
+          fixture.categoryName == 'a.example',
+    );
+    expect(
+      (await fixture.container.read(
+        homeSummaryByPeriodProvider(homeQuery).future,
+      )).accounts.netAssets,
+      123,
+    );
+    expect(
+      (await fixture.container.read(
+        statisticsDashboardProvider(statsQuery).future,
+      )).overview.balance,
+      123,
+    );
+    final held = Completer<void>();
+    fixture.adapter.accountResponse = held;
+    final oldLoad = fixture.container
+        .read(accountListControllerProvider.notifier)
+        .load();
+    await _waitFor(() => fixture.adapter.accountRequestHeld);
+    fixture.adapter.accountResponse = null;
+    fixture.adapter.datasetName = 'restored';
+    fixture.container.read(ledgerDataRevisionProvider.notifier).bump();
+    await _waitFor(
+      () =>
+          fixture.accountName == 'restored' &&
+          fixture.categoryName == 'restored',
+    );
+    expect(
+      (await fixture.container.read(
+        homeSummaryByPeriodProvider(homeQuery).future,
+      )).accounts.netAssets,
+      456,
+    );
+    expect(
+      (await fixture.container.read(
+        statisticsDashboardProvider(statsQuery).future,
+      )).overview.balance,
+      456,
+    );
+    held.complete();
+    await oldLoad;
+    expect(fixture.accountName, 'restored');
+    expect(fixture.storage.accessToken, 'a.example-access');
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.authenticated,
+    );
+  });
 
-  test(
-    'changing ledgers replaces account/category caches and ignores A responses after B login',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      final accountSubscription = fixture.container.listen(
-        accountListControllerProvider,
-        (_, __) {},
-      );
-      final categorySubscription = fixture.container.listen(
-        categoryListControllerProvider,
-        (_, __) {},
-      );
-      addTearDown(accountSubscription.close);
-      addTearDown(categorySubscription.close);
-      await _waitFor(
-        () =>
-            fixture.accountName == 'a.example' &&
-            fixture.categoryName == 'a.example',
-      );
-      final oldRepository = fixture.container.read(accountRepositoryProvider);
+  test('changing ledgers replaces account/category caches and ignores A responses after B login', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    final accountSubscription = fixture.container.listen(
+      accountListControllerProvider,
+      (_, _) {},
+    );
+    final categorySubscription = fixture.container.listen(
+      categoryListControllerProvider,
+      (_, _) {},
+    );
+    addTearDown(accountSubscription.close);
+    addTearDown(categorySubscription.close);
+    await _waitFor(
+      () =>
+          fixture.accountName == 'a.example' &&
+          fixture.categoryName == 'a.example',
+    );
+    final oldRepository = fixture.container.read(accountRepositoryProvider);
 
-      fixture.adapter.accountResponse = Completer<void>();
-      final oldLoad = fixture.container
-          .read(accountListControllerProvider.notifier)
-          .load();
-      await _waitFor(() => fixture.adapter.accountRequestHeld);
-      await fixture.auth.changeServer();
-      expect(fixture.accountName, isNot('a.example'));
-      expect(fixture.categoryName, isNot('a.example'));
-      await fixture.connect('b.example');
-      await _waitFor(
-        () =>
-            fixture.accountName == 'b.example' &&
-            fixture.categoryName == 'b.example',
-      );
-      fixture.adapter.accountResponse!.complete();
-      await oldLoad;
-      await Future<void>.delayed(Duration.zero);
+    fixture.adapter.accountResponse = Completer<void>();
+    final oldLoad = fixture.container
+        .read(accountListControllerProvider.notifier)
+        .load();
+    await _waitFor(() => fixture.adapter.accountRequestHeld);
+    await fixture.auth.changeServer();
+    expect(fixture.accountName, isNot('a.example'));
+    expect(fixture.categoryName, isNot('a.example'));
+    await fixture.connect('b.example');
+    await _waitFor(
+      () =>
+          fixture.accountName == 'b.example' &&
+          fixture.categoryName == 'b.example',
+    );
+    fixture.adapter.accountResponse!.complete();
+    await oldLoad;
+    await Future<void>.delayed(Duration.zero);
 
-      expect(fixture.accountName, 'b.example');
-      expect(fixture.categoryName, 'b.example');
-      expect(fixture.storage.accessToken, 'b.example-access');
-      final requestCount = fixture.adapter.requests.length;
-      await expectLater(
-        oldRepository.list(),
-        throwsA(isA<SessionChangedException>()),
-      );
-      expect(fixture.adapter.requests, hasLength(requestCount));
-    },
-  );
+    expect(fixture.accountName, 'b.example');
+    expect(fixture.categoryName, 'b.example');
+    expect(fixture.storage.accessToken, 'b.example-access');
+    final requestCount = fixture.adapter.requests.length;
+    await expectLater(
+      oldRepository.list(),
+      throwsA(isA<SessionChangedException>()),
+    );
+    expect(fixture.adapter.requests, hasLength(requestCount));
+  });
 
-  test(
-    'late login success cannot restore A tokens or authentication after changing to B',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.ready();
-      await fixture.auth.connectServer('https://a.example');
-      fixture.adapter.loginResponse = Completer<void>();
-      final oldLogin = fixture.auth.login('password');
-      await _waitFor(() => fixture.adapter.loginRequestHeld);
-      await fixture.auth.changeServer();
-      await fixture.connect('b.example');
-      fixture.adapter.loginResponse!.complete();
-      await oldLogin;
+  test('late login success cannot restore A tokens or authentication after changing to B', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.ready();
+    await fixture.auth.connectServer('https://a.example');
+    fixture.adapter.loginResponse = Completer<void>();
+    final oldLogin = fixture.auth.login('password');
+    await _waitFor(() => fixture.adapter.loginRequestHeld);
+    await fixture.auth.changeServer();
+    await fixture.connect('b.example');
+    fixture.adapter.loginResponse!.complete();
+    await oldLogin;
 
-      expect(fixture.storage.accessToken, 'b.example-access');
-      expect(fixture.storage.refreshToken, 'b.example-refresh');
-      expect(
-        fixture.container.read(authControllerProvider).serverUrl,
-        'https://b.example',
-      );
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.authenticated,
-      );
-    },
-  );
+    expect(fixture.storage.accessToken, 'b.example-access');
+    expect(fixture.storage.refreshToken, 'b.example-refresh');
+    expect(
+      fixture.container.read(authControllerProvider).serverUrl,
+      'https://b.example',
+    );
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.authenticated,
+    );
+  });
 
-  test(
-    'a pending credential write finishes before the new-session clear, so logout cannot resurrect tokens',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      final saveStarted = Completer<void>();
-      final finishSave = Completer<void>();
-      fixture.storage.beforeSave = () async {
-        saveStarted.complete();
-        await finishSave.future;
-      };
-      final oldLogin = fixture.auth.login('password');
-      await saveStarted.future;
-      final changeServer = fixture.auth.changeServer();
-      finishSave.complete();
-      await Future.wait([oldLogin, changeServer]);
+  test('a pending credential write finishes before the new-session clear, so logout cannot resurrect tokens', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    final saveStarted = Completer<void>();
+    final finishSave = Completer<void>();
+    fixture.storage.beforeSave = () async {
+      saveStarted.complete();
+      await finishSave.future;
+    };
+    final oldLogin = fixture.auth.login('password');
+    await saveStarted.future;
+    final changeServer = fixture.auth.changeServer();
+    finishSave.complete();
+    await Future.wait([oldLogin, changeServer]);
 
-      expect(fixture.storage.accessToken, isNull);
-      expect(fixture.storage.refreshToken, isNull);
-      expect(fixture.storage.serverUrl, isNull);
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.serverRequired,
-      );
-    },
-  );
+    expect(fixture.storage.accessToken, isNull);
+    expect(fixture.storage.refreshToken, isNull);
+    expect(fixture.storage.serverUrl, isNull);
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.serverRequired,
+    );
+  });
 
   test(
     'an old unauthorized response cannot expire the authenticated B session',
@@ -262,63 +247,57 @@ void main() {
     },
   );
 
-  test(
-    'a refresh started for A cannot overwrite B credentials after a server switch',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      fixture.storage.accessToken = 'a.example-expired';
-      fixture.adapter.refreshResponse = Completer<void>();
-      final oldRequest = fixture.container
-          .read(ledgerApiClientProvider)
-          .get<void>('/expired');
-      final rejected = expectLater(
-        oldRequest,
-        throwsA(isA<SessionChangedException>()),
-      );
-      await _waitFor(() => fixture.adapter.refreshRequestHeld);
-      await fixture.auth.changeServer();
-      await fixture.connect('b.example');
-      fixture.adapter.refreshResponse!.complete();
-      await rejected;
+  test('a refresh started for A cannot overwrite B credentials after a server switch', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    fixture.storage.accessToken = 'a.example-expired';
+    fixture.adapter.refreshResponse = Completer<void>();
+    final oldRequest = fixture.container
+        .read(ledgerApiClientProvider)
+        .get<void>('/expired');
+    final rejected = expectLater(
+      oldRequest,
+      throwsA(isA<SessionChangedException>()),
+    );
+    await _waitFor(() => fixture.adapter.refreshRequestHeld);
+    await fixture.auth.changeServer();
+    await fixture.connect('b.example');
+    fixture.adapter.refreshResponse!.complete();
+    await rejected;
 
-      expect(fixture.storage.accessToken, 'b.example-access');
-      expect(fixture.storage.refreshToken, 'b.example-refresh');
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.authenticated,
-      );
-    },
-  );
+    expect(fixture.storage.accessToken, 'b.example-access');
+    expect(fixture.storage.refreshToken, 'b.example-refresh');
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.authenticated,
+    );
+  });
 
-  test(
-    'changing servers while logout clears credentials does not surface an obsolete cancellation',
-    () async {
-      final fixture = _Fixture();
-      addTearDown(fixture.dispose);
-      await fixture.connect('a.example');
-      final clearStarted = Completer<void>();
-      final finishClear = Completer<void>();
-      fixture.storage.beforeClear = () async {
-        fixture.storage.beforeClear = null;
-        clearStarted.complete();
-        await finishClear.future;
-      };
-      final logout = fixture.auth.logout();
-      await clearStarted.future;
-      final changeServer = fixture.auth.changeServer();
-      finishClear.complete();
-      await expectLater(Future.wait([logout, changeServer]), completes);
+  test('changing servers while logout clears credentials does not surface an obsolete cancellation', () async {
+    final fixture = _Fixture();
+    addTearDown(fixture.dispose);
+    await fixture.connect('a.example');
+    final clearStarted = Completer<void>();
+    final finishClear = Completer<void>();
+    fixture.storage.beforeClear = () async {
+      fixture.storage.beforeClear = null;
+      clearStarted.complete();
+      await finishClear.future;
+    };
+    final logout = fixture.auth.logout();
+    await clearStarted.future;
+    final changeServer = fixture.auth.changeServer();
+    finishClear.complete();
+    await expectLater(Future.wait([logout, changeServer]), completes);
 
-      expect(fixture.storage.accessToken, isNull);
-      expect(fixture.storage.serverUrl, isNull);
-      expect(
-        fixture.container.read(authControllerProvider).stage,
-        AuthStage.serverRequired,
-      );
-    },
-  );
+    expect(fixture.storage.accessToken, isNull);
+    expect(fixture.storage.serverUrl, isNull);
+    expect(
+      fixture.container.read(authControllerProvider).stage,
+      AuthStage.serverRequired,
+    );
+  });
 }
 
 Future<void> _waitFor(bool Function() condition) async {

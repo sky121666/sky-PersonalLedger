@@ -3,43 +3,50 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
+import '../../../core/network/api_exception.dart';
 import '../../transactions/data/transaction_models.dart';
 import '../../transactions/data/transaction_repository.dart';
 import 'quick_ledger_draft.dart';
 import 'quick_ledger_text_parser.dart';
 
 final quickLedgerDraftsProvider =
-    StateNotifierProvider<QuickLedgerDraftController, List<QuickLedgerDraft>>((
-      ref,
-    ) {
-      final controller = QuickLedgerDraftController(
-        transactionWriter: TransactionRepositoryQuickLedgerWriter(
-          ref.watch(transactionRepositoryProvider),
-        ),
-        platformClient: const MethodChannelQuickLedgerPlatformClient(),
-        initialDrafts: const [],
-      );
-      unawaited(controller.loadFromPlatform());
-      return controller;
-    });
+    NotifierProvider<QuickLedgerDraftController, List<QuickLedgerDraft>>(
+      QuickLedgerDraftController.new,
+    );
 
-class QuickLedgerDraftController extends StateNotifier<List<QuickLedgerDraft>> {
+class QuickLedgerDraftController extends Notifier<List<QuickLedgerDraft>> {
   QuickLedgerDraftController({
-    required QuickLedgerTransactionWriter transactionWriter,
-    QuickLedgerPlatformClient platformClient =
-        const NoopQuickLedgerPlatformClient(),
-    List<QuickLedgerDraft>? initialDrafts,
-  }) : _transactionWriter = transactionWriter,
-       _platformClient = platformClient,
-       super(initialDrafts ?? const []);
+    QuickLedgerTransactionWriter? transactionWriter,
+    QuickLedgerPlatformClient? platformClient,
+    this._initialDrafts = const [],
+  }) : _writer = transactionWriter,
+       _platformClient =
+           platformClient ??
+           (transactionWriter == null
+               ? const MethodChannelQuickLedgerPlatformClient()
+               : const NoopQuickLedgerPlatformClient());
 
-  final QuickLedgerTransactionWriter _transactionWriter;
+  final QuickLedgerTransactionWriter? _writer;
+  final List<QuickLedgerDraft> _initialDrafts;
   final QuickLedgerPlatformClient _platformClient;
+  late QuickLedgerTransactionWriter _transactionWriter;
+
+  @override
+  List<QuickLedgerDraft> build() {
+    _transactionWriter =
+        _writer ??
+        TransactionRepositoryQuickLedgerWriter(
+          ref.watch(transactionRepositoryProvider),
+        );
+    unawaited(loadFromPlatform());
+    return List.unmodifiable(_initialDrafts);
+  }
 
   Future<void> loadFromPlatform() async {
+    final lifecycle = ref;
     final drafts = await _platformClient.getPendingDrafts();
-    if (mounted && drafts.isNotEmpty) {
-      state = drafts;
+    if (lifecycle.mounted && drafts.isNotEmpty) {
+      state = List.unmodifiable(drafts);
     }
   }
 
@@ -64,18 +71,23 @@ class QuickLedgerDraftController extends StateNotifier<List<QuickLedgerDraft>> {
     if (draft == null) {
       throw const FormatException('未识别到明确的收支金额');
     }
-    state = [draft, ...state.where((item) => item.id != draft.id)];
+    state = List.unmodifiable([
+      draft,
+      ...state.where((item) => item.id != draft.id),
+    ]);
     return draft;
   }
 
   Future<void> dismiss(String id) async {
-    if (!mounted) return;
-    state = state.where((draft) => draft.id != id).toList();
+    if (!ref.mounted) return;
+    state = List.unmodifiable(state.where((draft) => draft.id != id));
     await _platformClient.dismissDraft(id);
   }
 
   Future<QuickLedgerConfirmationOptions> loadConfirmationOptions() async {
+    final lifecycle = ref;
     final accounts = await _transactionWriter.listAccounts();
+    if (!lifecycle.mounted) throw const SessionChangedException();
     final categories = await _transactionWriter.listCategories();
     return QuickLedgerConfirmationOptions(
       accounts: accounts.where((account) => !account.isArchived).toList(),
@@ -92,7 +104,9 @@ class QuickLedgerDraftController extends StateNotifier<List<QuickLedgerDraft>> {
     }
 
     _validateAmount(formData.amount);
+    final lifecycle = ref;
     final accounts = await _transactionWriter.listAccounts();
+    if (!lifecycle.mounted) throw const SessionChangedException();
     _validateAccount(accounts, formData.accountId, errorMessage: '所选账户不可用或已归档');
 
     if (formData.type == TransactionType.transfer) {
@@ -119,8 +133,9 @@ class QuickLedgerDraftController extends StateNotifier<List<QuickLedgerDraft>> {
       }
     }
 
+    if (!lifecycle.mounted) throw const SessionChangedException();
     final transaction = await _transactionWriter.create(formData);
-    if (!mounted) return transaction;
+    if (!lifecycle.mounted) return transaction;
     await dismiss(id);
     return transaction;
   }

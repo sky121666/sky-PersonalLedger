@@ -147,11 +147,7 @@ class BudgetListResponse {
   final BudgetMetadata? metadata;
 
   BudgetItem? scope({String? categoryId, String? memberId}) {
-    for (final budget in [
-      if (totalBudget != null) totalBudget!,
-      ...categoryBudgets,
-      ...memberBudgets,
-    ]) {
+    for (final budget in [?totalBudget, ...categoryBudgets, ...memberBudgets]) {
       if ((budget.categoryId ?? '') == (categoryId ?? '') &&
           (budget.memberId ?? '') == (memberId ?? '')) {
         return budget;

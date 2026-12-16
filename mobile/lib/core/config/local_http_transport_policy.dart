@@ -10,10 +10,8 @@ final localHttpTransportPolicyProvider = Provider<LocalHttpTransportPolicy>((
 
 class LocalHttpTransportPolicy {
   const LocalHttpTransportPolicy({
-    MethodChannel channel = const MethodChannel(
-      'personal_ledger/network_policy',
-    ),
-  }) : _channel = channel;
+    this._channel = const MethodChannel('personal_ledger/network_policy'),
+  });
 
   final MethodChannel _channel;
 

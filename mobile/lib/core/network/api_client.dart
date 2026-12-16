@@ -7,9 +7,8 @@ import 'api_session.dart';
 import 'auth_interceptor.dart';
 
 class ApiClient {
-  ApiClient({required ServerConfigService serverConfigService, Dio? dio})
-    : _serverConfigService = serverConfigService,
-      _dio = dio ?? Dio(),
+  ApiClient({required this._serverConfigService, Dio? dio})
+    : _dio = dio ?? Dio(),
       session = ApiSession(),
       _boundGeneration = null {
     _dio.options = BaseOptions(

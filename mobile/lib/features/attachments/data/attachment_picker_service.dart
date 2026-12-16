@@ -11,8 +11,7 @@ final attachmentPickerServiceProvider = Provider<AttachmentPickerService>((
 });
 
 class AttachmentPickerService {
-  const AttachmentPickerService({required ImagePicker imagePicker})
-    : _imagePicker = imagePicker;
+  const AttachmentPickerService({required this._imagePicker});
 
   final ImagePicker _imagePicker;
 
@@ -37,8 +36,7 @@ class AttachmentPickerService {
   }
 
   Future<List<PendingAttachmentFile>> pickFiles() async {
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
+    final result = await FilePicker.pickFiles(
       type: FileType.custom,
       allowedExtensions: const [
         'jpg',
@@ -54,10 +52,7 @@ class AttachmentPickerService {
         'txt',
       ],
     );
-    if (result == null) {
-      return const [];
-    }
-    return result.files
+    return result
         .where((file) => file.path != null && file.path!.isNotEmpty)
         .map(PendingAttachmentFile.fromPlatformFile)
         .toList();

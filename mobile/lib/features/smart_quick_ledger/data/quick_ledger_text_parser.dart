@@ -139,9 +139,9 @@ class QuickLedgerTextParser {
   }
 
   static String _inferMerchant(String text, _AmountCandidate amount) {
-    final explicit = RegExp(
-      r'(?:商户|收款方)\s*[:：]?\s*([^，,。;；]{2,32})',
-    ).firstMatch(text)?.group(1);
+    final explicit = RegExp(r'(?:商户|收款方)\s*[:：]?\s*([^，,。;；]{2,32})')
+        .firstMatch(text)
+        ?.group(1);
     if (explicit != null) {
       final cleaned = _cleanMerchant(explicit, amount);
       if (cleaned.isNotEmpty) {

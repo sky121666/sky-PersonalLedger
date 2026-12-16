@@ -9,6 +9,7 @@ class Account {
     required this.currentBalance,
     required this.isArchived,
     required this.sortOrder,
+    this.debtTrackingMode = 'legacy',
     this.paymentDay,
     this.billingDay,
     this.creditLimit,
@@ -38,6 +39,7 @@ class Account {
   final String remark;
   final bool isArchived;
   final int sortOrder;
+  final String debtTrackingMode;
 
   factory Account.fromJson(Map<String, dynamic> json) {
     return Account(
@@ -58,6 +60,7 @@ class Account {
       paidOffAt: _dateOnly(json['paid_off_at']),
       remark: json['remark'] as String? ?? '',
       isArchived: json['is_archived'] as bool? ?? false,
+      debtTrackingMode: json['debt_tracking_mode'] as String? ?? 'legacy',
       sortOrder: json['sort_order'] as int? ?? 0,
     );
   }
@@ -133,6 +136,7 @@ class AccountListResult {
 class CreateAccountRequest {
   const CreateAccountRequest({
     this.idempotencyKey,
+    this.managedDebt = false,
     required this.name,
     required this.type,
     required this.icon,
@@ -148,6 +152,7 @@ class CreateAccountRequest {
   });
 
   final String? idempotencyKey;
+  final bool managedDebt;
   final String name;
   final String type;
   final String icon;
@@ -164,6 +169,7 @@ class CreateAccountRequest {
   CreateAccountRequest withIdempotencyKey(String key) {
     return CreateAccountRequest(
       idempotencyKey: key,
+      managedDebt: managedDebt,
       name: name,
       type: type,
       icon: icon,
@@ -186,6 +192,7 @@ class CreateAccountRequest {
       'icon': icon,
       'color': color,
       'initial_balance': initialBalance,
+      if (managedDebt) 'debt_tracking_mode': 'managed',
     };
     if (idempotencyKey != null) {
       data['idempotency_key'] = idempotencyKey;

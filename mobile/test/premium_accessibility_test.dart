@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -142,12 +142,12 @@ void main() {
           find.byKey(const ValueKey('transaction-add-custom-tag')),
         );
         await tester.scrollUntilVisible(
-          find.widgetWithText(FilledButton, '记一笔'),
+          find.widgetWithText(FilledButton, '保存记录'),
           240,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        _expectMinTapTarget(tester, find.widgetWithText(FilledButton, '记一笔'));
+        _expectMinTapTarget(tester, find.widgetWithText(FilledButton, '保存记录'));
       });
     });
 
@@ -304,8 +304,7 @@ const _aiReports = [
     periodEnd: '2026-05-24T23:59:59Z',
     providerName: 'DeepSeek',
     model: 'deepseek-v4-flash',
-    contentJson:
-        '{"summary":"支出结构稳定","highlights":["净现金流为正"],"risks":["餐饮预算接近上限"],"suggestions":["下周继续保持每日记录"]}',
+    contentJson: '{"summary":"支出结构稳定","highlights":["净现金流为正"],"risks":["餐饮预算接近上限"],"suggestions":["下周继续保持每日记录"]}',
   ),
 ];
 

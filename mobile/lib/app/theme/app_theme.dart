@@ -1,6 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
+import 'app_appearance.dart';
+import 'custom_palette.dart';
 import 'motion_tokens.dart';
+
+export 'app_appearance.dart';
+export 'custom_palette.dart';
 
 enum AppThemePalette {
   teal(
@@ -8,22 +13,22 @@ enum AppThemePalette {
     label: '绿色',
     signature: '默认稳健',
     description: '默认金融色，稳定、克制、耐看。',
-    seedColor: Color(0xFF0F766E),
-    incomeColor: Color(0xFF059669),
-    expenseColor: Color(0xFFDC2626),
-    assetColor: Color(0xFF2563EB),
-    warningColor: Color(0xFFF59E0B),
+    seedColor: Color(0xFF146258),
+    incomeColor: Color(0xFF1C7059),
+    expenseColor: Color(0xFFAA493A),
+    assetColor: Color(0xFF436287),
+    warningColor: Color(0xFF865718),
   ),
   graphite(
     id: 'graphite',
     label: '灰色',
     signature: '冷静仪表',
     description: '低饱和蓝灰，适合长期查看账本。',
-    seedColor: Color(0xFF334155),
-    incomeColor: Color(0xFF10B981),
-    expenseColor: Color(0xFFEF4444),
-    assetColor: Color(0xFF0EA5E9),
-    warningColor: Color(0xFFEAB308),
+    seedColor: Color(0xFF43535C),
+    incomeColor: Color(0xFF326654),
+    expenseColor: Color(0xFF974A45),
+    assetColor: Color(0xFF465D72),
+    warningColor: Color(0xFF775B29),
   ),
   indigo(
     id: 'indigo',
@@ -63,22 +68,22 @@ enum AppThemePalette {
     label: '青色',
     signature: '数据看板',
     description: '更清透的科技感，适合数据看板。',
-    seedColor: Color(0xFF0891B2),
-    incomeColor: Color(0xFF14B8A6),
-    expenseColor: Color(0xFFE11D48),
-    assetColor: Color(0xFF2563EB),
-    warningColor: Color(0xFFF97316),
+    seedColor: Color(0xFF176879),
+    incomeColor: Color(0xFF116B70),
+    expenseColor: Color(0xFFA94450),
+    assetColor: Color(0xFF27687C),
+    warningColor: Color(0xFF894C22),
   ),
   violet(
     id: 'violet',
     label: '紫色',
     signature: '柔和紫色',
     description: '偏紫色的强调色，适合深色和浅色模式。',
-    seedColor: Color(0xFF7C3AED),
-    incomeColor: Color(0xFF10B981),
-    expenseColor: Color(0xFFFB7185),
-    assetColor: Color(0xFF38BDF8),
-    warningColor: Color(0xFFF59E0B),
+    seedColor: Color(0xFF73548C),
+    incomeColor: Color(0xFF276960),
+    expenseColor: Color(0xFF9E4260),
+    assetColor: Color(0xFF694D85),
+    warningColor: Color(0xFF855318),
   ),
   rose(
     id: 'rose',
@@ -129,11 +134,11 @@ enum AppThemePalette {
     label: '蓝色',
     signature: '明亮蓝色',
     description: '蓝色主轴搭配明亮资产色。',
-    seedColor: Color(0xFF2563EB),
-    incomeColor: Color(0xFF22C55E),
-    expenseColor: Color(0xFFEC4899),
-    assetColor: Color(0xFF06B6D4),
-    warningColor: Color(0xFFF59E0B),
+    seedColor: Color(0xFF375D93),
+    incomeColor: Color(0xFF226C61),
+    expenseColor: Color(0xFFA44656),
+    assetColor: Color(0xFF345B90),
+    warningColor: Color(0xFF825519),
   ),
   kinetic(
     id: 'kinetic',
@@ -162,11 +167,11 @@ enum AppThemePalette {
     label: '橙色',
     signature: '复盘高光',
     description: '暖橙主轴搭配冷蓝资产色，适合周报和预算复盘。',
-    seedColor: Color(0xFFEA580C),
-    incomeColor: Color(0xFF16A34A),
-    expenseColor: Color(0xFFDC2626),
-    assetColor: Color(0xFF2563EB),
-    warningColor: Color(0xFFF59E0B),
+    seedColor: Color(0xFFA45A29),
+    incomeColor: Color(0xFF39683E),
+    expenseColor: Color(0xFFA3452E),
+    assetColor: Color(0xFF3F627F),
+    warningColor: Color(0xFF8B511A),
   ),
   luxe(
     id: 'luxe',
@@ -224,17 +229,7 @@ enum AppThemePalette {
 }
 
 extension AppThemePaletteCuration on AppThemePalette {
-  Color get displayAccentColor {
-    return switch (selectableEquivalent) {
-      AppThemePalette.teal => const Color(0xFF0F766E),
-      AppThemePalette.plasma => const Color(0xFF2563EB),
-      AppThemePalette.cyan => const Color(0xFF0891B2),
-      AppThemePalette.violet => const Color(0xFF7C3AED),
-      AppThemePalette.solaris => const Color(0xFFEA580C),
-      AppThemePalette.graphite => const Color(0xFF475569),
-      _ => seedColor,
-    };
-  }
+  Color get displayAccentColor => selectableEquivalent.seedColor;
 
   AppThemePalette get selectableEquivalent {
     return switch (this) {
@@ -299,11 +294,11 @@ extension AppThemePaletteCuration on AppThemePalette {
 }
 
 class AppTheme {
-  static const Color seedColor = Color(0xFF0F766E);
-  static const Color incomeColor = Color(0xFF059669);
-  static const Color expenseColor = Color(0xFFDC2626);
-  static const Color assetColor = Color(0xFF2563EB);
-  static const Color warningColor = Color(0xFFF59E0B);
+  static const Color seedColor = Color(0xFF146258);
+  static const Color incomeColor = Color(0xFF1C7059);
+  static const Color expenseColor = Color(0xFFAA493A);
+  static const Color assetColor = Color(0xFF436287);
+  static const Color warningColor = Color(0xFF865718);
   static const double surfaceRadius = 16;
   static const Duration themeAnimationDuration = MotionTokens.long;
   static const Curve themeAnimationCurve = MotionTokens.curveEmphasized;
@@ -311,73 +306,45 @@ class AppTheme {
   /// 构建浅色主题。
   static ThemeData lightTheme([
     AppThemePalette selectedPalette = AppThemePalette.teal,
+    AppThemeAppearance appearance = AppThemeAppearance.classic,
+    CustomPalette custom = const CustomPalette(enabled: false),
   ]) {
-    const palette = AppThemePalette.teal;
-    final colorScheme = _colorScheme(Brightness.light);
-    return ThemeData(
-      colorScheme: colorScheme,
-      scaffoldBackgroundColor: _scaffoldBackgroundColor(colorScheme, palette),
-      extensions: [AppFinanceColors.fromPalette(selectedPalette)],
-      useMaterial3: true,
-      textTheme: _textTheme(colorScheme),
-      inputDecorationTheme: _inputDecorationTheme(colorScheme, palette),
-      snackBarTheme: _snackBarTheme(colorScheme, palette),
-      segmentedButtonTheme: _segmentedButtonTheme(colorScheme, palette),
-      chipTheme: _chipTheme(colorScheme, palette),
-      appBarTheme: _appBarTheme(colorScheme, palette),
-      switchTheme: _switchTheme(colorScheme, palette),
-      checkboxTheme: _checkboxTheme(colorScheme, palette),
-      floatingActionButtonTheme: _floatingActionButtonTheme(
-        colorScheme,
-        palette,
-      ),
-      listTileTheme: _listTileTheme(colorScheme, palette),
-      popupMenuTheme: _popupMenuTheme(colorScheme, palette),
-      progressIndicatorTheme: _progressIndicatorTheme(colorScheme, palette),
-      dividerTheme: _dividerTheme(colorScheme, palette),
-      dialogTheme: _dialogTheme(colorScheme, palette),
-      bottomSheetTheme: _bottomSheetTheme(colorScheme, palette),
-      datePickerTheme: _datePickerTheme(colorScheme, palette),
-      timePickerTheme: _timePickerTheme(colorScheme, palette),
-      dropdownMenuTheme: _dropdownMenuTheme(colorScheme, palette),
-      menuTheme: _menuTheme(colorScheme, palette),
-      menuButtonTheme: _menuButtonTheme(colorScheme, palette),
-      textSelectionTheme: _textSelectionTheme(colorScheme, palette),
-      scrollbarTheme: _scrollbarTheme(colorScheme, palette),
-      pageTransitionsTheme: const PageTransitionsTheme(
-        builders: {
-          TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
-          TargetPlatform.iOS: FadeForwardsPageTransitionsBuilder(),
-          TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
-        },
-      ),
-      cardTheme: const CardThemeData(
-        elevation: 0,
-        margin: EdgeInsets.zero,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(surfaceRadius)),
-        ),
-      ),
-      filledButtonTheme: _filledButtonTheme(colorScheme, palette),
-      outlinedButtonTheme: _outlinedButtonTheme(colorScheme, palette),
-      textButtonTheme: _textButtonTheme(colorScheme, palette),
-      elevatedButtonTheme: _elevatedButtonTheme(colorScheme, palette),
-      iconButtonTheme: _iconButtonTheme(colorScheme, palette),
-    );
+    return _buildTheme(Brightness.light, selectedPalette, appearance, custom);
   }
 
   /// 构建深色主题。
   static ThemeData darkTheme([
     AppThemePalette selectedPalette = AppThemePalette.teal,
+    AppThemeAppearance appearance = AppThemeAppearance.classic,
+    CustomPalette custom = const CustomPalette(enabled: false),
   ]) {
+    return _buildTheme(Brightness.dark, selectedPalette, appearance, custom);
+  }
+
+  /// 按明暗方案与整套外观构建主题。
+  static ThemeData _buildTheme(
+    Brightness brightness,
+    AppThemePalette selectedPalette,
+    AppThemeAppearance appearance,
+    CustomPalette custom,
+  ) {
     const palette = AppThemePalette.teal;
-    final colorScheme = _colorScheme(Brightness.dark);
+    final tokens = appearance.tokens(brightness);
+    final colors = custom.resolve(brightness);
+    final colorScheme = _colorScheme(brightness, appearance, colors);
     return ThemeData(
       colorScheme: colorScheme,
       scaffoldBackgroundColor: _scaffoldBackgroundColor(colorScheme, palette),
-      extensions: [AppFinanceColors.fromPalette(selectedPalette)],
+      extensions: [
+        AppFinanceColors.fromPalette(
+          selectedPalette,
+          appearance: appearance,
+          brightness: brightness,
+          colors: colors,
+        ),
+      ],
       useMaterial3: true,
-      textTheme: _textTheme(colorScheme),
+      textTheme: _textTheme(colorScheme, appearance),
       inputDecorationTheme: _inputDecorationTheme(colorScheme, palette),
       snackBarTheme: _snackBarTheme(colorScheme, palette),
       segmentedButtonTheme: _segmentedButtonTheme(colorScheme, palette),
@@ -393,8 +360,8 @@ class AppTheme {
       popupMenuTheme: _popupMenuTheme(colorScheme, palette),
       progressIndicatorTheme: _progressIndicatorTheme(colorScheme, palette),
       dividerTheme: _dividerTheme(colorScheme, palette),
-      dialogTheme: _dialogTheme(colorScheme, palette),
-      bottomSheetTheme: _bottomSheetTheme(colorScheme, palette),
+      dialogTheme: _dialogTheme(colorScheme, palette, appearance),
+      bottomSheetTheme: _bottomSheetTheme(colorScheme, palette, appearance),
       datePickerTheme: _datePickerTheme(colorScheme, palette),
       timePickerTheme: _timePickerTheme(colorScheme, palette),
       dropdownMenuTheme: _dropdownMenuTheme(colorScheme, palette),
@@ -409,14 +376,21 @@ class AppTheme {
           TargetPlatform.macOS: FadeForwardsPageTransitionsBuilder(),
         },
       ),
-      cardTheme: const CardThemeData(
+      cardTheme: CardThemeData(
         elevation: 0,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(surfaceRadius)),
+          borderRadius: BorderRadius.all(
+            Radius.circular(appearance.cardRadius),
+          ),
         ),
       ),
-      filledButtonTheme: _filledButtonTheme(colorScheme, palette),
+      filledButtonTheme: _filledButtonTheme(
+        colorScheme,
+        palette,
+        fill: colors?.primary ?? tokens.action,
+        onFill: colors?.onPrimary ?? tokens.textOnAction,
+      ),
       outlinedButtonTheme: _outlinedButtonTheme(colorScheme, palette),
       textButtonTheme: _textButtonTheme(colorScheme, palette),
       elevatedButtonTheme: _elevatedButtonTheme(colorScheme, palette),
@@ -429,41 +403,45 @@ class AppTheme {
         AppFinanceColors.fromPalette(AppThemePalette.teal);
   }
 
-  static ColorScheme _colorScheme(Brightness brightness) {
-    final isDark = brightness == Brightness.dark;
+  static ColorScheme _colorScheme(
+    Brightness brightness,
+    AppThemeAppearance appearance,
+    CustomPaletteColors? colors,
+  ) {
+    final tokens = appearance.tokens(brightness);
     return ColorScheme.fromSeed(
-      seedColor: seedColor,
+      seedColor: colors?.primary ?? tokens.action,
       brightness: brightness,
     ).copyWith(
-      primary: isDark ? const Color(0xFF45C7B8) : seedColor,
-      onPrimary: Colors.white,
-      primaryContainer: isDark
-          ? const Color(0xFF153F3A)
-          : const Color(0xFFD9F1EE),
-      onPrimaryContainer: isDark
-          ? const Color(0xFFB7F2EB)
-          : const Color(0xFF0A4A43),
-      surface: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-      onSurface: isDark ? const Color(0xFFF5F5F7) : const Color(0xFF111111),
-      surfaceContainerLowest: isDark ? Colors.black : const Color(0xFFF2F2F7),
-      surfaceContainerLow: isDark ? const Color(0xFF1C1C1E) : Colors.white,
-      surfaceContainer: isDark
-          ? const Color(0xFF242426)
-          : const Color(0xFFF7F7F8),
-      surfaceContainerHigh: isDark
-          ? const Color(0xFF2C2C2E)
-          : const Color(0xFFF2F2F7),
-      surfaceContainerHighest: isDark
-          ? const Color(0xFF3A3A3C)
-          : const Color(0xFFE5E5EA),
-      onSurfaceVariant: isDark
-          ? const Color(0xFFA1A1A6)
-          : const Color(0xFF6E6E73),
-      outline: isDark ? const Color(0xFF636366) : const Color(0xFF8E8E93),
-      outlineVariant: isDark
-          ? const Color(0xFF38383A)
-          : const Color(0xFFC6C6C8),
-      error: isDark ? const Color(0xFFFF453A) : const Color(0xFFFF3B30),
+      primary: colors?.primary ?? tokens.focusRing,
+      onPrimary:
+          colors?.onPrimary ??
+          (tokens.focusRing == tokens.action
+              ? tokens.textOnAction
+              : tokens.canvas),
+      primaryContainer: colors?.selection ?? tokens.actionSubtle,
+      onPrimaryContainer: colors?.selectionText ?? tokens.selectionText,
+      secondary: tokens.transfer,
+      onSecondary: tokens.textOnAction,
+      secondaryContainer: colors?.selection ?? tokens.actionSubtle,
+      onSecondaryContainer: colors?.selectionText ?? tokens.selectionText,
+      tertiary: tokens.infoText,
+      onTertiary: tokens.textOnAction,
+      error: tokens.errorText,
+      onError: tokens.textOnAction,
+      errorContainer: tokens.errorSurface,
+      onErrorContainer: tokens.errorText,
+      surface: tokens.surface,
+      onSurface: tokens.text,
+      surfaceTint: Colors.transparent,
+      surfaceContainerLowest: tokens.canvas,
+      surfaceContainerLow: tokens.surface,
+      surfaceContainer: tokens.surfaceSubtle,
+      surfaceContainerHigh: tokens.surfaceRaised,
+      surfaceContainerHighest: tokens.lineSubtle,
+      onSurfaceVariant: tokens.textSecondary,
+      outline: tokens.controlLine,
+      outlineVariant: tokens.line,
     );
   }
 
@@ -474,33 +452,37 @@ class AppTheme {
     return colorScheme.surfaceContainerLowest;
   }
 
-  static TextTheme _textTheme(ColorScheme colorScheme) {
+  static TextTheme _textTheme(
+    ColorScheme colorScheme,
+    AppThemeAppearance appearance,
+  ) {
     final baseColor = colorScheme.onSurface;
     final mutedColor = colorScheme.onSurfaceVariant;
+    final type = appearance.typeScale;
     return TextTheme(
       displaySmall: TextStyle(
         color: baseColor,
-        fontSize: 34,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0,
+        fontSize: type.displaySize,
+        fontWeight: type.headingWeight,
+        letterSpacing: type.displayLetterSpacing,
       ),
       headlineMedium: TextStyle(
         color: baseColor,
-        fontSize: 27,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0,
+        fontSize: type.headlineMediumSize,
+        fontWeight: type.headingWeight,
+        letterSpacing: type.headingLetterSpacing,
       ),
       headlineSmall: TextStyle(
         color: baseColor,
-        fontSize: 23,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0,
+        fontSize: type.headlineSmallSize,
+        fontWeight: type.headingWeight,
+        letterSpacing: type.headingLetterSpacing,
       ),
       titleLarge: TextStyle(
         color: baseColor,
-        fontSize: 21,
-        fontWeight: FontWeight.w700,
-        letterSpacing: 0,
+        fontSize: type.titleLargeSize,
+        fontWeight: type.headingWeight,
+        letterSpacing: type.headingLetterSpacing,
       ),
       titleMedium: TextStyle(
         color: baseColor,
@@ -558,8 +540,12 @@ class AppTheme {
 
   static FilledButtonThemeData _filledButtonTheme(
     ColorScheme colorScheme,
-    AppThemePalette palette,
-  ) {
+    AppThemePalette palette, {
+    Color? fill,
+    Color? onFill,
+  }) {
+    final actionFill = fill ?? colorScheme.primary;
+    final onActionFill = onFill ?? colorScheme.onPrimary;
     return FilledButtonThemeData(
       style: ButtonStyle(
         minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
@@ -576,16 +562,16 @@ class AppTheme {
           if (states.contains(WidgetState.disabled)) {
             return colorScheme.onSurface.withValues(alpha: 0.12);
           }
-          return palette.seedColor;
+          return actionFill;
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
             return colorScheme.onSurface.withValues(alpha: 0.38);
           }
-          return colorScheme.onPrimary;
+          return onActionFill;
         }),
         overlayColor: WidgetStatePropertyAll(
-          colorScheme.onPrimary.withValues(alpha: 0.12),
+          onActionFill.withValues(alpha: 0.12),
         ),
         elevation: const WidgetStatePropertyAll(0),
         enableFeedback: true,
@@ -613,7 +599,7 @@ class AppTheme {
           if (states.contains(WidgetState.disabled)) {
             return colorScheme.onSurface.withValues(alpha: 0.38);
           }
-          return palette.seedColor;
+          return colorScheme.primary;
         }),
         side: WidgetStateProperty.resolveWith((states) {
           final disabled = states.contains(WidgetState.disabled);
@@ -628,7 +614,7 @@ class AppTheme {
           );
         }),
         overlayColor: WidgetStatePropertyAll(
-          palette.seedColor.withValues(alpha: 0.08),
+          colorScheme.primary.withValues(alpha: 0.08),
         ),
         backgroundColor: WidgetStatePropertyAll(colorScheme.surface),
       ),
@@ -655,10 +641,10 @@ class AppTheme {
           if (states.contains(WidgetState.disabled)) {
             return colorScheme.onSurface.withValues(alpha: 0.38);
           }
-          return palette.seedColor;
+          return colorScheme.primary;
         }),
         overlayColor: WidgetStatePropertyAll(
-          palette.seedColor.withValues(alpha: 0.08),
+          colorScheme.primary.withValues(alpha: 0.08),
         ),
       ),
     );
@@ -683,7 +669,7 @@ class AppTheme {
         backgroundColor: WidgetStatePropertyAll(
           colorScheme.surfaceContainerHigh,
         ),
-        foregroundColor: WidgetStatePropertyAll(palette.seedColor),
+        foregroundColor: WidgetStatePropertyAll(colorScheme.primary),
         elevation: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
             return 0;
@@ -713,16 +699,16 @@ class AppTheme {
         }),
         backgroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.selected)) {
-            return palette.seedColor.withValues(alpha: 0.14);
+            return colorScheme.primary.withValues(alpha: 0.14);
           }
           if (states.contains(WidgetState.hovered) ||
               states.contains(WidgetState.focused)) {
-            return palette.seedColor.withValues(alpha: 0.08);
+            return colorScheme.primary.withValues(alpha: 0.08);
           }
           return Colors.transparent;
         }),
         overlayColor: WidgetStatePropertyAll(
-          palette.seedColor.withValues(alpha: 0.08),
+          colorScheme.primary.withValues(alpha: 0.08),
         ),
       ),
     );
@@ -765,12 +751,8 @@ class AppTheme {
         color: colorScheme.primary,
         fontWeight: FontWeight.w500,
       ),
-      hintStyle: TextStyle(
-        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.72),
-      ),
-      helperStyle: TextStyle(
-        color: colorScheme.onSurfaceVariant.withValues(alpha: 0.78),
-      ),
+      hintStyle: TextStyle(color: colorScheme.onSurfaceVariant),
+      helperStyle: TextStyle(color: colorScheme.onSurfaceVariant),
       errorStyle: TextStyle(color: colorScheme.error),
       prefixIconColor: colorScheme.onSurfaceVariant,
       suffixIconColor: colorScheme.onSurfaceVariant,
@@ -866,9 +848,10 @@ class AppTheme {
   ) {
     final isDark = colorScheme.brightness == Brightness.dark;
     final baseBackground = colorScheme.surfaceContainerHigh;
-    final selectedBackground = isDark
-        ? colorScheme.primaryContainer
-        : colorScheme.primaryContainer.withValues(alpha: 0.72);
+    final selectedBackground = Color.alphaBlend(
+      colorScheme.primaryContainer,
+      colorScheme.surface,
+    );
     final disabledBackground = Color.alphaBlend(
       colorScheme.onSurface.withValues(alpha: isDark ? 0.08 : 0.05),
       colorScheme.surface,
@@ -1030,8 +1013,8 @@ class AppTheme {
     return FloatingActionButtonThemeData(
       backgroundColor: colorScheme.primary,
       foregroundColor: colorScheme.onPrimary,
-      focusColor: palette.seedColor.withValues(alpha: 0.16),
-      hoverColor: palette.seedColor.withValues(alpha: 0.12),
+      focusColor: colorScheme.primary.withValues(alpha: 0.16),
+      hoverColor: colorScheme.primary.withValues(alpha: 0.12),
       splashColor: colorScheme.onPrimary.withValues(alpha: 0.16),
       elevation: 0,
       focusElevation: 0,
@@ -1168,8 +1151,9 @@ class AppTheme {
 
   static DialogThemeData _dialogTheme(
     ColorScheme colorScheme,
-    AppThemePalette palette,
-  ) {
+    AppThemePalette palette, [
+    AppThemeAppearance appearance = AppThemeAppearance.classic,
+  ]) {
     final isDark = colorScheme.brightness == Brightness.dark;
     final backgroundColor = isDark
         ? colorScheme.surfaceContainerHigh
@@ -1183,7 +1167,9 @@ class AppTheme {
       barrierColor: Colors.black.withValues(alpha: isDark ? 0.62 : 0.42),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(appearance.dialogRadius),
+      ),
       iconColor: colorScheme.primary,
       titleTextStyle: TextStyle(
         color: colorScheme.onSurface,
@@ -1202,8 +1188,9 @@ class AppTheme {
 
   static BottomSheetThemeData _bottomSheetTheme(
     ColorScheme colorScheme,
-    AppThemePalette palette,
-  ) {
+    AppThemePalette palette, [
+    AppThemeAppearance appearance = AppThemeAppearance.classic,
+  ]) {
     final isDark = colorScheme.brightness == Brightness.dark;
     final backgroundColor = isDark
         ? colorScheme.surfaceContainerHigh
@@ -1217,8 +1204,10 @@ class AppTheme {
       modalElevation: 0,
       shadowColor: Colors.black.withValues(alpha: isDark ? 0.36 : 0.12),
       modalBarrierColor: Colors.black.withValues(alpha: isDark ? 0.58 : 0.38),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(appearance.dialogRadius),
+        ),
       ),
       showDragHandle: true,
       dragHandleColor: colorScheme.outline.withValues(alpha: 0.52),
@@ -1514,6 +1503,10 @@ class AppTheme {
   }
 }
 
+/// 财务语义色与图表色板。
+///
+/// 收支/资产/预警仍然来自用户选择的六套金融配色（旧偏好完整保留），
+/// 图表网格、坐标轴与序列色则跟随整套外观，让四套外观连图表一起变化。
 class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
   const AppFinanceColors({
     required this.brand,
@@ -1521,6 +1514,27 @@ class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
     required this.expense,
     required this.asset,
     required this.warning,
+    this.flowStart = const Color(0xFF103732),
+    this.flowEnd = const Color(0xFF1E564C),
+    this.flowHighlight = const Color(0xFFF3D49B),
+    this.flowIncome = const Color(0xFFAFE9CF),
+    this.flowExpense = const Color(0xFFFFC6AC),
+    this.seriesIncome = const Color(0xFF29816B),
+    this.seriesExpense = const Color(0xFFC46147),
+    this.series = const [
+      Color(0xFF207365),
+      Color(0xFFB77E37),
+      Color(0xFF637DA1),
+      Color(0xFFB15952),
+      Color(0xFF81648D),
+      Color(0xFF788371),
+    ],
+    this.chartGrid = const Color(0xFFE0E6DF),
+    this.chartAxis = const Color(0xFF586966),
+    this.chartTooltipText = const Color(0xFF192E2B),
+    this.highlight = const Color(0x00FFFFFF),
+    this.selection = const Color(0xFFDCEEE6),
+    this.appearance = AppThemeAppearance.classic,
   });
 
   final Color brand;
@@ -1528,14 +1542,84 @@ class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
   final Color expense;
   final Color asset;
   final Color warning;
+  final Color flowStart;
+  final Color flowEnd;
+  final Color flowHighlight;
+  final Color flowIncome;
+  final Color flowExpense;
+  final Color seriesIncome;
+  final Color seriesExpense;
+  final List<Color> series;
+  final Color chartGrid;
+  final Color chartAxis;
+  final Color chartTooltipText;
+  final Color highlight;
+  final Color selection;
+  final AppThemeAppearance appearance;
 
-  factory AppFinanceColors.fromPalette(AppThemePalette palette) {
+  factory AppFinanceColors.fromPalette(
+    AppThemePalette palette, {
+    AppThemeAppearance appearance = AppThemeAppearance.classic,
+    Brightness brightness = Brightness.light,
+    CustomPaletteColors? colors,
+  }) {
+    final tokens = appearance.tokens(brightness);
+    // 收支色也用于小字号金额。保留个人配色的色相，按实际画布和卡片调整亮度。
+    Color amountColor(Color color) {
+      final target = brightness == Brightness.dark
+          ? Colors.white
+          : Colors.black;
+      for (var step = 0; step < 20; step++) {
+        final candidate = step == 0
+            ? color
+            : Color.lerp(color, target, step / 20)!;
+        if (AppAppearanceTokens.contrastBetween(candidate, tokens.surface) >=
+                4.55 &&
+            AppAppearanceTokens.contrastBetween(candidate, tokens.canvas) >=
+                4.55) {
+          return candidate;
+        }
+      }
+      return target;
+    }
+
+    // The default dark ink has its own chroma, rather than a washed-out
+    // interpolation of the daytime foreground.
+    final night =
+        palette == AppThemePalette.teal &&
+        appearance == AppThemeAppearance.classic &&
+        brightness == Brightness.dark;
     return AppFinanceColors(
-      brand: AppTheme.seedColor,
-      income: palette.incomeColor,
-      expense: palette.expenseColor,
-      asset: palette.assetColor,
-      warning: palette.warningColor,
+      brand: colors?.primary ?? tokens.focusRing,
+      income:
+          colors?.income ??
+          (night ? tokens.seriesIncome : amountColor(palette.incomeColor)),
+      expense:
+          colors?.expense ??
+          (night ? tokens.seriesExpense : amountColor(palette.expenseColor)),
+      asset: amountColor(palette.assetColor),
+      warning: amountColor(palette.warningColor),
+      flowStart: colors?.flowStart ?? tokens.flowStart,
+      flowEnd: colors?.flowEnd ?? tokens.flowEnd,
+      flowHighlight: colors?.flowHighlight ?? tokens.flowHighlight,
+      flowIncome: colors?.flowIncome ?? tokens.flowIncome,
+      flowExpense: colors?.flowExpense ?? tokens.flowExpense,
+      seriesIncome: colors?.income ?? tokens.seriesIncome,
+      seriesExpense: colors?.expense ?? tokens.seriesExpense,
+      series: [
+        tokens.series1,
+        tokens.series2,
+        tokens.series3,
+        tokens.series4,
+        tokens.series5,
+        tokens.series6,
+      ],
+      chartGrid: tokens.chartGrid,
+      chartAxis: tokens.chartAxis,
+      chartTooltipText: tokens.chartTooltipText,
+      highlight: tokens.highlight,
+      selection: colors?.selection ?? tokens.selection,
+      appearance: appearance,
     );
   }
 
@@ -1546,6 +1630,20 @@ class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
     Color? expense,
     Color? asset,
     Color? warning,
+    Color? flowStart,
+    Color? flowEnd,
+    Color? flowHighlight,
+    Color? flowIncome,
+    Color? flowExpense,
+    Color? seriesIncome,
+    Color? seriesExpense,
+    List<Color>? series,
+    Color? chartGrid,
+    Color? chartAxis,
+    Color? chartTooltipText,
+    Color? highlight,
+    Color? selection,
+    AppThemeAppearance? appearance,
   }) {
     return AppFinanceColors(
       brand: brand ?? this.brand,
@@ -1553,6 +1651,20 @@ class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
       expense: expense ?? this.expense,
       asset: asset ?? this.asset,
       warning: warning ?? this.warning,
+      flowStart: flowStart ?? this.flowStart,
+      flowEnd: flowEnd ?? this.flowEnd,
+      flowHighlight: flowHighlight ?? this.flowHighlight,
+      flowIncome: flowIncome ?? this.flowIncome,
+      flowExpense: flowExpense ?? this.flowExpense,
+      seriesIncome: seriesIncome ?? this.seriesIncome,
+      seriesExpense: seriesExpense ?? this.seriesExpense,
+      series: series ?? this.series,
+      chartGrid: chartGrid ?? this.chartGrid,
+      chartAxis: chartAxis ?? this.chartAxis,
+      chartTooltipText: chartTooltipText ?? this.chartTooltipText,
+      highlight: highlight ?? this.highlight,
+      selection: selection ?? this.selection,
+      appearance: appearance ?? this.appearance,
     );
   }
 
@@ -1561,12 +1673,38 @@ class AppFinanceColors extends ThemeExtension<AppFinanceColors> {
     if (other is! AppFinanceColors) {
       return this;
     }
+    final mergedSeries = <Color>[
+      for (var index = 0; index < series.length; index++)
+        Color.lerp(
+          series[index],
+          other.series.length > index ? other.series[index] : series[index],
+          t,
+        )!,
+    ];
     return AppFinanceColors(
       brand: Color.lerp(brand, other.brand, t)!,
       income: Color.lerp(income, other.income, t)!,
       expense: Color.lerp(expense, other.expense, t)!,
       asset: Color.lerp(asset, other.asset, t)!,
       warning: Color.lerp(warning, other.warning, t)!,
+      flowStart: Color.lerp(flowStart, other.flowStart, t)!,
+      flowEnd: Color.lerp(flowEnd, other.flowEnd, t)!,
+      flowHighlight: Color.lerp(flowHighlight, other.flowHighlight, t)!,
+      flowIncome: Color.lerp(flowIncome, other.flowIncome, t)!,
+      flowExpense: Color.lerp(flowExpense, other.flowExpense, t)!,
+      seriesIncome: Color.lerp(seriesIncome, other.seriesIncome, t)!,
+      seriesExpense: Color.lerp(seriesExpense, other.seriesExpense, t)!,
+      series: mergedSeries,
+      chartGrid: Color.lerp(chartGrid, other.chartGrid, t)!,
+      chartAxis: Color.lerp(chartAxis, other.chartAxis, t)!,
+      chartTooltipText: Color.lerp(
+        chartTooltipText,
+        other.chartTooltipText,
+        t,
+      )!,
+      highlight: Color.lerp(highlight, other.highlight, t)!,
+      selection: Color.lerp(selection, other.selection, t)!,
+      appearance: t < 0.5 ? appearance : other.appearance,
     );
   }
 }

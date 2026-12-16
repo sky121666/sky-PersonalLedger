@@ -1,8 +1,9 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
+
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_route_paths.dart';
@@ -12,9 +13,13 @@ import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../account_logs/presentation/account_log_page.dart';
+import '../../debt/data/debt_money.dart';
+import '../../debt/data/debt_repository.dart';
 import '../application/account_controller.dart';
 import '../data/account.dart';
 import '../data/account_type_rules.dart';
+import '../data/account_adjustment.dart';
+import 'account_adjustment_sheet.dart';
 
 const _accountTypes = [
   _AccountTypeOption('cash', '现金'),
@@ -75,6 +80,11 @@ class AccountsPage extends ConsumerWidget {
       appBar: AppBar(
         title: const Text('账户'),
         actions: [
+          IconButton(
+            tooltip: '扩展净值',
+            icon: const Icon(Icons.insights_rounded),
+            onPressed: () => context.push(AppRoutePaths.netWorth),
+          ),
           IconButton(
             key: const ValueKey('account-add'),
             onPressed: () => _openAccountForm(context, ref),
@@ -255,9 +265,8 @@ class _AccountsEmptyState extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -308,16 +317,14 @@ class _SectionHeaderWithAction extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     subtitle,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: colorScheme.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -351,6 +358,12 @@ class _AccountSummaryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final financeColors = AppTheme.financeColors(context);
     final colorScheme = Theme.of(context).colorScheme;
+    final assets = (result.totalAssets * 100).round();
+    final liabilities = (result.totalLiabilities * 100).round();
+    final mismatch = assets - liabilities != (result.netAssets * 100).round();
+    final scale = mismatch || assets < 0 || liabilities < 0
+        ? 0
+        : (assets > liabilities ? assets : liabilities);
     return PremiumSurface(
       accentColor: financeColors.asset,
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
@@ -372,9 +385,8 @@ class _AccountSummaryCard extends StatelessWidget {
                   children: [
                     Text(
                       '账户净值',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -389,47 +401,64 @@ class _AccountSummaryCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Text(
-            '当前账户净值',
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-              fontWeight: FontWeight.w800,
+          const SizedBox(height: 8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              _formatMoney(result.netAssets),
+              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                color: result.netAssets >= 0
+                    ? colorScheme.onSurface
+                    : colorScheme.error,
+                fontWeight: FontWeight.w900,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            _formatMoney(result.netAssets),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              color: result.netAssets >= 0
-                  ? colorScheme.onSurface
-                  : colorScheme.error,
-              fontWeight: FontWeight.w900,
-              fontFeatures: const [FontFeature.tabularFigures()],
+          if (mismatch || result.netAssets < 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                mismatch ? '资产减负债与账户净值不一致，请核对账户。' : '总负债高于总资产',
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colorScheme.error),
+              ),
             ),
-          ),
           const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: _AccountSummaryLine(
-                  label: '总资产',
-                  value: _formatMoney(result.totalAssets),
-                  color: financeColors.income,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: _AccountSummaryLine(
-                  label: '总负债',
-                  value: _formatMoney(result.totalLiabilities),
-                  color: financeColors.expense,
-                  alignEnd: true,
-                ),
-              ),
-            ],
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final stacked =
+                  constraints.maxWidth <
+                  MediaQuery.textScalerOf(context).scale(300);
+              final width = stacked
+                  ? constraints.maxWidth
+                  : (constraints.maxWidth - 16) / 2;
+              return Wrap(
+                spacing: 16,
+                runSpacing: 8,
+                children: [
+                  SizedBox(
+                    width: width,
+                    child: _AccountSummaryLine(
+                      label: '总资产',
+                      value: _formatMoney(result.totalAssets),
+                      color: financeColors.income,
+                      fraction: scale > 0 ? assets / scale : null,
+                    ),
+                  ),
+                  SizedBox(
+                    width: width,
+                    child: _AccountSummaryLine(
+                      label: '总负债',
+                      value: _formatMoney(result.totalLiabilities),
+                      color: financeColors.expense,
+                      fraction: scale > 0 ? liabilities / scale : null,
+                      alignEnd: !stacked,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -442,6 +471,7 @@ class _AccountSummaryLine extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    required this.fraction,
     this.alignEnd = false,
   });
 
@@ -449,6 +479,7 @@ class _AccountSummaryLine extends StatelessWidget {
   final String value;
   final Color color;
   final bool alignEnd;
+  final double? fraction;
 
   @override
   Widget build(BuildContext context) {
@@ -468,15 +499,31 @@ class _AccountSummaryLine extends StatelessWidget {
         const SizedBox(height: 2),
         Text(
           value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
           textAlign: alignEnd ? TextAlign.right : TextAlign.left,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
             color: color,
             fontWeight: FontWeight.w900,
             fontFeatures: const [FontFeature.tabularFigures()],
           ),
         ),
+        if (fraction != null) ...[
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: SizedBox(
+              width: double.infinity,
+              height: 4,
+              child: ColoredBox(
+                color: colorScheme.surfaceContainerHighest,
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: fraction,
+                  child: ColoredBox(color: color),
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -554,12 +601,35 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
       Theme.of(context).colorScheme.primary,
     );
     final isDebt = _isDebtAccount(account.type);
-    final balanceColor = isDebt
+    final creditBalance = isDebt && account.currentBalance < 0;
+    final balanceLabel = creditBalance
+        ? (account.type == 'credit' ? '溢缴款' : '信用余额')
+        : isDebt
+        ? '当前欠款'
+        : '当前余额';
+    final amount = _formatMoney(
+      isDebt ? account.currentBalance.abs() : account.currentBalance,
+    );
+    final limit = ((account.creditLimit ?? 0) * 100).round();
+    final excess = (account.currentBalance * 100).round() - limit;
+    final balanceColor = isDebt && !creditBalance
         ? financeColors.expense
-        : account.currentBalance >= 0
+        : creditBalance || account.currentBalance >= 0
         ? financeColors.income
         : Theme.of(context).colorScheme.error;
 
+    final balance = FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(
+        creditBalance ? '$balanceLabel $amount' : amount,
+        key: ValueKey('account-balance-${account.id}'),
+        style: Theme.of(context).textTheme.titleMedium?.copyWith(
+          color: balanceColor,
+          fontWeight: FontWeight.w900,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
     final statusLabel = account.isArchived
         ? '已归档'
         : isDebt
@@ -568,7 +638,7 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
 
     return Semantics(
       label:
-          '${account.name}，${_accountTypeLabel(account.type)}，$statusLabel，当前余额${_formatMoney(account.currentBalance)}',
+          '${account.name}，${_accountTypeLabel(account.type)}，$statusLabel，$balanceLabel$amount',
       button: true,
       child: PremiumSurface(
         key: ValueKey('account-card-${account.id}'),
@@ -584,96 +654,114 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _AccountLeadingIcon(
-                        icon: _accountIconData(account),
-                        color: color,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    account.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleMedium
-                                        ?.copyWith(fontWeight: FontWeight.w900),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final stacked =
+                          constraints.maxWidth <
+                          100 + MediaQuery.textScalerOf(context).scale(204);
+                      return Column(
+                        children: [
+                          Row(
+                            children: [
+                              _AccountLeadingIcon(
+                                icon: _accountIconData(account),
+                                color: color,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            account.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleMedium
+                                                ?.copyWith(
+                                                  fontWeight: FontWeight.w900,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      account.isArchived
+                                          ? '${_accountTypeLabel(account.type)} · 已归档'
+                                          : _accountTypeLabel(account.type),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                            color: Theme.of(context)
+                                                .colorScheme
+                                                .onSurfaceVariant,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (!stacked) ...[
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Align(
+                                    alignment: Alignment.centerRight,
+                                    child: balance,
                                   ),
                                 ),
                               ],
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              account.isArchived
-                                  ? '${_accountTypeLabel(account.type)} · 已归档'
-                                  : _accountTypeLabel(account.type),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.onSurfaceVariant,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          Text(
-                            _formatMoney(account.currentBalance),
-                            key: ValueKey('account-balance-${account.id}'),
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  color: balanceColor,
-                                  fontWeight: FontWeight.w900,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
+                              IconButton(
+                                key: ValueKey(
+                                  'account-toggle-details-${account.id}',
                                 ),
+                                tooltip: _expanded
+                                    ? '收起${account.name}操作'
+                                    : '展开${account.name}操作',
+                                onPressed: () => setState(() {
+                                  _expanded = !_expanded;
+                                }),
+                                icon: Icon(
+                                  _expanded
+                                      ? Icons.expand_less_rounded
+                                      : Icons.expand_more_rounded,
+                                ),
+                                iconSize: 19,
+                                padding: EdgeInsets.zero,
+                              ),
+                            ],
                           ),
+                          if (stacked)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: balance,
+                            ),
                         ],
-                      ),
-                      IconButton(
-                        key: ValueKey('account-toggle-details-${account.id}'),
-                        tooltip: _expanded
-                            ? '收起${account.name}操作'
-                            : '展开${account.name}操作',
-                        onPressed: () => setState(() {
-                          _expanded = !_expanded;
-                        }),
-                        icon: Icon(
-                          _expanded
-                              ? Icons.expand_less_rounded
-                              : Icons.expand_more_rounded,
-                        ),
-                        iconSize: 19,
-                        padding: EdgeInsets.zero,
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
+                      );
+                    },
                   ),
+                  if (account.type == 'credit' && limit > 0 && excess > 0)
+                    Text(
+                      '欠款超出信用额度 ${_formatMoney(excess / 100)}',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.error,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   if (_expanded) ...[
                     const SizedBox(height: 10),
                     Divider(
                       height: 1,
                       thickness: 1,
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.outlineVariant.withValues(alpha: 0.52),
+                      color: Theme.of(context).colorScheme.outlineVariant
+                          .withValues(alpha: 0.52),
                     ),
                     const SizedBox(height: 8),
                     Align(
@@ -704,6 +792,15 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
                             ),
                             label: '编辑',
                           ),
+                          if (canAdjustBalance(account))
+                            _AccountActionTextButton(
+                              buttonKey: ValueKey(
+                                'account-action-adjust-${account.id}',
+                              ),
+                              onPressed: () =>
+                                  showAccountAdjustment(context, account),
+                              label: '余额校准',
+                            ),
                           if (canSort)
                             _AccountActionTextButton(
                               buttonKey: ValueKey(
@@ -801,9 +898,8 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
         }
 
         if (context.mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('请在主应用中打开流水详情。')));
+          ScaffoldMessenger.of(context)
+              .showSnackBar(const SnackBar(content: Text('请在主应用中打开流水详情。')));
         }
         return;
       case _AccountAction.edit:
@@ -841,15 +937,13 @@ class _AccountListTileState extends ConsumerState<_AccountListTile> {
               .read(accountListControllerProvider.notifier)
               .delete(account.id);
           if (context.mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('删除成功')));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('删除成功')));
           }
         } catch (error) {
           if (context.mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('账户删除失败')));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('账户删除失败')));
           }
         }
     }
@@ -913,6 +1007,7 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
   bool _submitting = false;
   bool _showVisualOptions = false;
   bool _showDebtOptions = false;
+  bool _managedDebt = false;
 
   /// 初始化账户表单状态。
   @override
@@ -958,6 +1053,7 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
       text: account?.remark ?? pending?.remark ?? '',
     );
     _type = account?.type ?? pending?.type ?? 'cash';
+    _managedDebt = pending?.managedDebt ?? false;
     _icon = account?.icon ?? pending?.icon ?? '💰';
     _color = account?.color ?? pending?.color ?? _accountColors.first;
   }
@@ -984,6 +1080,12 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
     final creation = ref.read(accountListControllerProvider.notifier);
     final sessionChanged = !identical(_creationScope, creation.creationScope);
     final pending = !isEditing && creation.pendingCreation != null;
+    final supportsManaged =
+        !isEditing &&
+        _isDebtAccount(_type) &&
+        (pending
+            ? _managedDebt
+            : ref.watch(managedDebtCreationProvider).value == true);
     final colorScheme = Theme.of(context).colorScheme;
     final accentColor = _parseColor(
       _color,
@@ -1096,9 +1198,12 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                                         .toList(),
                                     onChanged: isEditing
                                         ? null
-                                        : (value) => setState(
-                                            () => _type = value ?? _type,
-                                          ),
+                                        : (value) => setState(() {
+                                            if (_type != value) {
+                                              _managedDebt = false;
+                                            }
+                                            _type = value ?? _type;
+                                          }),
                                   ),
                                   const SizedBox(height: 12),
                                   TextFormField(
@@ -1106,6 +1211,20 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                                       'account-initial-balance',
                                     ),
                                     controller: _balanceController,
+                                    validator: (value) {
+                                      if (!_managedDebt) return null;
+                                      try {
+                                        parseDebtCentsInput(
+                                          value ?? '',
+                                          label: '初始欠款',
+                                        );
+                                      } on DebtValidationException catch (
+                                        error
+                                      ) {
+                                        return error.message;
+                                      }
+                                      return null;
+                                    },
                                     enabled: !isEditing,
                                     decoration: const InputDecoration(
                                       labelText: '初始余额',
@@ -1123,6 +1242,21 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                                       ),
                                     ],
                                   ),
+                                  if (supportsManaged || _managedDebt)
+                                    SwitchListTile.adaptive(
+                                      key: const ValueKey(
+                                        'account-managed-debt',
+                                      ),
+                                      contentPadding: EdgeInsets.zero,
+                                      title: const Text('多分期'),
+                                      subtitle: const Text('仅开户时可选'),
+                                      value: _managedDebt,
+                                      onChanged: pending
+                                          ? null
+                                          : (enabled) => setState(
+                                              () => _managedDebt = enabled,
+                                            ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -1168,9 +1302,8 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
                                           _AccountColorChoice(
                                             color: _parseColor(
                                               color,
-                                              AppTheme.financeColors(
-                                                context,
-                                              ).asset,
+                                              AppTheme.financeColors(context)
+                                                  .asset,
                                             ),
                                             selected: _color == color,
                                             onSelected: () =>
@@ -1269,6 +1402,14 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
         !_formKey.currentState!.validate()) {
       return;
     }
+    if (_managedDebt &&
+        controller.pendingCreation == null &&
+        (!_isDebtAccount(_type) ||
+            ref.read(managedDebtCreationProvider).value != true)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('多分期暂不可用，请重新核对')));
+      return;
+    }
     setState(() => _submitting = true);
     try {
       final account = widget.account;
@@ -1279,7 +1420,12 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
             type: _type,
             icon: _icon.isEmpty ? '💰' : _icon,
             color: _color,
-            initialBalance: double.tryParse(_balanceController.text) ?? 0,
+            managedDebt: _managedDebt,
+            initialBalance: _managedDebt
+                ? debtAmountFromCents(
+                    parseDebtCentsInput(_balanceController.text),
+                  )
+                : double.tryParse(_balanceController.text) ?? 0,
             paymentDay: _debtInt(_paymentDayController),
             billingDay: _debtInt(_billingDayController),
             creditLimit: _debtDouble(_creditLimitController),
@@ -1308,9 +1454,8 @@ class _AccountFormSheetState extends ConsumerState<_AccountFormSheet> {
       }
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('保存成功')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存成功')));
       }
     } catch (error) {
       if (mounted) {
@@ -1381,9 +1526,8 @@ class _AccountFormSection extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 title,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w900),
               ),
             ],
           ),
@@ -1678,16 +1822,14 @@ class _SectionHeader extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   subtitle,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -1735,10 +1877,8 @@ class _AccountInfoChip extends StatelessWidget {
           const SizedBox(width: 5),
           Text(
             label,
-            style: Theme.of(context).textTheme.labelMedium?.copyWith(
-              color: chipColor,
-              fontWeight: FontWeight.w800,
-            ),
+            style: Theme.of(context).textTheme.labelMedium
+                ?.copyWith(color: chipColor, fontWeight: FontWeight.w800),
           ),
         ],
       ),

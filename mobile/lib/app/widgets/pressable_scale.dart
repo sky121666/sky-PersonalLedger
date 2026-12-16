@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/motion_tokens.dart';
@@ -38,17 +38,18 @@ class _PressableScaleState extends State<PressableScale> {
   @override
   Widget build(BuildContext context) {
     final interactive = widget.onTap != null;
+    final reduced = MediaQuery.disableAnimationsOf(context);
     final content = ConstrainedBox(
       constraints: interactive
           ? const BoxConstraints(minWidth: 44, minHeight: 44)
           : const BoxConstraints(),
       child: AnimatedOpacity(
         opacity: interactive && _pressed ? 0.92 : 1,
-        duration: MotionTokens.short,
+        duration: reduced ? Duration.zero : MotionTokens.instant,
         curve: MotionTokens.curveStandard,
         child: AnimatedScale(
-          scale: interactive && _pressed ? widget.scale : 1,
-          duration: MotionTokens.short,
+          scale: interactive && _pressed && !reduced ? widget.scale : 1,
+          duration: reduced ? Duration.zero : MotionTokens.instant,
           curve: MotionTokens.curveStandard,
           child: Material(
             color: Colors.transparent,

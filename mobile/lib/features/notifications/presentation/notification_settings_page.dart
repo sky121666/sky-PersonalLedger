@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -50,6 +50,7 @@ class _NotificationSettingsFormState
   late bool _webhookEnabled;
   late bool _notifyPaymentDue;
   late bool _notifyBudgetAlert;
+  late bool _notifyInventoryExpiry;
   late bool _notifyLendingDue;
   late bool _notifyAnnualReport;
   late int _advanceDays;
@@ -79,6 +80,7 @@ class _NotificationSettingsFormState
     _webhookEnabled = settings.webhookEnabled;
     _notifyPaymentDue = settings.notifyPaymentDue;
     _notifyBudgetAlert = settings.notifyBudgetAlert;
+    _notifyInventoryExpiry = settings.notifyInventoryExpiry;
     _notifyLendingDue = settings.notifyLendingDue;
     _notifyAnnualReport = settings.notifyAnnualReport;
     _advanceDays = _normalizeAdvanceDays(settings.advanceDays);
@@ -353,6 +355,7 @@ class _NotificationSettingsFormState
     return [
       _notifyPaymentDue,
       _notifyBudgetAlert,
+      _notifyInventoryExpiry,
       _notifyLendingDue,
       _notifyAnnualReport,
     ].where((enabled) => enabled).length;
@@ -384,6 +387,7 @@ class _NotificationSettingsFormState
                 child: _OptionsCard(
                   paymentDue: _notifyPaymentDue,
                   budgetAlert: _notifyBudgetAlert,
+                  inventoryExpiry: _notifyInventoryExpiry,
                   lendingDue: _notifyLendingDue,
                   annualReport: _notifyAnnualReport,
                   advanceDays: _advanceDays,
@@ -392,6 +396,8 @@ class _NotificationSettingsFormState
                       updateSheet(() => _notifyPaymentDue = value),
                   onBudgetAlertChanged: (value) =>
                       updateSheet(() => _notifyBudgetAlert = value),
+                  onInventoryExpiryChanged: (value) =>
+                      updateSheet(() => _notifyInventoryExpiry = value),
                   onLendingDueChanged: (value) =>
                       updateSheet(() => _notifyLendingDue = value),
                   onAnnualReportChanged: (value) =>
@@ -512,9 +518,8 @@ class _NotificationSettingsFormState
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(successMessage)));
     } catch (error) {
       if (!mounted) {
         return;
@@ -555,6 +560,7 @@ class _NotificationSettingsFormState
       webhookSecret: _webhookSecretController.text.trim(),
       notifyPaymentDue: _notifyPaymentDue,
       notifyBudgetAlert: _notifyBudgetAlert,
+      notifyInventoryExpiry: _notifyInventoryExpiry,
       notifyLendingDue: _notifyLendingDue,
       notifyAnnualReport: _notifyAnnualReport,
       advanceDays: _advanceDays,
@@ -610,16 +616,14 @@ class _ChannelSettingsCard extends StatelessWidget {
                   children: [
                     Text(
                       '通道',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '当前通道',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -762,16 +766,14 @@ class _ReminderSummaryCard extends StatelessWidget {
               children: [
                 Text(
                   '提醒规则',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   '$enabledCount 项开启 · 提前 $advanceDays 天',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: colorScheme.onSurfaceVariant,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall
+                      ?.copyWith(color: colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -827,9 +829,8 @@ class _ChannelCard extends StatelessWidget {
           const SizedBox(height: 8),
           Divider(
             height: 1,
-            color: Theme.of(
-              context,
-            ).colorScheme.outlineVariant.withValues(alpha: 0.5),
+            color: Theme.of(context).colorScheme.outlineVariant
+                .withValues(alpha: 0.5),
           ),
           const SizedBox(height: 8),
           ...children,
@@ -866,12 +867,14 @@ class _OptionsCard extends StatelessWidget {
   const _OptionsCard({
     required this.paymentDue,
     required this.budgetAlert,
+    required this.inventoryExpiry,
     required this.lendingDue,
     required this.annualReport,
     required this.advanceDays,
     required this.enabled,
     required this.onPaymentDueChanged,
     required this.onBudgetAlertChanged,
+    required this.onInventoryExpiryChanged,
     required this.onLendingDueChanged,
     required this.onAnnualReportChanged,
     required this.onAdvanceDaysChanged,
@@ -879,12 +882,14 @@ class _OptionsCard extends StatelessWidget {
 
   final bool paymentDue;
   final bool budgetAlert;
+  final bool inventoryExpiry;
   final bool lendingDue;
   final bool annualReport;
   final int advanceDays;
   final bool enabled;
   final ValueChanged<bool> onPaymentDueChanged;
   final ValueChanged<bool> onBudgetAlertChanged;
+  final ValueChanged<bool> onInventoryExpiryChanged;
   final ValueChanged<bool> onLendingDueChanged;
   final ValueChanged<bool> onAnnualReportChanged;
   final ValueChanged<int> onAdvanceDaysChanged;
@@ -920,6 +925,15 @@ class _OptionsCard extends StatelessWidget {
           ),
           _OptionDivider(),
           _NotificationOptionRow(
+            icon: Icons.inventory_2_outlined,
+            color: financeColors.expense,
+            title: '物品到期提醒',
+            value: inventoryExpiry,
+            switchKey: const ValueKey('notification-inventory-expiry'),
+            onChanged: enabled ? onInventoryExpiryChanged : null,
+          ),
+          _OptionDivider(),
+          _NotificationOptionRow(
             icon: Icons.handshake_outlined,
             color: financeColors.asset,
             title: '借款到期提醒',
@@ -952,9 +966,8 @@ class _OptionDivider extends StatelessWidget {
     return Divider(
       height: 1,
       indent: 18,
-      color: Theme.of(
-        context,
-      ).colorScheme.outlineVariant.withValues(alpha: 0.5),
+      color: Theme.of(context).colorScheme.outlineVariant
+          .withValues(alpha: 0.5),
     );
   }
 }
@@ -977,9 +990,8 @@ class _NotificationPanelHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
         Icon(icon, size: 18, color: color),
@@ -1016,16 +1028,14 @@ class _NotificationSwitchRow extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 2),
               Text(
                 value ? '当前已开启' : '当前未开启',
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                ),
+                style: Theme.of(context).textTheme.bodySmall
+                    ?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             ],
           ),
@@ -1071,9 +1081,8 @@ class _NotificationOptionRow extends StatelessWidget {
           Expanded(
             child: Text(
               title,
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
           const SizedBox(width: 8),
@@ -1113,9 +1122,8 @@ class _NotificationAdvanceRow extends StatelessWidget {
           Expanded(
             child: Text(
               '提前 $advanceDays 天提醒',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
           const SizedBox(width: 8),

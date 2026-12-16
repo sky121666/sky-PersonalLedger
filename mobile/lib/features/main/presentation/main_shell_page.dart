@@ -1,10 +1,39 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme/motion_tokens.dart';
+import '../../transactions/presentation/offline_sync_bar.dart';
 import '../../transactions/presentation/quick_transaction_sheet.dart';
+import '../navigation_preferences.dart';
 
-class MainShellPage extends StatelessWidget {
+part 'main_bottom_navigation.dart';
+part 'navigation_editor.dart';
+
+/// Lets the function page host navigation settings and any displaced tabs
+/// without reserving a second toolbar above the dock.
+class ShellNavigation extends InheritedWidget {
+  const ShellNavigation({
+    required this.slots,
+    required this.customize,
+    required this.openTab,
+    required super.child,
+    super.key,
+  });
+
+  final List<ShellDestination> slots;
+  final VoidCallback customize;
+  final ValueChanged<int> openTab;
+
+  static ShellNavigation? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<ShellNavigation>();
+
+  @override
+  bool updateShouldNotify(ShellNavigation oldWidget) =>
+      oldWidget.slots != slots || oldWidget.customize != customize;
+}
+
+class MainShellPage extends ConsumerStatefulWidget {
   const MainShellPage({
     required this.navigationShell,
     this.quickTransactionBuilder,
@@ -14,33 +43,169 @@ class MainShellPage extends StatelessWidget {
   final StatefulNavigationShell navigationShell;
   final WidgetBuilder? quickTransactionBuilder;
 
+  @override
+  ConsumerState<MainShellPage> createState() => _MainShellPageState();
+}
+
+class _MainShellPageState extends ConsumerState<MainShellPage> {
+  StatefulNavigationShell get navigationShell => widget.navigationShell;
+  bool _presenting = false;
+  // The four navigators keep independent scroll positions. Do not take over
+  // the controllers used for pagination and restoration inside each branch.
+  final _scrollers = <int, WeakReference<ScrollableState>>{};
+
+  bool _rememberScroll(ScrollUpdateNotification event) {
+    final source = event.context;
+    if (source != null &&
+        event.depth == 0 &&
+        event.metrics.axis == Axis.vertical &&
+        TickerMode.getValuesNotifier(source).value.enabled) {
+      final scrollable = Scrollable.maybeOf(source);
+      if (scrollable != null &&
+          _scrollers[navigationShell.currentIndex]?.target != scrollable) {
+        _scrollers[navigationShell.currentIndex] = WeakReference(scrollable);
+      }
+    }
+    return false;
+  }
+
+  Future<void> _present(Future<void> Function() open) async {
+    if (_presenting) return;
+    _presenting = true;
+    try {
+      await open();
+    } finally {
+      _presenting = false;
+    }
+  }
+
   /// 构建移动端主框架，包含底部导航和快速记账按钮。
   @override
   Widget build(BuildContext context) {
+    final key = ref.watch(navigationKeyProvider);
+    final preferences = key == null
+        ? null
+        : ref.watch(navigationPreferencesProvider(key)).value;
+    final slots = preferences?.slots ?? ShellDestination.defaults;
+    final destinations = [
+      ShellDestination.home,
+      ...slots,
+      ShellDestination.profile,
+    ];
+    final index = destinations.indexWhere(
+      (d) => d.branch == navigationShell.currentIndex,
+    );
+    final selected = index < 0 ? destinations.length - 1 : index;
+    void select(int position) {
+      final destination = destinations[position];
+      if (destination.branch != null) {
+        _selectTab(destination.branch!);
+      } else {
+        _present(() {
+          FocusManager.instance.primaryFocus?.unfocus();
+          return context.push<void>(destination.path!);
+        });
+      }
+    }
+
     final isWideLayout = _shouldUseNavigationRail(MediaQuery.sizeOf(context));
-    final content = _BranchContentTransition(navigationShell: navigationShell);
+    final tabs = PopScope(
+      canPop: index >= 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && index < 0) _selectTab(ShellDestination.profile.branch!);
+      },
+      child: ShellNavigation(
+        slots: slots,
+        customize: () => _present(() => _editNavigation(key, preferences)),
+        openTab: _selectTab,
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: _rememberScroll,
+          child: _BranchContentTransition(
+            navigationShell: navigationShell,
+            position: selected,
+          ),
+        ),
+      ),
+    );
+    final content = Column(
+      children: [
+        const OfflineSyncBar(),
+        Expanded(child: tabs),
+      ],
+    );
     return Scaffold(
+      // Each branch has its own Scaffold and already accounts for the IME.
+      resizeToAvoidBottomInset: false,
+      extendBody: !isWideLayout,
       body: isWideLayout
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _PremiumNavigationRail(
-                  selectedIndex: navigationShell.currentIndex,
-                  onDestinationSelected: _selectTab,
-                  onQuickTransaction: () => _openQuickTransaction(context),
+                  destinations: destinations,
+                  selectedIndex: selected,
+                  onDestinationSelected: select,
+                  onQuickTransaction: _openQuickTransaction,
                 ),
                 Expanded(child: SizedBox.expand(child: content)),
               ],
             )
           : content,
-      bottomNavigationBar: isWideLayout
+      bottomNavigationBar:
+          isWideLayout ||
+              (MediaQuery.viewInsetsOf(context).bottom > 0 &&
+                  ModalRoute.isCurrentOf(context) == true)
           ? null
           : _PremiumBottomNavigation(
-              selectedIndex: navigationShell.currentIndex,
-              onDestinationSelected: _selectTab,
-              onQuickTransaction: () => _openQuickTransaction(context),
+              destinations: destinations,
+              selectedIndex: selected,
+              onDestinationSelected: select,
+              onQuickTransaction: _openQuickTransaction,
             ),
     );
+  }
+
+  Future<void> _editNavigation(
+    String? key,
+    NavigationPreferences? preferences,
+  ) async {
+    if (key == null || preferences == null || preferences.readOnly) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            preferences?.readOnly == true
+                ? '导航由新版保存，请升级后编辑'
+                : '暂时无法读取当前账号的导航，请稍后重试',
+          ),
+        ),
+      );
+      if (key != null && preferences == null) {
+        ref.invalidate(navigationPreferencesProvider(key));
+      }
+      return;
+    }
+    final result = await showModalBottomSheet<List<ShellDestination>>(
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: false,
+      constraints: const BoxConstraints(maxWidth: 530),
+      sheetAnimationStyle: MediaQuery.disableAnimationsOf(context)
+          ? AnimationStyle.noAnimation
+          : null,
+      builder: (_) => NavigationEditor(initial: preferences.slots),
+    );
+    if (result == null || !mounted || ref.read(navigationKeyProvider) != key) {
+      return;
+    }
+    final saved = await NavigationPreferences.save(key, result);
+    if (!mounted || ref.read(navigationKeyProvider) != key) return;
+    ref.invalidate(navigationPreferencesProvider(key));
+    if (!saved) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('导航保存失败，请重试')));
+    }
   }
 
   static bool _shouldUseNavigationRail(Size size) {
@@ -49,20 +214,48 @@ class MainShellPage extends StatelessWidget {
 
   /// 切换底部导航标签页。
   void _selectTab(int index) {
-    navigationShell.goBranch(
-      index,
-      initialLocation: index == navigationShell.currentIndex,
-    );
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (index == navigationShell.currentIndex) {
+      final list = _scrollers[index]?.target;
+      if (list == null || !list.mounted) return;
+      final position = list.position;
+      if (!position.hasContentDimensions ||
+          position.pixels <= position.minScrollExtent) {
+        return;
+      }
+      if (MediaQuery.disableAnimationsOf(context)) {
+        position.jumpTo(position.minScrollExtent);
+      } else {
+        position.animateTo(
+          position.minScrollExtent,
+          duration: MotionTokens.medium,
+          curve: MotionTokens.curveStandard,
+        );
+      }
+      return;
+    }
+    navigationShell.goBranch(index);
   }
 
-  void _openQuickTransaction(BuildContext context) {
-    showQuickTransactionSheet(context, builder: quickTransactionBuilder);
+  void _openQuickTransaction() {
+    _present(() {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return showQuickTransactionSheet(
+        context,
+        builder: widget.quickTransactionBuilder,
+      );
+    });
   }
 }
 
 /// Keeps the IndexedStack alive while giving branch changes a small, directional cue.
 class _BranchContentTransition extends StatefulWidget {
-  const _BranchContentTransition({required this.navigationShell});
+  const _BranchContentTransition({
+    required this.navigationShell,
+    required this.position,
+  });
+
+  final int position;
 
   final StatefulNavigationShell navigationShell;
 
@@ -92,7 +285,7 @@ class _BranchContentTransitionState extends State<_BranchContentTransition>
     final previous = oldWidget.navigationShell.currentIndex;
     final next = widget.navigationShell.currentIndex;
     if (previous == next) return;
-    _direction = next >= previous ? 1 : -1;
+    _direction = widget.position >= oldWidget.position ? 1 : -1;
     if (MediaQuery.maybeOf(context)?.disableAnimations ?? false) {
       _controller.value = 1;
     } else {
@@ -129,280 +322,15 @@ class _BranchContentTransitionState extends State<_BranchContentTransition>
   }
 }
 
-class _PremiumBottomNavigation extends StatelessWidget {
-  const _PremiumBottomNavigation({
-    required this.selectedIndex,
-    required this.onDestinationSelected,
-    required this.onQuickTransaction,
-  });
-
-  final int selectedIndex;
-  final ValueChanged<int> onDestinationSelected;
-  final VoidCallback onQuickTransaction;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final bottomInset = MediaQuery.viewPaddingOf(context).bottom;
-    final scaledLabelHeight = MediaQuery.textScalerOf(context).scale(12);
-    final dynamicTypeExtra = scaledLabelHeight > 12
-        ? (scaledLabelHeight - 12) * 1.25
-        : 0.0;
-    final destinations = [
-      _ShellDestination(
-        icon: Icons.home_outlined,
-        selectedIcon: Icons.home_rounded,
-        label: '首页',
-        keyValue: 'home',
-      ),
-      _ShellDestination(
-        icon: Icons.receipt_long_outlined,
-        selectedIcon: Icons.receipt_long_rounded,
-        label: '明细',
-        keyValue: 'transactions',
-      ),
-      _ShellDestination(
-        icon: Icons.bar_chart_outlined,
-        selectedIcon: Icons.bar_chart_rounded,
-        label: '统计',
-        keyValue: 'statistics',
-      ),
-      _ShellDestination(
-        icon: Icons.grid_view_outlined,
-        selectedIcon: Icons.grid_view_rounded,
-        label: '功能',
-        keyValue: 'profile',
-      ),
-    ];
-    return SizedBox(
-      height: 72 + dynamicTypeExtra + bottomInset,
-      child: SafeArea(
-        top: false,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: colorScheme.surface,
-            border: Border(
-              top: BorderSide(
-                color: colorScheme.outlineVariant.withValues(alpha: 0.68),
-                width: 0.6,
-              ),
-            ),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 5, 6, 4),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final slotWidth = constraints.maxWidth / 5;
-                final selectedSlot = switch (selectedIndex) {
-                  0 => 0,
-                  1 => 1,
-                  2 => 3,
-                  3 => 4,
-                  _ => 0,
-                };
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    AnimatedPositioned(
-                      key: const ValueKey('main-shell-selection-indicator'),
-                      duration: MediaQuery.of(context).disableAnimations
-                          ? Duration.zero
-                          : MotionTokens.short,
-                      curve: MotionTokens.curveEmphasized,
-                      top: 3,
-                      left: selectedSlot * slotWidth + (slotWidth - 56) / 2,
-                      child: IgnorePointer(
-                        child: Container(
-                          width: 56,
-                          height: 34,
-                          decoration: BoxDecoration(
-                            color: colorScheme.primary.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(17),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Row(
-                      children: [
-                        for (final entry in destinations.take(2).indexed)
-                          Expanded(
-                            child: _PremiumBottomNavigationItem(
-                              destination: entry.$2,
-                              selected: selectedIndex == entry.$1,
-                              onTap: () => onDestinationSelected(entry.$1),
-                            ),
-                          ),
-                        Expanded(
-                          child: _QuickTransactionNavigationItem(
-                            onTap: onQuickTransaction,
-                          ),
-                        ),
-                        for (final entry in destinations.skip(2).indexed)
-                          Expanded(
-                            child: _PremiumBottomNavigationItem(
-                              destination: entry.$2,
-                              selected: selectedIndex == entry.$1 + 2,
-                              onTap: () => onDestinationSelected(entry.$1 + 2),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _PremiumBottomNavigationItem extends StatelessWidget {
-  const _PremiumBottomNavigationItem({
-    required this.destination,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final _ShellDestination destination;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final foreground = selected
-        ? colorScheme.primary
-        : colorScheme.onSurfaceVariant;
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: destination.label,
-      onTap: onTap,
-      child: ExcludeSemantics(
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            key: ValueKey('main-shell-tab-${destination.keyValue}'),
-            borderRadius: BorderRadius.circular(10),
-            onTap: onTap,
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 48),
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    selected ? destination.selectedIcon : destination.icon,
-                    color: foreground,
-                    size: 21,
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    destination.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: foreground,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ) ??
-                        TextStyle(
-                          color: foreground,
-                          fontWeight: selected
-                              ? FontWeight.w600
-                              : FontWeight.w400,
-                        ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _QuickTransactionNavigationItem extends StatelessWidget {
-  const _QuickTransactionNavigationItem({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Semantics(
-      button: true,
-      label: '记一笔',
-      onTap: onTap,
-      child: ExcludeSemantics(
-        child: InkWell(
-          key: const ValueKey('main-shell-quick-transaction'),
-          borderRadius: BorderRadius.circular(12),
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 58),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: colorScheme.primary,
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    Icons.add_rounded,
-                    color: colorScheme.onPrimary,
-                    size: 27,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '记一笔',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colorScheme.primary,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ShellDestination {
-  const _ShellDestination({
-    required this.icon,
-    required this.selectedIcon,
-    required this.label,
-    required this.keyValue,
-  });
-
-  final IconData icon;
-  final IconData selectedIcon;
-  final String label;
-  final String keyValue;
-}
-
 class _PremiumNavigationRail extends StatelessWidget {
   const _PremiumNavigationRail({
+    required this.destinations,
     required this.selectedIndex,
     required this.onDestinationSelected,
     required this.onQuickTransaction,
   });
 
+  final List<ShellDestination> destinations;
   final int selectedIndex;
   final ValueChanged<int> onDestinationSelected;
   final VoidCallback onQuickTransaction;
@@ -425,6 +353,7 @@ class _PremiumNavigationRail extends StatelessWidget {
         child: NavigationRail(
           key: const ValueKey('main-shell-navigation-rail'),
           minWidth: 92,
+          scrollable: true,
           backgroundColor: Colors.transparent,
           selectedIndex: selectedIndex,
           indicatorColor: colorScheme.surfaceContainerHigh,
@@ -457,32 +386,16 @@ class _PremiumNavigationRail extends StatelessWidget {
             ),
           ),
           destinations: [
-            NavigationRailDestination(
-              icon: const Icon(Icons.home_outlined),
-              selectedIcon: const Icon(Icons.home_rounded),
-              label: const Text('首页', key: ValueKey('main-shell-rail-home')),
-            ),
-            NavigationRailDestination(
-              icon: const Icon(Icons.receipt_long_outlined),
-              selectedIcon: const Icon(Icons.receipt_long_rounded),
-              label: const Text(
-                '明细',
-                key: ValueKey('main-shell-rail-transactions'),
+            for (final entry in destinations)
+              NavigationRailDestination(
+                icon: Icon(entry.icon),
+                selectedIcon: Icon(entry.selectedIcon),
+                label: Text(
+                  entry.label,
+                  semanticsLabel: entry.title,
+                  key: ValueKey('main-shell-rail-${entry.id}'),
+                ),
               ),
-            ),
-            NavigationRailDestination(
-              icon: const Icon(Icons.bar_chart_outlined),
-              selectedIcon: const Icon(Icons.bar_chart_rounded),
-              label: const Text(
-                '统计',
-                key: ValueKey('main-shell-rail-statistics'),
-              ),
-            ),
-            NavigationRailDestination(
-              icon: const Icon(Icons.grid_view_outlined),
-              selectedIcon: const Icon(Icons.grid_view_rounded),
-              label: const Text('功能', key: ValueKey('main-shell-rail-profile')),
-            ),
           ],
         ),
       ),

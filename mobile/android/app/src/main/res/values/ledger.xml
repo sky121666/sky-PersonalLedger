@@ -1,0 +1,8 @@
+<resources>
+    <string name="ledger_widget">个人记账快捷入口</string>
+    <string name="ledger_transaction">记一笔</string>
+    <string name="ledger_smart">智能快记</string>
+    <string name="ledger_verify">验证身份以使用个人记账</string>
+    <color name="ledger_surface">#EFF6FF</color>
+    <color name="ledger_text">#153860</color>
+</resources>

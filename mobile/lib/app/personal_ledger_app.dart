@@ -1,9 +1,12 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../features/security/presentation/device_protection.dart';
 import 'router/app_router.dart';
+import 'shortcuts/ledger_shortcuts.dart';
 import 'theme/app_theme.dart';
 import 'theme/theme_mode_controller.dart';
+import 'widgets/secure_storage_upgrade_banner.dart';
 
 class PersonalLedgerApp extends ConsumerWidget {
   const PersonalLedgerApp({super.key});
@@ -15,8 +18,16 @@ class PersonalLedgerApp extends ConsumerWidget {
     return MaterialApp.router(
       title: '个人记账',
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.lightTheme(themeSettings.palette),
-      darkTheme: AppTheme.darkTheme(themeSettings.palette),
+      theme: AppTheme.lightTheme(
+        themeSettings.palette,
+        themeSettings.appearance,
+        themeSettings.custom,
+      ),
+      darkTheme: AppTheme.darkTheme(
+        themeSettings.palette,
+        themeSettings.appearance,
+        themeSettings.custom,
+      ),
       themeAnimationDuration: AppTheme.themeAnimationDuration,
       themeAnimationCurve: AppTheme.themeAnimationCurve,
       themeMode: switch (themeSettings.mode) {
@@ -25,6 +36,11 @@ class PersonalLedgerApp extends ConsumerWidget {
         AppThemeMode.dark => ThemeMode.dark,
       },
       routerConfig: ref.watch(appRouterProvider),
+      builder: (context, child) => DeviceProtectionGate(
+        child: LedgerShortcuts(
+          child: SecureStorageUpgradeBanner(child: child!),
+        ),
+      ),
     );
   }
 }

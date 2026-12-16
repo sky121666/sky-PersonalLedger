@@ -8,6 +8,9 @@ class AppRoutePaths {
   static const String statistics = '/statistics';
   static const String profile = '/profile';
   static const String accounts = '/accounts';
+  static const String inventory = '/inventory';
+  static const String debt = '/debt';
+  static const String netWorth = '/net-worth';
   static const String accountLogs = '/account-logs';
   static const String profileSettings = '/profile-settings';
   static const String apiTokens = '/api-tokens';

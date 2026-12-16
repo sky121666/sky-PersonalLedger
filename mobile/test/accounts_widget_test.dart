@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -9,9 +9,104 @@ import 'package:personal_ledger/features/accounts/application/account_controller
 import 'package:personal_ledger/features/accounts/data/account.dart';
 import 'package:personal_ledger/features/accounts/data/account_repository.dart';
 import 'package:personal_ledger/features/accounts/presentation/accounts_page.dart';
+import 'package:personal_ledger/features/debt/data/debt_repository.dart';
 
 void main() {
   group('AccountsPage', () {
+    testWidgets('信用卡超额无需展开，溢缴款与贷款本金不触发超额', (tester) async {
+      final repository = _FakeAccountRepository();
+      repository.accounts = [
+        for (final balance in [105.01, -105.0])
+          Account(
+            id: 'credit-$balance',
+            name: '信用卡 $balance',
+            type: 'credit',
+            icon: 'credit',
+            color: '#007aff',
+            initialBalance: 0,
+            currentBalance: balance,
+            creditLimit: 100,
+            isArchived: false,
+            sortOrder: 0,
+          ),
+        ...repository.accounts,
+      ];
+      await _pumpPage(tester, repository);
+      expect(find.text('欠款超出信用额度 ¥5.01'), findsOneWidget);
+      expect(find.text('溢缴款 ¥105.00'), findsOneWidget);
+      expect(find.textContaining('欠款超出信用额度'), findsOneWidget);
+      expect(find.text('总负债高于总资产'), findsOneWidget);
+    });
+    for (final appearance in AppThemeAppearance.values) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        testWidgets('$appearance $mode 窄屏大字完整展示余额并可展开还款信息', (tester) async {
+          await _pumpPage(
+            tester,
+            _FakeAccountRepository(),
+            appearance: appearance,
+            mode: mode,
+            narrow: true,
+          );
+          expect(find.text('当前账户净值'), findsNothing);
+          expect(find.text('仅汇总账户资产与负债'), findsOneWidget);
+          final balance = find.byKey(
+            const ValueKey('account-balance-mortgage'),
+          );
+          await tester.ensureVisible(balance);
+          await tester.pumpAndSettle();
+          expect(tester.widget<Text>(balance).data, '¥480,000.00');
+          expect(
+            tester.getTopLeft(balance).dy,
+            greaterThanOrEqualTo(tester.getBottomLeft(find.text('住房贷款')).dy),
+          );
+          await tester.tap(
+            find.byKey(const ValueKey('account-toggle-details-mortgage')),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('还款日 20 日'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('account-action-edit-mortgage')),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+    testWidgets('仅新建受支持的负债账户时开启多分期，初始欠款和重试命令保持一致', (tester) async {
+      final repo = _FakeAccountRepository()..accounts = [];
+      await _pumpPage(tester, repo, managed: true);
+      await tester.tap(find.byKey(const ValueKey('account-add')));
+      await tester.pumpAndSettle();
+      final mode = find.byKey(const ValueKey('account-managed-debt'));
+      expect(mode, findsNothing);
+      await tester.enterText(find.byKey(const ValueKey('account-name')), '分期卡');
+      await tester.tap(find.byKey(const ValueKey('account-type')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('信用卡').last);
+      await tester.pumpAndSettle();
+      expect(mode, findsOneWidget);
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      final balance = find.byKey(const ValueKey('account-initial-balance'));
+      final save = find.byKey(const ValueKey('account-save'));
+      await tester.enterText(balance, '-12.30');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(repo.createCalls, isEmpty);
+      expect(find.textContaining('须为非负金额'), findsOneWidget);
+      await tester.enterText(balance, '200.35');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final command = repo.createCalls.single;
+      expect(command.idempotencyKey, isNotEmpty);
+      expect(command.toJson()['debt_tracking_mode'], 'managed');
+      expect(command.toJson()['initial_balance'], 200.35);
+      expect(
+        command.withIdempotencyKey(command.idempotencyKey!).toJson(),
+        command.toJson(),
+      );
+    });
+
     test('解析后端账户负债字段', () {
       final account = Account.fromJson({
         'id': 'mortgage',
@@ -199,6 +294,7 @@ void main() {
       expect(repository.createCalls, hasLength(1));
       final payload = repository.createCalls.single.toJson();
       expect(payload['type'], 'mortgage');
+      expect(payload, isNot(contains('debt_tracking_mode')));
       expect(payload['initial_balance'], 500000);
       expect(payload['payment_day'], 20);
       expect(payload['billing_day'], 1);
@@ -308,9 +404,15 @@ void main() {
 
 Future<void> _pumpPage(
   WidgetTester tester,
-  _FakeAccountRepository repository,
-) async {
-  tester.view.physicalSize = const Size(1200, 1800);
+  _FakeAccountRepository repository, {
+  bool managed = false,
+  bool narrow = false,
+  AppThemeAppearance appearance = AppThemeAppearance.classic,
+  ThemeMode mode = ThemeMode.light,
+}) async {
+  tester.view.physicalSize = narrow
+      ? const Size(320, 740)
+      : const Size(1200, 1800);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -319,11 +421,23 @@ Future<void> _pumpPage(
     ProviderScope(
       overrides: [
         accountRepositoryProvider.overrideWithValue(repository),
+        managedDebtCreationProvider.overrideWith((ref) async => managed),
         themeControllerProvider.overrideWith(
-          (ref) => _FixedThemeController(AppThemePalette.teal),
+          () => _FixedThemeController(AppThemePalette.teal, appearance),
         ),
       ],
-      child: const MaterialApp(home: AccountsPage()),
+      child: MaterialApp(
+        theme: AppTheme.lightTheme(AppThemePalette.teal, appearance),
+        darkTheme: AppTheme.darkTheme(AppThemePalette.teal, appearance),
+        themeMode: mode,
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(narrow ? 1.6 : 1)),
+            child: const AccountsPage(),
+          ),
+        ),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -338,9 +452,12 @@ Future<void> _openAccountActionMenu(
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.palette, this.appearance);
+  final AppThemePalette palette;
+  final AppThemeAppearance appearance;
+  @override
+  AppThemeSettings build() =>
+      AppThemeSettings(palette: palette, appearance: appearance);
 
   @override
   Future<void> load() async {}

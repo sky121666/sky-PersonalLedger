@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/auth_flow_shell.dart';
 import '../application/auth_controller.dart';
+import '../../family/presentation/report_pass_sheet.dart';
+import '../../transactions/presentation/offline_capture_page.dart';
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -49,12 +51,20 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       primaryLabel: '登录',
       serverUrl: authState.serverUrl,
       accentColor: AppTheme.financeColors(context).asset,
-      footer: TextButton.icon(
-        onPressed: isLoading
-            ? null
-            : ref.read(authControllerProvider.notifier).changeServer,
-        icon: const Icon(Icons.swap_horiz),
-        label: const Text('更换账本'),
+      footer: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          const OfflineCaptureButton(),
+          const ReportPassButton(),
+          TextButton.icon(
+            onPressed: isLoading
+                ? null
+                : ref.read(authControllerProvider.notifier).changeServer,
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('更换账本'),
+          ),
+        ],
       ),
       children: [
         TextField(

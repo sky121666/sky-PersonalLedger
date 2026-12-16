@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -6,6 +6,7 @@ import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
+import '../../transactions/presentation/transaction_drilldown.dart';
 import '../data/tag_repository.dart';
 
 const _tagColors = [
@@ -122,14 +123,12 @@ class _TagPageState extends ConsumerState<TagPage> {
         return;
       }
       setState(() => _tags = tags);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('标签已保存')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('标签已保存')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('标签保存失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('标签保存失败')));
       }
       rethrow;
     } finally {
@@ -141,9 +140,8 @@ class _TagPageState extends ConsumerState<TagPage> {
 
   Future<void> _deleteTag(TagItem tag) async {
     if (tag.isSystem) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('默认标签不能删除')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('默认标签不能删除')));
       return;
     }
     final confirmed = await showAppConfirmDialog(
@@ -166,14 +164,12 @@ class _TagPageState extends ConsumerState<TagPage> {
         return;
       }
       setState(() => _tags = tags);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('标签已删除')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('标签已删除')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('标签删除失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('标签删除失败')));
       }
     } finally {
       if (mounted) {
@@ -261,9 +257,8 @@ class _TagEmptyState extends StatelessWidget {
               children: [
                 Text(
                   '还没有标签',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -353,16 +348,7 @@ class _TagCardState extends State<_TagCard> {
                               ?.copyWith(fontWeight: FontWeight.w900),
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          '$sourceLabel · 使用 ${tag.usedCount} 次',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w600,
-                              ),
-                        ),
+                        _TagUsageLine(tag: tag, sourceLabel: sourceLabel),
                       ],
                     ),
                   ),
@@ -400,6 +386,72 @@ class _TagCardState extends State<_TagCard> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 标签使用次数是进入明细的短入口，编辑和删除操作仍保持独立。
+class _TagUsageLine extends StatelessWidget {
+  const _TagUsageLine({required this.tag, required this.sourceLabel});
+
+  final TagItem tag;
+  final String sourceLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    );
+    final label = '$sourceLabel · 使用 ${tag.usedCount} 次';
+    final name = tag.name;
+    if (name.trim().isEmpty) {
+      return Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      );
+    }
+    void openDrilldown() {
+      openTransactionDrilldown(
+        context,
+        source: 'tags',
+        tagName: name,
+        label: name,
+      );
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      label: '查看标签 $name 的明细',
+      onTap: openDrilldown,
+      child: ExcludeSemantics(
+        child: InkWell(
+          key: ValueKey('tag-drilldown-${tag.id}'),
+          onTap: openDrilldown,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
+                  ),
+                ),
+                const SizedBox(width: 2),
+                Icon(Icons.chevron_right, size: 14, color: colorScheme.primary),
+              ],
+            ),
           ),
         ),
       ),
@@ -488,16 +540,14 @@ class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
             children: [
               Text(
                 isEditing ? '编辑标签' : '新增标签',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 16),
               Text(
                 '基础信息',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
               TextFormField(
@@ -519,9 +569,8 @@ class _TagFormSheetState extends ConsumerState<_TagFormSheet> {
                 leading: const Icon(Icons.palette_outlined),
                 title: Text(
                   '外观',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 children: [
                   TextFormField(

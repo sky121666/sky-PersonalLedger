@@ -1,9 +1,10 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../theme/app_theme.dart';
 import 'animated_money_text.dart';
+import 'ledger_icon.dart' show ledgerCategoryFallbackIcon;
 import 'premium_surface.dart';
 
 class FinanceHeroCard extends StatelessWidget {
@@ -179,9 +180,11 @@ class IconBadge extends StatelessWidget {
     required this.color,
     this.size = 42,
     this.iconSize = 22,
+    this.tinted = false,
     super.key,
   });
 
+  final bool tinted;
   final IconData icon;
   final Color color;
   final double size;
@@ -190,7 +193,11 @@ class IconBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final fill = colorScheme.surfaceContainerHigh;
+    final fill = tinted
+        ? color.withValues(
+            alpha: colorScheme.brightness == Brightness.dark ? 0.17 : 0.10,
+          )
+        : colorScheme.surfaceContainerHigh;
     return Container(
       width: size,
       height: size,
@@ -276,15 +283,41 @@ class RoundedBarChartItem {
   final Color secondaryColor;
 }
 
+enum CashFlowSeries {
+  both('收支趋势'),
+  expense('支出趋势'),
+  income('收入趋势');
+
+  const CashFlowSeries(this.label);
+  final String label;
+  bool get showIncome => this != expense;
+  bool get showExpense => this != income;
+}
+
 class CashFlowLineChart extends StatelessWidget {
   const CashFlowLineChart({
     required this.items,
+    this.onDayTap,
+    this.selectedIndex,
+    this.series = CashFlowSeries.both,
     this.height = 188,
     this.semanticLabel,
     super.key,
   });
 
   final List<CashFlowLineChartItem> items;
+  final ValueChanged<int>? onDayTap;
+  final int? selectedIndex;
+  final CashFlowSeries series;
+  bool _active(CashFlowLineChartItem item) =>
+      series.showExpense && item.expense > 0 ||
+      series.showIncome && item.income > 0;
+
+  String _description(CashFlowLineChartItem item) => [
+    item.label,
+    if (series.showIncome) '收入 ${item.income.toStringAsFixed(2)}',
+    if (series.showExpense) '支出 ${item.expense.toStringAsFixed(2)}',
+  ].join('，');
   final double height;
   final String? semanticLabel;
 
@@ -299,29 +332,93 @@ class CashFlowLineChart extends StatelessWidget {
       container: true,
       label:
           semanticLabel ??
-          '收支趋势，${items.map((item) => '${item.label}收入${item.income.toStringAsFixed(0)}支出${item.expense.toStringAsFixed(0)}').join('；')}',
+          (onDayTap == null
+              ? '收支趋势，${items.map((item) => '${item.label}收入${item.income.toStringAsFixed(2)}支出${item.expense.toStringAsFixed(2)}').join('；')}'
+              : '收支趋势，按日期查看明细'),
       child: SizedBox(
         height: height,
         width: double.infinity,
         child: CustomPaint(
           painter: _CashFlowLineChartPainter(
             items: items,
+            selectedIndex: selectedIndex,
+            series: series,
             incomeColor: financeColors.income,
             expenseColor: financeColors.expense,
-            gridColor: colorScheme.outlineVariant.withValues(alpha: 0.58),
-            labelColor: colorScheme.onSurfaceVariant,
+            gridColor: financeColors.chartGrid,
+            labelColor: financeColors.chartAxis,
             labelStyle: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: colorScheme.onSurfaceVariant,
+              color: financeColors.chartAxis,
               fontSize: 10,
               fontWeight: FontWeight.w400,
             ),
             surfaceColor: colorScheme.surface,
           ),
+          child: onDayTap == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(
+                    left: _chartLeft,
+                    right: _chartRight,
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, box) {
+                      return GestureDetector(
+                        excludeFromSemantics: true,
+                        behavior: HitTestBehavior.opaque,
+                        onHorizontalDragUpdate:
+                            selectedIndex == null || box.maxWidth <= 0
+                            ? null
+                            : (details) {
+                                final i =
+                                    (details.localPosition.dx.clamp(
+                                              0.0,
+                                              box.maxWidth,
+                                            ) /
+                                            box.maxWidth *
+                                            (items.length - 1))
+                                        .round();
+                                if (i != selectedIndex && _active(items[i])) {
+                                  onDayTap!(i);
+                                }
+                              },
+                        child: Row(
+                          textDirection: TextDirection.ltr,
+                          children: [
+                            for (final (i, item) in items.indexed)
+                              Expanded(
+                                // The first and last points sit at the plot edges.
+                                flex: i == 0 || i == items.length - 1 ? 1 : 2,
+                                child: !_active(item)
+                                    ? const SizedBox.shrink()
+                                    : Semantics(
+                                        button: true,
+                                        selected: selectedIndex == null
+                                            ? null
+                                            : selectedIndex == i,
+                                        label: _description(item),
+                                        child: GestureDetector(
+                                          key: ValueKey('cashflow-day-$i'),
+                                          behavior: HitTestBehavior.opaque,
+                                          onTap: () => onDayTap!(i),
+                                          child: const SizedBox.expand(),
+                                        ),
+                                      ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
         ),
       ),
     );
   }
 }
+
+const _chartLeft = 38.0;
+const _chartRight = 8.0;
 
 class CashFlowLineChartItem {
   const CashFlowLineChartItem({
@@ -335,8 +432,10 @@ class CashFlowLineChartItem {
   final double expense;
 }
 
+/// 分类排行在小屏或放大字号时将金额移到第二行。
 class CategoryRankTile extends StatelessWidget {
   const CategoryRankTile({
+    super.key,
     required this.name,
     required this.icon,
     required this.amount,
@@ -344,7 +443,6 @@ class CategoryRankTile extends StatelessWidget {
     required this.count,
     required this.color,
     this.rank,
-    super.key,
   });
 
   final String name;
@@ -357,75 +455,116 @@ class CategoryRankTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = (percentage / 100).clamp(0.0, 1.0);
     final colorScheme = Theme.of(context).colorScheme;
-    final effectiveColor = colorScheme.primary;
-    final displayName = name.isEmpty ? '未分类' : name;
+    final displayName = name.trim().isEmpty ? '未分类' : name.trim();
+    final percentLabel = _formatCategoryPercent(percentage);
+    final progress = _categoryProgress(percentage);
+    final amountText = FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Text(
+        amount,
+        maxLines: 1,
+        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
     return Semantics(
       label:
-          '${rank == null ? '' : '第$rank名，'}$displayName，$amount，${percentage.toStringAsFixed(1)}%，$count 笔',
+          '${rank == null ? '' : '第$rank名，'}$displayName，$amount，$percentLabel，$count 笔',
       child: ExcludeSemantics(
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: Column(
-            children: [
-              Row(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+              final stacked = constraints.maxWidth < 280 || textScale > 1.3;
+              final details = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (rank != null) ...[
-                    _RankBadge(rank: rank!, color: effectiveColor),
-                    const SizedBox(width: 8),
-                  ],
-                  IconBadge(
-                    icon: _categoryIconData(icon),
-                    color: effectiveColor,
-                    size: 34,
-                    iconSize: 18,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          displayName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.titleSmall
-                              ?.copyWith(fontWeight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '$count 笔 · ${percentage.toStringAsFixed(1)}%',
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: colorScheme.onSurfaceVariant,
-                                fontWeight: FontWeight.w400,
-                              ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
                   Text(
-                    amount,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+                    displayName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$count 笔 · $percentLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 8),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 4,
-                  color: effectiveColor,
-                  backgroundColor: colorScheme.surfaceContainerHighest,
+              );
+              final leading = <Widget>[
+                if (rank != null) ...[
+                  _RankBadge(rank: rank!),
+                  const SizedBox(width: 7),
+                ],
+                IconBadge(
+                  icon: ledgerCategoryFallbackIcon(icon, categoryName: name),
+                  color: color,
+                  size: 34,
+                  iconSize: 18,
                 ),
-              ),
-            ],
+                const SizedBox(width: 9),
+              ];
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (stacked) ...[
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ...leading,
+                        Expanded(child: details),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * 0.6,
+                        ),
+                        child: amountText,
+                      ),
+                    ),
+                  ] else
+                    Row(
+                      children: [
+                        ...leading,
+                        Expanded(child: details),
+                        const SizedBox(width: 8),
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth * 0.4,
+                          ),
+                          child: amountText,
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 6),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: LinearProgressIndicator(
+                      value: progress,
+                      minHeight: 4,
+                      color: color,
+                      backgroundColor: colorScheme.surfaceContainerHighest,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -434,27 +573,41 @@ class CategoryRankTile extends StatelessWidget {
 }
 
 class _RankBadge extends StatelessWidget {
-  const _RankBadge({required this.rank, required this.color});
+  const _RankBadge({required this.rank});
 
   final int rank;
-  final Color color;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 24,
-      child: Center(
-        child: Text(
-          '$rank',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w600,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+      width: 20,
+      child: Text(
+        '$rank',
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+          fontWeight: FontWeight.w600,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );
   }
+}
+
+double _categoryProgress(double percentage) {
+  if (!percentage.isFinite) {
+    return 0;
+  }
+  return (percentage.clamp(0.0, 100.0) / 100).toDouble();
+}
+
+String _formatCategoryPercent(double percentage) {
+  if (!percentage.isFinite) {
+    return '—';
+  }
+  if (percentage > 0 && percentage < 0.05) return '<0.1%';
+  final clamped = percentage.clamp(0.0, 100.0);
+  return '${clamped.toStringAsFixed(1)}%';
 }
 
 class FinanceMetricData {
@@ -520,9 +673,8 @@ class _RoundedBarChartColumn extends StatelessWidget {
             item.label,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: Theme.of(context).colorScheme.outline,
-            ),
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: Theme.of(context).colorScheme.outline),
           ),
         ],
       ),
@@ -560,23 +712,11 @@ class _RoundedChartBar extends StatelessWidget {
   }
 }
 
-IconData _categoryIconData(String value) {
-  final normalized = value.trim().toLowerCase();
-  return switch (normalized) {
-    'food' || 'restaurant' || '餐饮' || '🍽️' => Icons.restaurant_outlined,
-    'transport' || 'car' || '交通' || '🚗' => Icons.directions_car_outlined,
-    'shopping' || 'cart' || '购物' || '🛒' => Icons.shopping_bag_outlined,
-    'home' || 'house' || '住房' || '🏠' => Icons.home_outlined,
-    'salary' || 'income' || '工资' || '💰' => Icons.payments_outlined,
-    'medical' || 'health' || '医疗' => Icons.medical_services_outlined,
-    'education' || '学习' => Icons.school_outlined,
-    _ => Icons.category_outlined,
-  };
-}
-
 class _CashFlowLineChartPainter extends CustomPainter {
   const _CashFlowLineChartPainter({
     required this.items,
+    required this.series,
+    required this.selectedIndex,
     required this.incomeColor,
     required this.expenseColor,
     required this.gridColor,
@@ -586,6 +726,8 @@ class _CashFlowLineChartPainter extends CustomPainter {
   });
 
   final List<CashFlowLineChartItem> items;
+  final int? selectedIndex;
+  final CashFlowSeries series;
   final Color incomeColor;
   final Color expenseColor;
   final Color gridColor;
@@ -595,8 +737,8 @@ class _CashFlowLineChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const leftInset = 38.0;
-    const rightInset = 8.0;
+    const leftInset = _chartLeft;
+    const rightInset = _chartRight;
     const topInset = 8.0;
     const bottomInset = 24.0;
     final chartRect = Rect.fromLTRB(
@@ -606,9 +748,25 @@ class _CashFlowLineChartPainter extends CustomPainter {
       size.height - bottomInset,
     );
     final maxValue = items.fold<double>(0, (current, item) {
-      return math.max(current, math.max(item.income, item.expense));
+      return math.max(
+        current,
+        math.max(
+          series.showIncome ? item.income : 0.0,
+          series.showExpense ? item.expense : 0.0,
+        ),
+      );
     });
-    final axisMax = maxValue <= 0 ? 1.0 : maxValue * 1.08;
+    if (chartRect.isEmpty) return;
+    final stepSize = maxValue <= 0 ? 1.0 : maxValue * 1.04 / 3;
+    final magnitude = math
+        .pow(10, (math.log(stepSize) / math.ln10).floor())
+        .toDouble();
+    // Use the same cent-aligned interval for labels and plotting, including
+    // when the largest transaction is only one cent.
+    final interval = ((stepSize / magnitude * 2).ceil() * magnitude * 50)
+        .round()
+        .clamp(1, double.infinity);
+    final axisMax = interval * 3 / 100;
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 0.6;
@@ -637,18 +795,41 @@ class _CashFlowLineChartPainter extends CustomPainter {
       axisMax,
       (item) => item.expense,
     );
-    _drawSeries(canvas, chartRect, incomePoints, incomeColor, fill: true);
-    _drawSeries(canvas, chartRect, expensePoints, expenseColor, fill: false);
+    final selected = selectedIndex;
+    if (selected != null && selected >= 0 && selected < items.length) {
+      final x = incomePoints[selected].dx;
+      canvas.drawLine(
+        Offset(x, chartRect.top),
+        Offset(x, chartRect.bottom),
+        Paint()
+          ..color = labelColor.withValues(alpha: .55)
+          ..strokeWidth = 1,
+      );
+    }
+    if (series.showIncome) {
+      _drawSeries(canvas, chartRect, incomePoints, incomeColor, fill: true);
+    }
+    if (series.showExpense) {
+      _drawSeries(canvas, chartRect, expensePoints, expenseColor, fill: true);
+    }
 
+    final ticks = math.max(2, (chartRect.width / 42).floor());
+    final step = math.max(1, ((items.length - 1) / (ticks - 1)).ceil());
     for (var index = 0; index < items.length; index += 1) {
+      if (index != items.length - 1 &&
+          (index % step != 0 ||
+              (index != 0 && items.length - 1 - index < step))) {
+        continue;
+      }
       final x = incomePoints[index].dx;
-      final width = math.min(52.0, chartRect.width / items.length);
+      final width = math.min(52.0, chartRect.width);
       _paintText(
         canvas,
         items[index].label,
         Offset(x - width / 2, chartRect.bottom + 7),
         width: width,
         textAlign: TextAlign.center,
+        canvasWidth: size.width,
       );
     }
   }
@@ -679,16 +860,28 @@ class _CashFlowLineChartPainter extends CustomPainter {
     if (points.isEmpty) {
       return;
     }
+    if (points.every((p) => p.dy == rect.bottom)) return;
     final path = Path()..moveTo(points.first.dx, points.first.dy);
     for (final point in points.skip(1)) {
       path.lineTo(point.dx, point.dy);
     }
-    if (fill) {
+    if (fill && points.length > 1) {
       final area = Path.from(path)
         ..lineTo(points.last.dx, rect.bottom)
         ..lineTo(points.first.dx, rect.bottom)
         ..close();
-      canvas.drawPath(area, Paint()..color = color.withValues(alpha: 0.07));
+      canvas.drawPath(
+        area,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              color.withValues(alpha: .22),
+              color.withValues(alpha: .015),
+            ],
+          ).createShader(area.getBounds()),
+      );
     }
     canvas.drawPath(
       path,
@@ -704,10 +897,21 @@ class _CashFlowLineChartPainter extends CustomPainter {
       ..color = color
       ..style = PaintingStyle.stroke
       ..strokeWidth = 2;
-    for (final point in points) {
+    for (final (index, point) in points.indexed) {
+      if (point.dy == rect.bottom) continue;
+      final selected = index == selectedIndex;
+      if (!selected && points.length > 8) continue;
+      if (selected) {
+        canvas.drawCircle(
+          point,
+          7,
+          Paint()..color = color.withValues(alpha: .18),
+        );
+      }
+      final radius = selected ? 3.8 : 2.5;
       canvas
-        ..drawCircle(point, 4, pointFill)
-        ..drawCircle(point, 4, pointStroke);
+        ..drawCircle(point, radius, pointFill)
+        ..drawCircle(point, radius, pointStroke);
     }
   }
 
@@ -717,6 +921,7 @@ class _CashFlowLineChartPainter extends CustomPainter {
     Offset offset, {
     required double width,
     required TextAlign textAlign,
+    double? canvasWidth,
   }) {
     final painter = TextPainter(
       text: TextSpan(
@@ -734,22 +939,34 @@ class _CashFlowLineChartPainter extends CustomPainter {
       maxLines: 1,
       ellipsis: '…',
     )..layout(maxWidth: width);
-    painter.paint(canvas, offset);
+    // TextPainter uses the glyph width when the layout isn't tight. Align
+    // the measured text to the tick instead of the start of its 52dp box.
+    final dx = textAlign == TextAlign.center
+        ? (width - painter.width) / 2
+        : width - painter.width;
+    final x = (offset.dx + dx).clamp(
+      0.0,
+      canvasWidth == null
+          ? double.infinity
+          : math.max(0.0, canvasWidth - painter.width),
+    );
+    painter.paint(canvas, Offset(x.toDouble(), offset.dy));
+    painter.dispose();
   }
 
   String _compactAxisValue(double value) {
-    if (value >= 10000) {
-      return '${(value / 10000).toStringAsFixed(value >= 100000 ? 0 : 1)}万';
-    }
-    if (value >= 1000) {
-      return '${(value / 1000).toStringAsFixed(value >= 10000 ? 0 : 1)}k';
-    }
-    return value.toStringAsFixed(0);
+    String short(double n) =>
+        n.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+    if (value >= 100000000) return '${short(value / 100000000)}亿';
+    if (value >= 10000) return '${short(value / 10000)}万';
+    return short(value);
   }
 
   @override
   bool shouldRepaint(covariant _CashFlowLineChartPainter oldDelegate) {
     return oldDelegate.items != items ||
+        oldDelegate.selectedIndex != selectedIndex ||
+        oldDelegate.series != series ||
         oldDelegate.incomeColor != incomeColor ||
         oldDelegate.expenseColor != expenseColor ||
         oldDelegate.gridColor != gridColor ||

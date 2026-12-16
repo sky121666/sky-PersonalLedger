@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -15,7 +15,9 @@ part 'ai_report_content_part.dart';
 part 'ai_report_settings_part.dart';
 
 class AIReportsPage extends ConsumerStatefulWidget {
-  const AIReportsPage({super.key});
+  const AIReportsPage({super.key, this.providersOnly = false});
+
+  final bool providersOnly;
 
   @override
   ConsumerState<AIReportsPage> createState() => _AIReportsPageState();
@@ -31,9 +33,35 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final providerState = ref.watch(aiProviderSetupProvider);
+    final providerSurface = _AIProviderSetupSurface(
+      state: providerState,
+      testingProviderId: _testingProviderId,
+      onAdd: _showProviderSheet,
+      onEdit: (setup, provider) =>
+          _showProviderSheet(setup, provider: provider),
+      onDelete: _deleteProvider,
+      onTest: _testProvider,
+    );
+    if (widget.providersOnly) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('AI 设置')),
+        body: AdaptivePageContainer(
+          child: ListView(
+            children: [
+              providerSurface,
+              if (providerState.hasError)
+                TextButton(
+                  onPressed: () => ref.invalidate(aiProviderSetupProvider),
+                  child: const Text('重新加载'),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
     final state = ref.watch(aiReportsProvider);
     final scheduleState = ref.watch(aiReportScheduleProvider);
-    final providerState = ref.watch(aiProviderSetupProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('财务报告'),
@@ -62,15 +90,6 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
             final visibleReports = reports
                 .where((report) => !_deletedReportIds.contains(report.id))
                 .toList();
-            final providerSurface = _AIProviderSetupSurface(
-              state: providerState,
-              testingProviderId: _testingProviderId,
-              onAdd: _showProviderSheet,
-              onEdit: (setup, provider) =>
-                  _showProviderSheet(setup, provider: provider),
-              onDelete: _deleteProvider,
-              onTest: _testProvider,
-            );
             final scheduleSurface = _AIReportScheduleSurface(
               state: scheduleState,
               saving: _savingSchedule,
@@ -102,7 +121,7 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
             }
             return ListView.separated(
               itemCount: visibleReports.length + (_generating ? 1 : 0) + 1,
-              separatorBuilder: (_, __) => const SizedBox(height: 12),
+              separatorBuilder: (_, _) => const SizedBox(height: 12),
               itemBuilder: (context, index) {
                 if (index == 0) {
                   return utilityBar;
@@ -162,8 +181,9 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
               name: 'DeepSeek',
               providerType: 'openai_compatible',
               baseUrl: 'https://api.deepseek.com',
-              model: 'deepseek-v4-flash',
+              model: 'deepseek-flash',
               models: [
+                'deepseek-flash',
                 'deepseek-v4-flash',
                 'deepseek-v4-pro',
                 'deepseek-chat',
@@ -197,9 +217,8 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('保存方式失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存方式失败')));
       }
     }
   }
@@ -219,15 +238,13 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       await ref.read(aiReportRepositoryProvider).deleteProvider(provider.id);
       ref.invalidate(aiProviderSetupProvider);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('方式已删除')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('方式已删除')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('删除方式失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('删除方式失败')));
       }
     }
   }
@@ -237,15 +254,13 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
     try {
       await ref.read(aiReportRepositoryProvider).testProvider(provider.id);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('服务检查通过')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('服务检查通过')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('服务检查失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('服务检查失败')));
       }
     } finally {
       if (mounted) {
@@ -260,9 +275,8 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       setup = await ref.read(aiProviderSetupProvider.future);
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('分析方式加载失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('分析方式加载失败')));
       }
       return;
     }
@@ -297,15 +311,13 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       await ref.read(aiReportRepositoryProvider).generateReport(request);
       ref.invalidate(aiReportsProvider);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('报告已生成')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('报告已生成')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('报告生成失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('报告生成失败')));
       }
     } finally {
       if (mounted) {
@@ -332,15 +344,13 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       setState(() => _deletedReportIds.add(report.id));
       final _ = await ref.refresh(aiReportsProvider.future);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('报告已删除')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('报告已删除')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('删除报告失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('删除报告失败')));
       }
     } finally {
       if (mounted) {
@@ -357,15 +367,13 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
           .updateScheduleSettings(settings);
       ref.invalidate(aiReportScheduleProvider);
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('定期报告设置已保存')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('定期报告设置已保存')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('保存定期报告失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存定期报告失败')));
       }
     } finally {
       if (mounted) {
@@ -396,9 +404,8 @@ class _AIReportsPageState extends ConsumerState<AIReportsPage> {
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('生成定期报告失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('生成定期报告失败')));
       }
     } finally {
       if (mounted) {

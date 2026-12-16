@@ -1,9 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:file_picker/file_picker.dart';
 
-import '../../../app/theme/app_theme.dart';
-import '../../../app/theme/theme_mode_controller.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/premium_surface.dart';
@@ -103,14 +101,10 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
   }
 
   Future<void> _pickAndUploadAvatar() async {
-    final result = await FilePicker.platform.pickFiles(
+    final file = await FilePicker.pickFile(
       type: FileType.custom,
       allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
-      allowMultiple: false,
-      withData: false,
     );
-    final files = result?.files ?? const <PlatformFile>[];
-    final file = files.isEmpty ? null : files.single;
     if (file == null) {
       return;
     }
@@ -145,14 +139,12 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
   Widget build(BuildContext context) {
-    final themeSettings = ref.watch(themeControllerProvider);
     return Scaffold(
       appBar: AppBar(
         title: const Text('个人资料'),
@@ -165,11 +157,11 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
           ),
         ],
       ),
-      body: AdaptivePageContainer(child: _buildBody(themeSettings)),
+      body: AdaptivePageContainer(child: _buildBody()),
     );
   }
 
-  Widget _buildBody(AppThemeSettings themeSettings) {
+  Widget _buildBody() {
     if (_loading) {
       return const AppLoadingView(message: '个人资料加载中...');
     }
@@ -186,9 +178,11 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
       );
     }
 
-    final rows = [
-      _ProfileSettingsRow(_ProfileHeader(profile: profile)),
-      _ProfileSettingsRow(
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 32),
+      children: [
+        _ProfileHeader(profile: profile),
+        const SizedBox(height: 12),
         _ProfileFormCard(
           nicknameController: _nicknameController,
           emailController: _emailController,
@@ -199,46 +193,8 @@ class _ProfileSettingsPageState extends ConsumerState<ProfileSettingsPage> {
           onUploadAvatar: _pickAndUploadAvatar,
           onSubmit: _saveProfile,
         ),
-      ),
-      _ProfileSettingsRow(
-        _ProfileThemePanel(
-          settings: themeSettings,
-          onModeChanged: _setThemeMode,
-          onPaletteChanged: _setThemePalette,
-        ),
-        0,
-      ),
-    ];
-
-    return ListView.builder(
-      padding: const EdgeInsets.only(bottom: 32),
-      itemCount: rows.length,
-      itemBuilder: (context, index) {
-        final row = rows[index];
-        return Padding(
-          padding: EdgeInsets.only(
-            bottom: index == rows.length - 1 ? 0 : row.bottomSpacing,
-          ),
-          child: row.child,
-        );
-      },
+      ],
     );
-  }
-
-  void _setThemeMode(AppThemeMode? mode) {
-    if (mode == null) {
-      return;
-    }
-    ref.read(themeControllerProvider.notifier).setThemeMode(mode);
-    _showMessage('外观模式已切换为${_profileSettingsThemeModeLabel(mode)}');
-  }
-
-  void _setThemePalette(AppThemePalette? palette) {
-    if (palette == null) {
-      return;
-    }
-    ref.read(themeControllerProvider.notifier).setPalette(palette);
-    _showMessage('主题色已切换为${palette.label}');
   }
 }
 
@@ -280,9 +236,8 @@ class _ProfileSettingsEmptyState extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -299,13 +254,6 @@ class _ProfileSettingsEmptyState extends StatelessWidget {
       ),
     );
   }
-}
-
-class _ProfileSettingsRow {
-  const _ProfileSettingsRow(this.child, [this.bottomSpacing = 12]);
-
-  final Widget child;
-  final double bottomSpacing;
 }
 
 class _ProfileHeader extends StatelessWidget {
@@ -336,9 +284,8 @@ class _ProfileHeader extends StatelessWidget {
                   profile.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 if (secondaryLine.isNotEmpty) ...[
                   const SizedBox(height: 2),
@@ -356,193 +303,6 @@ class _ProfileHeader extends StatelessWidget {
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _ProfileThemePanel extends StatelessWidget {
-  const _ProfileThemePanel({
-    required this.settings,
-    required this.onModeChanged,
-    required this.onPaletteChanged,
-  });
-
-  final AppThemeSettings settings;
-  final ValueChanged<AppThemeMode?> onModeChanged;
-  final ValueChanged<AppThemePalette?> onPaletteChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = settings.palette;
-    return PremiumSurface(
-      key: const ValueKey('profile-settings-theme-panel'),
-      accentColor: palette.seedColor,
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '外观',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-              Icon(Icons.contrast_outlined, size: 18, color: palette.seedColor),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '模式',
-            style: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: SegmentedButton<AppThemeMode>(
-              segments: const [
-                ButtonSegment(
-                  value: AppThemeMode.system,
-                  icon: Icon(Icons.brightness_auto_outlined),
-                  label: Text('跟随系统'),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.light,
-                  icon: Icon(Icons.light_mode_outlined),
-                  label: Text('浅色模式'),
-                ),
-                ButtonSegment(
-                  value: AppThemeMode.dark,
-                  icon: Icon(Icons.dark_mode_outlined),
-                  label: Text('深色模式'),
-                ),
-              ],
-              selected: {settings.mode},
-              onSelectionChanged: (selection) =>
-                  onModeChanged(selection.firstOrNull),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '主色',
-            style: Theme.of(
-              context,
-            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 8),
-          _ProfileThemeChoices(
-            selected: settings.palette.selectableEquivalent,
-            onChanged: onPaletteChanged,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-String _profileSettingsThemeModeLabel(AppThemeMode mode) {
-  return switch (mode) {
-    AppThemeMode.system => '跟随系统',
-    AppThemeMode.light => '浅色',
-    AppThemeMode.dark => '深色',
-  };
-}
-
-class _ProfileThemeChoices extends StatelessWidget {
-  const _ProfileThemeChoices({required this.selected, required this.onChanged});
-
-  final AppThemePalette selected;
-  final ValueChanged<AppThemePalette?> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        for (final palette in AppThemePalette.selectableValues)
-          _ProfileThemeChoice(
-            palette: palette,
-            selected: palette == selected,
-            onTap: () => onChanged(palette),
-          ),
-      ],
-    );
-  }
-}
-
-class _ProfileThemeChoice extends StatelessWidget {
-  const _ProfileThemeChoice({
-    required this.palette,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final AppThemePalette palette;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final color = palette.displayAccentColor;
-    return Semantics(
-      key: ValueKey('profile-settings-theme-palette-${palette.id}'),
-      selected: selected,
-      button: true,
-      label: '主色 ${palette.label}${selected ? '，已选择' : ''}',
-      onTap: onTap,
-      child: ExcludeSemantics(
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: selected
-                  ? Color.alphaBlend(
-                      color.withValues(alpha: 0.14),
-                      colorScheme.surface,
-                    )
-                  : colorScheme.surface,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(
-                color: selected
-                    ? color.withValues(alpha: 0.72)
-                    : colorScheme.outlineVariant.withValues(alpha: 0.7),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 14,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    color: color,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: colorScheme.outlineVariant),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  palette.label,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: selected ? color : colorScheme.onSurfaceVariant,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -566,9 +326,8 @@ class _ProfileAvatar extends StatelessWidget {
       foregroundColor: colorScheme.onPrimary,
       child: Text(
         _fallbackText,
-        style: Theme.of(
-          context,
-        ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+        style: Theme.of(context).textTheme.titleMedium
+            ?.copyWith(fontWeight: FontWeight.w800),
       ),
     );
     if (profile.avatar.isEmpty) {
@@ -626,16 +385,14 @@ class _ProfileFormCard extends StatelessWidget {
                   children: [
                     Text(
                       '编辑资料',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       '昵称与邮箱优先展示在账本内',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(color: colorScheme.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -669,9 +426,8 @@ class _ProfileFormCard extends StatelessWidget {
             childrenPadding: EdgeInsets.zero,
             title: Text(
               '头像与简介',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
             children: [
               TextField(

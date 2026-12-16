@@ -9,14 +9,11 @@ import 'api_session.dart';
 
 class AuthInterceptor extends Interceptor {
   AuthInterceptor({
-    required Dio dio,
-    required SecureStorageService secureStorage,
+    required this._dio,
+    required this._secureStorage,
     ApiSession? session,
-    FutureOr<void> Function()? onSessionExpired,
-  }) : _dio = dio,
-       _secureStorage = secureStorage,
-       _session = session ?? ApiSession(),
-       _onSessionExpired = onSessionExpired;
+    this._onSessionExpired,
+  }) : _session = session ?? ApiSession();
 
   static const skipAuthExtraKey = 'skipAuth';
   static const retriedExtraKey = 'retried';

@@ -1,0 +1,14 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="transaction" android:shortcutShortLabel="@string/ledger_transaction"
+        android:icon="@drawable/ledger_add">
+        <intent android:action="com.skyapp.personal_ledger.TRANSACTION"
+            android:targetPackage="com.skyapp.personal_ledger"
+            android:targetClass="com.skyapp.personal_ledger.LedgerShortcutActivity"/>
+    </shortcut>
+    <shortcut android:shortcutId="smart" android:shortcutShortLabel="@string/ledger_smart"
+        android:icon="@drawable/ledger_spark">
+        <intent android:action="com.skyapp.personal_ledger.SMART"
+            android:targetPackage="com.skyapp.personal_ledger"
+            android:targetClass="com.skyapp.personal_ledger.LedgerShortcutActivity"/>
+    </shortcut>
+</shortcuts>

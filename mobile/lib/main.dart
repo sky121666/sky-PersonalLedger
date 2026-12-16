@@ -1,13 +1,27 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:personal_ledger/core/providers/retry_policy.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
 import 'app/personal_ledger_app.dart';
+import 'core/storage/secure_storage_upgrade.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _configureSystemUi();
-  runApp(const ProviderScope(child: PersonalLedgerApp()));
+  final secureStorageUpgradeStatus =
+      await checkInitialSecureStorageUpgradeStatus();
+  runApp(
+    ProviderScope(
+      retry: manualRetryOnly,
+      overrides: [
+        initialSecureStorageUpgradeStatusProvider.overrideWithValue(
+          secureStorageUpgradeStatus,
+        ),
+      ],
+      child: const PersonalLedgerApp(),
+    ),
+  );
 }
 
 void _configureSystemUi() {

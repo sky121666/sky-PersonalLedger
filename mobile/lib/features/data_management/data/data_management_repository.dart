@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:cross_file/cross_file.dart';
 
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
@@ -42,39 +42,9 @@ class DataManagementRepository {
     return _saveBytes(filename, response.data ?? const <int>[]);
   }
 
-  Future<void> restoreBackup(PlatformFile file) async {
-    final filePath = file.path;
-    if (filePath == null || filePath.isEmpty) {
-      throw const FormatException('请选择可读取的备份文件');
-    }
-
-    final formData = FormData.fromMap({
-      'file': await MultipartFile.fromFile(filePath, filename: file.name),
-    });
-    await _apiClient.postMultipart<void>('/restore', data: formData);
-  }
-
   Future<TransactionImportPreview> previewTransactionImport(
     PlatformFile file,
-  ) async {
-    final extension = (file.extension ?? '').toLowerCase();
-    if (extension != 'csv' && extension != 'json') {
-      throw const FormatException('请选择 CSV 或 JSON 交易文件');
-    }
-    if (file.size > transactionImportMaxFileBytes) {
-      throw const FormatException('交易文件不能超过 5 MB');
-    }
-    final multipartFile = await _platformMultipartFile(file);
-    final result = await _apiClient.postMultipart<TransactionImportPreview>(
-      '/imports/transactions/preview',
-      data: FormData.fromMap({'file': multipartFile}),
-      fromJsonT: TransactionImportPreview.fromJson,
-    );
-    if (result == null) {
-      throw const FormatException('交易导入预览响应为空');
-    }
-    return result;
-  }
+  ) => _previewFile(_apiClient, file);
 
   Future<TransactionImportPreview?> getRecentTransactionImport() {
     return _apiClient.get<TransactionImportPreview?>(
@@ -199,34 +169,28 @@ class DataManagementRepository {
     }
 
     if (kIsWeb) {
-      // file_picker's locked Web implementation has no saveFile. Its existing
-      // XFile adapter sends a local Blob download with the supplied name.
-      await PlatformFile(
+      await XFile.fromData(
+        Uint8List.fromList(bytes),
         name: filename,
-        size: bytes.length,
-        bytes: Uint8List.fromList(bytes),
-      ).xFile.saveTo(filename);
+      ).saveTo(filename);
       return DataFileResult.downloadRequested(
         filename: filename,
         size: bytes.length,
       );
     }
-    final isMobile =
-        defaultTargetPlatform == TargetPlatform.iOS ||
-        defaultTargetPlatform == TargetPlatform.android;
-    final path = await FilePicker.platform.saveFile(
+    final extensions = [filename.split('.').last];
+    final uri = await FilePicker.saveFile(
       dialogTitle: '保存账本文件',
       fileName: filename,
-      type: FileType.custom,
-      allowedExtensions: [filename.split('.').last],
-      bytes: isMobile ? Uint8List.fromList(bytes) : null,
+      darwinOptions: DarwinOptions(saveExtensions: extensions),
+      linuxOptions: LinuxOptions(saveExtensions: extensions),
+      windowsOptions: WindowsOptions(saveExtensions: extensions),
+      bytes: Uint8List.fromList(bytes),
     );
-    if (path == null || path.isEmpty) {
+    if (uri == null || uri.toString().isEmpty) {
       return DataFileResult.cancelled(filename: filename);
     }
-    // Desktop pickers select a destination; mobile pickers write the bytes
-    // through their native document provider and may return a content URI.
-    if (!isMobile) await File(path).writeAsBytes(bytes, flush: true);
+    final path = uri.isScheme('file') ? uri.toFilePath() : uri.toString();
     return DataFileResult(
       filename: path.startsWith('content:')
           ? filename
@@ -237,6 +201,56 @@ class DataManagementRepository {
   }
 }
 
+typedef BillPreview = Future<TransactionImportPreview> Function(
+  PlatformFile file,
+  String accountId,
+);
+
+final billPreviewProvider = Provider<BillPreview>((ref) {
+  final client = ref.watch(ledgerApiClientProvider);
+  return (file, accountId) => _previewFile(client, file, accountId: accountId);
+});
+
+Future<TransactionImportPreview> _previewFile(
+  ApiClient client,
+  PlatformFile file, {
+  String? accountId,
+}) async {
+  final bill = accountId != null;
+  if (accountId != null && accountId.trim().isEmpty) {
+    throw const FormatException('请选择目标账户');
+  }
+  final extension = (file.extension ?? '').toLowerCase();
+  if (extension != 'csv' && extension != (bill ? 'xlsx' : 'json')) {
+    throw FormatException(
+      bill ? '请选择 CSV 或微信支付 XLSX 原始账单' : '请选择 CSV 或 JSON 交易文件',
+    );
+  }
+  final size = await file.length();
+  if (size == null) throw const FormatException('无法确认交易文件大小');
+  if (size > transactionImportMaxFileBytes) {
+    throw const FormatException('交易文件不能超过 5 MB');
+  }
+  final multipartFile = await _platformMultipartFile(file);
+  final result = await client.postMultipart<TransactionImportPreview>(
+    '/imports/transactions/preview',
+    data: FormData.fromMap({
+      'file': multipartFile,
+      if (bill) 'account_id': accountId,
+    }),
+    fromJsonT: TransactionImportPreview.fromJson,
+  );
+  if (result == null) {
+    throw const FormatException('交易导入预览响应为空');
+  }
+  if (result.id.isEmpty ||
+      result.status != 'previewed' ||
+      (bill ? result.channel == null : !result.isStandard)) {
+    throw const FormatException('预览状态或文件来源不符，请核对文件后重试');
+  }
+  return result;
+}
+
 const transactionImportMaxFileBytes = 5 * 1024 * 1024;
 
 Future<MultipartFile> _platformMultipartFile(PlatformFile file) async {
@@ -244,8 +258,11 @@ Future<MultipartFile> _platformMultipartFile(PlatformFile file) async {
   if (path != null && path.isNotEmpty) {
     return MultipartFile.fromFile(path, filename: file.name);
   }
-  final bytes = file.bytes;
-  if (bytes != null && bytes.isNotEmpty) {
+  final bytes = await file.readAsBytes();
+  if (bytes.length > transactionImportMaxFileBytes) {
+    throw const FormatException('交易文件不能超过 5 MB');
+  }
+  if (bytes.isNotEmpty) {
     return MultipartFile.fromBytes(bytes, filename: file.name);
   }
   throw const FormatException('请选择可读取的交易文件');
@@ -262,6 +279,8 @@ class TransactionImportPreview {
     required this.invalidRows,
     required this.duplicateRows,
     required this.createdRows,
+    this.linkedRows = 0,
+    this.skippedRows = 0,
     required this.rolledBackRows,
     required this.rows,
     required this.rowsTruncated,
@@ -280,6 +299,8 @@ class TransactionImportPreview {
   final int invalidRows;
   final int duplicateRows;
   final int createdRows;
+  final int linkedRows;
+  final int skippedRows;
   final int rolledBackRows;
   final List<TransactionImportRow> rows;
   final bool rowsTruncated;
@@ -288,9 +309,28 @@ class TransactionImportPreview {
   final DateTime? committedAt;
   final DateTime? rolledBackAt;
 
+  bool get isStandard => format == 'csv' || format == 'json';
+
+  String? get channel => switch (format) {
+    'wechat' => '微信支付',
+    'alipay' => '支付宝',
+    _ => null,
+  };
+
+  String? get targetAccount => channel == null
+      ? null
+      : rows
+            .map((row) => row.account)
+            .where((name) => name.isNotEmpty)
+            .firstOrNull;
+
   bool get canCommit =>
-      (status == 'previewed' || status == 'validated') && invalidRows == 0;
-  bool get canRollback => status == 'committed';
+      id.isNotEmpty &&
+      importableRows > 0 &&
+      (isStandard || targetAccount != null) &&
+      (status == 'previewed' || status == 'validated') &&
+      invalidRows == 0;
+  bool get canRollback => status == 'committed' && createdRows > 0;
   int get importableRows => (validRows - duplicateRows).clamp(0, totalRows);
 
   factory TransactionImportPreview.fromJson(Object? json) {
@@ -303,12 +343,14 @@ class TransactionImportPreview {
       id: map['id'] as String? ?? '',
       filename: map['filename'] as String? ?? '',
       format: map['format'] as String? ?? '',
-      status: map['status'] as String? ?? 'previewed',
+      status: map['status'] as String? ?? '',
       totalRows: _toInt(map['total_rows']),
       validRows: _toInt(map['valid_rows']),
       invalidRows: _toInt(map['invalid_rows']),
       duplicateRows: _toInt(map['duplicate_rows']),
       createdRows: _toInt(map['created_rows']),
+      linkedRows: _toInt(map['linked_rows']),
+      skippedRows: _toInt(map['skipped_rows']),
       rolledBackRows: _toInt(map['rolled_back_rows']),
       rows: rawRows is List
           ? rawRows.map(TransactionImportRow.fromJson).toList(growable: false)

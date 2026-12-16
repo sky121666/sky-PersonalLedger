@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -80,15 +80,13 @@ class _ApiTokenPageState extends ConsumerState<ApiTokenPage> {
   Future<bool> _createToken() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请输入设备名称')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请输入设备名称')));
       return false;
     }
     if (_selectedScopes.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请至少选择一项访问权限')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请至少选择一项访问权限')));
       return false;
     }
 
@@ -115,15 +113,13 @@ class _ApiTokenPageState extends ConsumerState<ApiTokenPage> {
         _tokens = tokens;
         _nameController.clear();
       });
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('加入码已生成')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('加入码已生成')));
       return true;
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('授权生成失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('授权生成失败')));
       }
       return false;
     } finally {
@@ -203,14 +199,12 @@ class _ApiTokenPageState extends ConsumerState<ApiTokenPage> {
         return;
       }
       setState(() => _tokens = tokens);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('授权已删除')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('授权已删除')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('授权删除失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('授权删除失败')));
       }
     } finally {
       if (mounted) {
@@ -226,9 +220,8 @@ class _ApiTokenPageState extends ConsumerState<ApiTokenPage> {
     }
     await Clipboard.setData(ClipboardData(text: token));
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已复制到剪贴板')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已复制到剪贴板')));
     }
   }
 
@@ -359,9 +352,8 @@ class _TokenListHeader extends StatelessWidget {
                   '授权设备',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -416,9 +408,8 @@ class _EmptyTokenState extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w900),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -482,9 +473,8 @@ class _CreateTokenCard extends StatelessWidget {
           const SizedBox(height: 12),
           Text(
             '有效期',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -505,17 +495,15 @@ class _CreateTokenCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               '持续有效授权风险更高，建议只用于受控设备。',
-              style: Theme.of(
-                context,
-              ).textTheme.bodySmall?.copyWith(color: colorScheme.error),
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: colorScheme.error),
             ),
           ],
           const SizedBox(height: 16),
           Text(
             '访问权限',
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-              color: colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(context).textTheme.labelLarge
+                ?.copyWith(color: colorScheme.onSurfaceVariant),
           ),
           const SizedBox(height: 8),
           Material(
@@ -590,9 +578,8 @@ class _CreatedTokenCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '一次性加入码',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               IconBadge(
@@ -661,9 +648,8 @@ class _PanelHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
         const SizedBox(width: 12),
@@ -806,10 +792,8 @@ class _ScopeChip extends StatelessWidget {
       ),
       child: Text(
         label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colorScheme.primary,
-          fontWeight: FontWeight.w700,
-        ),
+        style: Theme.of(context).textTheme.labelSmall
+            ?.copyWith(color: colorScheme.primary, fontWeight: FontWeight.w700),
       ),
     );
   }

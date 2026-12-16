@@ -148,7 +148,7 @@ class ReminderRepository {
           'principal_amount': principalAmount,
         if (interestAmount != null && (hasPolicy || interestAmount > 0))
           'interest_amount': interestAmount,
-        if (idempotencyKey != null) 'idempotency_key': idempotencyKey,
+        'idempotency_key': ?idempotencyKey,
         if (hasPolicy) ...{
           'spending_policy_version': spendingPolicyVersion,
           'principal_spending_mode': principalSpendingMode,
@@ -356,8 +356,10 @@ class ReminderItem {
     required this.evidence,
     required this.isEnabled,
     this.principalSpendingMode,
+    this.calendarFieldsValid = true,
   });
 
+  final bool calendarFieldsValid;
   final String id;
   final String name;
   final String? accountId;
@@ -411,12 +413,15 @@ class ReminderItem {
   }
 
   int daysUntilPayment(DateTime now) {
-    final today = now.day;
-    if (paymentDay >= today) {
-      return paymentDay - today;
-    }
-    final daysInMonth = DateTime(now.year, now.month + 1, 0).day;
-    return daysInMonth - today + paymentDay;
+    final today = DateTime.utc(now.year, now.month, now.day);
+    DateTime monthly(int month) => DateTime.utc(
+      now.year,
+      month,
+      paymentDay.clamp(1, DateTime.utc(now.year, month + 1, 0).day),
+    );
+    var due = monthly(now.month);
+    if (due.isBefore(today)) due = monthly(now.month + 1);
+    return due.difference(today).inDays;
   }
 
   factory ReminderItem.fromJson(Object? json) {
@@ -427,6 +432,15 @@ class ReminderItem {
     final account = json['account'];
     final accountMap = account is Map<String, dynamic> ? account : null;
     return ReminderItem(
+      // Do not export defaults substituted for an incomplete server response.
+      calendarFieldsValid:
+          json['is_enabled'] is bool &&
+          json['payment_day'] is int &&
+          (json['payment_day'] as int) >= 1 &&
+          (json['payment_day'] as int) <= 31 &&
+          json['advance_days'] is int &&
+          (json['current_balance'] == null ||
+              _nullableDouble(json['current_balance']) != null),
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       accountId: json['account_id'] as String?,

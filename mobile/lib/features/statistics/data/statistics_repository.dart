@@ -16,6 +16,15 @@ final statisticsDashboardProvider =
       return ref.watch(statisticsRepositoryProvider).getDashboard(query);
     });
 
+/// 上月趋势只用于「上月同期支出比较」。
+///
+/// 独立于统计主查询，失败或加载中都不会阻塞主面板；切换月份时自动释放，
+/// 避免迟到的旧月份结果留在缓存里。
+final statisticsPreviousTrendProvider = FutureProvider.autoDispose
+    .family<TrendResponse?, String>((ref, month) {
+      return ref.watch(statisticsRepositoryProvider).getTrend(month);
+    });
+
 class StatisticsRepository {
   const StatisticsRepository(this._apiClient);
 

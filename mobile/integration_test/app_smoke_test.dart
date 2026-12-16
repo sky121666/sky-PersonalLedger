@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -46,8 +46,8 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          authControllerProvider.overrideWith((ref) {
-            controller = _TestAuthController(ref, captureLogin: true);
+          authControllerProvider.overrideWith(() {
+            controller = _TestAuthController(captureLogin: true);
             return controller;
           }),
         ],
@@ -84,14 +84,14 @@ void main() {
 }
 
 class _TestAuthController extends AuthController {
-  _TestAuthController(super.ref, {this.captureLogin = false}) {
-    state = const AuthState(stage: AuthStage.serverRequired);
-  }
+  _TestAuthController({this.captureLogin = false});
 
   final bool captureLogin;
   final List<String> loginCalls = [];
 
   @override
+  AuthState build() => const AuthState(stage: AuthStage.serverRequired);
+
   AuthState get debugState => state;
 
   @override

@@ -5,12 +5,9 @@ import '../../../core/providers/core_providers.dart';
 import '../data/budget_repository.dart';
 
 final budgetRevisionControllerProvider =
-    StateNotifierProvider<BudgetRevisionController, PendingBudgetRevision?>((
-      ref,
-    ) {
-      ref.watch(ledgerSessionRevisionProvider);
-      return BudgetRevisionController(ref);
-    });
+    NotifierProvider<BudgetRevisionController, PendingBudgetRevision?>(
+      BudgetRevisionController.new,
+    );
 
 class PendingBudgetRevision {
   const PendingBudgetRevision({required this.request, this.saving = false});
@@ -19,10 +16,12 @@ class PendingBudgetRevision {
   final bool saving;
 }
 
-class BudgetRevisionController extends StateNotifier<PendingBudgetRevision?> {
-  BudgetRevisionController(this._ref) : super(null);
-
-  final Ref _ref;
+class BudgetRevisionController extends Notifier<PendingBudgetRevision?> {
+  @override
+  PendingBudgetRevision? build() {
+    ref.watch(ledgerSessionRevisionProvider);
+    return null;
+  }
 
   Future<BudgetRevision> submit([BudgetRevisionRequest? request]) async {
     if (state?.saving == true) {
@@ -35,14 +34,15 @@ class BudgetRevisionController extends StateNotifier<PendingBudgetRevision?> {
     if (original == null) {
       throw const ApiException(message: '没有待确认的预算变更');
     }
-    final repository = _ref.read(budgetRepositoryProvider);
+    final lifecycle = ref;
+    final repository = ref.read(budgetRepositoryProvider);
     state = PendingBudgetRevision(request: original, saving: true);
     try {
       final saved = await repository.saveRevision(original);
-      if (mounted) state = null;
+      if (lifecycle.mounted) state = null;
       return saved;
     } catch (error) {
-      if (mounted) {
+      if (lifecycle.mounted) {
         final definitive =
             error is ApiException &&
             error.statusCode != null &&

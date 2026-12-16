@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
@@ -43,12 +44,14 @@ class PendingAttachmentFile {
   const PendingAttachmentFile({
     required this.path,
     required this.name,
+    this.bytes,
     this.size = 0,
     this.mimeType,
   });
 
   final String path;
   final String name;
+  final Uint8List? bytes;
   final int size;
   final String? mimeType;
 
@@ -56,7 +59,7 @@ class PendingAttachmentFile {
     return PendingAttachmentFile(
       path: file.path ?? '',
       name: file.name,
-      size: file.size,
+      size: file.lengthSync() ?? 0,
     );
   }
 

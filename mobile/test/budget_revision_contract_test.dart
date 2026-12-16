@@ -1,5 +1,5 @@
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/core/config/server_config_service.dart';
@@ -358,7 +358,7 @@ void main() {
       throwsA(isA<FormatException>()),
     );
     expect(container.read(budgetRevisionControllerProvider), isNotNull);
-    container.read(ledgerSessionRevisionProvider.notifier).state += 1;
+    container.read(ledgerSessionRevisionProvider.notifier).bump();
     expect(container.read(budgetRevisionControllerProvider), isNull);
   });
 }

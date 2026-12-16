@@ -7,13 +7,10 @@ import '../../../core/providers/core_providers.dart';
 import '../data/reminder_repository.dart';
 
 final reminderPaymentControllerProvider =
-    StateNotifierProvider<
+    NotifierProvider<
       ReminderPaymentController,
       Map<String, PendingReminderPayment>
-    >((ref) {
-      ref.watch(ledgerSessionRevisionProvider);
-      return ReminderPaymentController(ref);
-    });
+    >(ReminderPaymentController.new);
 
 class ReminderPaymentRequest {
   const ReminderPaymentRequest({
@@ -125,10 +122,12 @@ class PendingReminderPayment {
 /// Retains the original intent across route changes and data refreshes.
 /// Authentication changes replace this provider; process restarts do not restore it.
 class ReminderPaymentController
-    extends StateNotifier<Map<String, PendingReminderPayment>> {
-  ReminderPaymentController(this._ref) : super(const {});
-
-  final Ref _ref;
+    extends Notifier<Map<String, PendingReminderPayment>> {
+  @override
+  Map<String, PendingReminderPayment> build() {
+    ref.watch(ledgerSessionRevisionProvider);
+    return const {};
+  }
 
   Future<void> submit(String id, [ReminderPaymentRequest? request]) async {
     final previous = state[id];
@@ -143,7 +142,8 @@ class ReminderPaymentController
         request!.withKey(request.idempotencyKey ?? _newPaymentKey());
     // Capture the repository before any await so a changed session cannot send
     // an old intent using the next ledger's client.
-    final repository = _ref.read(reminderRepositoryProvider);
+    final lifecycle = ref;
+    final repository = ref.read(reminderRepositoryProvider);
     state = Map.unmodifiable({
       ...state,
       id: PendingReminderPayment(
@@ -167,9 +167,9 @@ class ReminderPaymentController
       if (saved == null || saved.id.isEmpty) {
         throw const FormatException('付款响应缺少记录编号，请重试确认原付款');
       }
-      if (mounted) _remove(id);
+      if (lifecycle.mounted) _remove(id);
     } catch (error) {
-      if (mounted) {
+      if (lifecycle.mounted) {
         final status = error is ApiException ? error.statusCode : null;
         final rejected =
             status != null && status >= 400 && status < 500 && status != 408;

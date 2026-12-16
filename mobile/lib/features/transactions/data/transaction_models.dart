@@ -112,6 +112,7 @@ class TransactionItem {
     this.categoryId,
     this.remark = '',
     this.images = '',
+    this.hasImagesField = false,
     this.editVersion = '',
     this.coreSnapshot = const {},
     this.tags = const [],
@@ -138,6 +139,8 @@ class TransactionItem {
   final DateTime transactionDate;
   final String remark;
   final String images;
+  // A default empty list is safe for display, but not for a replace-all PUT.
+  final bool hasImagesField;
   final String editVersion;
 
   /// 保存原始核心字段，供附件响应丢失后核对；不据此生成或刷新版本。
@@ -199,6 +202,7 @@ class TransactionItem {
       transactionDate: _parseDateTime(json['transaction_date']),
       remark: json['remark'] as String? ?? '',
       images: json['images'] as String? ?? '',
+      hasImagesField: json['images'] is String,
       editVersion: json['edit_version'] as String? ?? '',
       coreSnapshot: Map.unmodifiable(
         Map<String, dynamic>.from(json)
@@ -251,18 +255,46 @@ String cleanTransactionDisplayRemark(String remark) {
       .trim();
 }
 
+/// 服务器按完整筛选结果（而非当前页）计算的收入/支出/结余汇总。
+class TransactionSummary {
+  const TransactionSummary({
+    required this.income,
+    required this.expense,
+    required this.net,
+  });
+
+  final double income;
+  final double expense;
+  final double net;
+
+  /// 从 `summary` 字段 JSON 构建汇总；后端未提供 `net` 时按收入减支出推算。
+  factory TransactionSummary.fromJson(Map<String, dynamic> json) {
+    final income = _toDouble(json['income']);
+    final expense = _toDouble(json['expense']);
+    return TransactionSummary(
+      income: income,
+      expense: expense,
+      net: json['net'] == null ? income - expense : _toDouble(json['net']),
+    );
+  }
+}
+
 class TransactionListResult {
   const TransactionListResult({
     required this.list,
     required this.total,
     required this.page,
     required this.pageSize,
+    this.summary,
   });
 
   final List<TransactionItem> list;
   final int total;
   final int page;
   final int pageSize;
+
+  /// 仅在请求 `with_summary`（统计口径）时由后端返回。
+  final TransactionSummary? summary;
 
   bool get hasMore => page * pageSize < total;
 
@@ -271,18 +303,21 @@ class TransactionListResult {
     int? total,
     int? page,
     int? pageSize,
+    TransactionSummary? summary,
   }) {
     return TransactionListResult(
       list: list ?? this.list,
       total: total ?? this.total,
       page: page ?? this.page,
       pageSize: pageSize ?? this.pageSize,
+      summary: summary ?? this.summary,
     );
   }
 
   /// 从交易列表接口 JSON 构建分页结果。
   factory TransactionListResult.fromJson(Map<String, dynamic> json) {
     final rawList = json['list'];
+    final rawSummary = json['summary'];
     return TransactionListResult(
       list: rawList is List
           ? rawList
@@ -293,6 +328,9 @@ class TransactionListResult {
       total: json['total'] as int? ?? 0,
       page: json['page'] as int? ?? 1,
       pageSize: json['page_size'] as int? ?? 20,
+      summary: rawSummary is Map<String, dynamic>
+          ? TransactionSummary.fromJson(rawSummary)
+          : null,
     );
   }
 }
@@ -307,6 +345,15 @@ class TransactionListQuery {
     this.keyword,
     this.startDate,
     this.endDate,
+    this.memberId,
+    this.tagName,
+    this.minAmount,
+    this.maxAmount,
+    this.statistics = false,
+    this.unassignedMember = false,
+    this.uncategorized = false,
+    this.includeSystem = false,
+    this.withSummary = false,
   });
 
   final int page;
@@ -317,12 +364,24 @@ class TransactionListQuery {
   final String? keyword;
   final DateTime? startDate;
   final DateTime? endDate;
+  final String? memberId;
+  final String? tagName;
+  final double? minAmount;
+  final double? maxAmount;
+
+  /// 统计口径；为 `true` 时序列化为 `scope=statistics`。
+  final bool statistics;
+  final bool unassignedMember;
+  final bool uncategorized;
+  final bool includeSystem;
+  final bool withSummary;
 
   /// 转换为交易列表接口查询参数。
   Map<String, dynamic> toQueryParameters() {
     return {
       'page': page,
       'page_size': pageSize,
+      if (statistics) 'scope': 'statistics',
       if (type != null) 'type': type!.value,
       if (accountId != null && accountId!.isNotEmpty) 'account_id': accountId,
       if (categoryId != null && categoryId!.isNotEmpty)
@@ -331,6 +390,14 @@ class TransactionListQuery {
         'keyword': keyword!.trim(),
       if (startDate != null) 'start_date': _formatDate(startDate!),
       if (endDate != null) 'end_date': _formatDate(endDate!),
+      if (memberId != null && memberId!.isNotEmpty) 'member_id': memberId,
+      if (tagName != null && tagName!.isNotEmpty) 'tag_name': tagName,
+      if (minAmount != null && minAmount! >= 0) 'min_amount': minAmount,
+      if (maxAmount != null && maxAmount! >= 0) 'max_amount': maxAmount,
+      if (unassignedMember) 'unassigned_member': 'true',
+      if (uncategorized) 'uncategorized': 'true',
+      if (includeSystem) 'include_system': 'true',
+      if (withSummary) 'with_summary': 'true',
     };
   }
 }

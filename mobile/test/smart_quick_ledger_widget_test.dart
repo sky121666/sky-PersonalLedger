@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -285,6 +285,12 @@ void main() {
       await _pumpPage(tester, writer, initialDrafts: const []);
 
       expect(find.text('粘贴导入可用'), findsOneWidget);
+      expect(find.text('Android'), findsNothing);
+      await tester.tap(find.text('快捷指令'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Personal Ledger'), findsOneWidget);
+      await tester.tap(find.text('知道了'));
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('smart-ledger-source-card')),
         findsNothing,
@@ -361,11 +367,16 @@ void main() {
         ],
       );
       final draft = _sampleDrafts().first;
-      final controller = QuickLedgerDraftController(
-        transactionWriter: writer,
-        initialDrafts: [draft],
-      );
-      addTearDown(controller.dispose);
+      final controller = ProviderContainer.test(
+        overrides: [
+          quickLedgerDraftsProvider.overrideWith(
+            () => QuickLedgerDraftController(
+              transactionWriter: writer,
+              initialDrafts: [draft],
+            ),
+          ),
+        ],
+      ).read(quickLedgerDraftsProvider.notifier);
 
       await expectLater(
         controller.confirm(
@@ -394,11 +405,16 @@ void main() {
     test('confirm 拒绝与收支方向不匹配的分类', () async {
       final writer = _FakeQuickLedgerWriter();
       final draft = _sampleDrafts().first;
-      final controller = QuickLedgerDraftController(
-        transactionWriter: writer,
-        initialDrafts: [draft],
-      );
-      addTearDown(controller.dispose);
+      final controller = ProviderContainer.test(
+        overrides: [
+          quickLedgerDraftsProvider.overrideWith(
+            () => QuickLedgerDraftController(
+              transactionWriter: writer,
+              initialDrafts: [draft],
+            ),
+          ),
+        ],
+      ).read(quickLedgerDraftsProvider.notifier);
 
       await expectLater(
         controller.confirm(
@@ -492,7 +508,7 @@ Future<void> _pumpPage(
     ProviderScope(
       overrides: [
         quickLedgerDraftsProvider.overrideWith(
-          (ref) => QuickLedgerDraftController(
+          () => QuickLedgerDraftController(
             transactionWriter: writer,
             initialDrafts: initialDrafts ?? _sampleDrafts(),
           ),

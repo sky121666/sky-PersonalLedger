@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -9,25 +9,47 @@ import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../../core/formatters/money_formatter.dart';
-import '../../../core/network/idempotency_key.dart';
-import '../../transactions/application/ledger_refresh.dart';
+import '../application/template_write.dart';
+import 'template_apply_sheet.dart';
+import 'recurring_panel.dart';
 import '../../transactions/data/transaction_models.dart';
 import '../data/template_repository.dart';
 
-class TemplatePage extends ConsumerStatefulWidget {
+class TemplatePage extends ConsumerWidget {
   const TemplatePage({super.key});
 
   @override
-  ConsumerState<TemplatePage> createState() => _TemplatePageState();
+  Widget build(BuildContext context, WidgetRef ref) {
+    final snapshot = ref.watch(templateWriteProvider);
+    final write = ref.read(templateWriteProvider.notifier).session;
+    return _TemplateWorkspace(
+      key: ObjectKey(write),
+      write: write,
+      snapshot: snapshot,
+    );
+  }
 }
 
-class _TemplatePageState extends ConsumerState<TemplatePage> {
+class _TemplateWorkspace extends ConsumerStatefulWidget {
+  const _TemplateWorkspace({
+    super.key,
+    required this.write,
+    required this.snapshot,
+  });
+  final TemplateWriteState snapshot;
+  final TemplateWriteSession write;
+
+  @override
+  ConsumerState<_TemplateWorkspace> createState() => _TemplatePageState();
+}
+
+class _TemplatePageState extends ConsumerState<_TemplateWorkspace> {
+  var _recurring = false;
   var _templates = <QuickTemplateItem>[];
   var _accounts = <LedgerAccount>[];
   var _categories = <LedgerCategory>[];
   var _loading = true;
   var _submitting = false;
-  final Map<String, ApplyTemplateRequest> _pendingApplyRequests = {};
   Object? _error;
 
   @override
@@ -37,6 +59,8 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
   }
 
   Future<void> _loadData() async {
+    if (!mounted) return;
+    widget.write.restore();
     setState(() {
       _loading = true;
       _error = null;
@@ -85,20 +109,23 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
     setState(() => _submitting = true);
     try {
       final repository = ref.read(templateRepositoryProvider);
-      await repository.create(request);
-      final templates = await repository.list();
+      // A confirmed create must never be retried because a subsequent read failed.
+      final created = await repository.create(request);
       if (!mounted) {
         return;
       }
-      setState(() => _templates = templates);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('模板已保存')));
+      setState(
+        () => _templates = [
+          created,
+          ..._templates.where((item) => item.id != created.id),
+        ],
+      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('模板已保存')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('模板保存失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('模板保存失败')));
       }
       rethrow;
     } finally {
@@ -108,44 +135,51 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
     }
   }
 
-  Future<void> _applyTemplate(QuickTemplateItem template) async {
-    final refreshLedger = ref.read(ledgerMutationRefreshProvider);
+  Future<void> _applyTemplate([QuickTemplateItem? template]) async {
+    final write = widget.write;
+    if (_submitting || !write.ready || write.busy) return;
+    final target =
+        write.pending?.target ??
+        (
+          id: template!.id,
+          name: template.name,
+          type: template.type,
+          account: _accountName(template.accountId),
+          category: _categoryName(template.categoryId),
+        );
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => TemplateApplySheet(
+        write: write,
+        target: target,
+        amount: template?.amount,
+        onSuccess: () => _refreshAfterApply(write),
+      ),
+    );
+  }
+
+  Future<void> _refreshAfterApply(TemplateWriteSession write) async {
+    if (!mounted || ref.read(templateWriteProvider.notifier).session != write) {
+      return;
+    }
     setState(() => _submitting = true);
     try {
       final repository = ref.read(templateRepositoryProvider);
-      final applyRequest = _pendingApplyRequests.putIfAbsent(
-        template.id,
-        () => ApplyTemplateRequest(
-          idempotencyKey: newIdempotencyKey(),
-          transactionDate: DateTime.now(),
+      final templates = await repository.list();
+      if (!mounted) return;
+      setState(() => _templates = templates);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已按模板记账')));
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: const Text('已按模板记账，模板列表刷新失败'),
+          action: SnackBarAction(label: '刷新列表', onPressed: _loadData),
         ),
       );
-      await repository.apply(template.id, applyRequest);
-      _pendingApplyRequests.remove(template.id);
-      refreshLedger();
-      if (!mounted) return;
-      try {
-        final templates = await repository.list();
-        if (!mounted) return;
-        setState(() => _templates = templates);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('已按模板记账')));
-      } catch (_) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('已按模板记账，模板列表刷新失败'),
-            action: SnackBarAction(label: '刷新列表', onPressed: _loadData),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('模板使用失败')));
-      }
     } finally {
       if (mounted) {
         setState(() => _submitting = false);
@@ -169,19 +203,18 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
     try {
       final repository = ref.read(templateRepositoryProvider);
       await repository.delete(template.id);
-      final templates = await repository.list();
-      if (!mounted) {
-        return;
-      }
-      setState(() => _templates = templates);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('模板已删除')));
+      if (!mounted) return;
+      setState(
+        () => _templates = _templates
+            .where((item) => item.id != template.id)
+            .toList(),
+      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('模板已删除')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('模板删除失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('模板删除失败')));
       }
     } finally {
       if (mounted) {
@@ -211,12 +244,16 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
 
   @override
   Widget build(BuildContext context) {
+    final snapshot = widget.snapshot;
     final canCreateTemplate =
-        !_submitting && _accounts.isNotEmpty && _categories.isNotEmpty;
+        !_submitting &&
+        !snapshot.busy &&
+        _accounts.isNotEmpty &&
+        _categories.isNotEmpty;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('快捷模板'),
-        actions: canCreateTemplate
+        title: Text(_recurring ? '周期账单' : '快捷模板'),
+        actions: canCreateTemplate && !_recurring
             ? [
                 IconButton(
                   key: const ValueKey('template-add'),
@@ -227,11 +264,44 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
               ]
             : const [],
       ),
-      body: AdaptivePageContainer(child: _buildBody()),
+      body: AdaptivePageContainer(
+        child: Column(
+          children: [
+            TextButton.icon(
+              onPressed: () => setState(() => _recurring = !_recurring),
+              icon: Icon(_recurring ? Icons.arrow_back : Icons.event_repeat),
+              label: Text(_recurring ? '返回快捷模板' : '周期账单 · 待处理与管理'),
+            ),
+            if (_recurring)
+              Expanded(
+                child: RecurringPanel(
+                  accounts: _accounts,
+                  categories: _categories,
+                ),
+              )
+            else ...[
+              if (!snapshot.ready && !snapshot.busy)
+                TextButton(
+                  onPressed: widget.write.restore,
+                  child: const Text('重新读取确认记录'),
+                )
+              else if (snapshot.pending != null)
+                TextButton.icon(
+                  onPressed: snapshot.busy || _submitting
+                      ? null
+                      : () => _applyTemplate(),
+                  icon: const Icon(Icons.history),
+                  label: const Text('恢复上次模板记账'),
+                ),
+              Expanded(child: _buildBody(snapshot)),
+            ],
+          ],
+        ),
+      ),
     );
   }
 
-  Widget _buildBody() {
+  Widget _buildBody(TemplateWriteState snapshot) {
     if (_loading) {
       return const AppLoadingView(message: '模板加载中...');
     }
@@ -245,23 +315,27 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
           _TemplateEmptyState(
             hasAccounts: _accounts.isNotEmpty,
             hasCategories: _categories.isNotEmpty,
+            onReturn: _loadData,
           ),
           0,
         ),
       ];
-      return ListView.builder(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.only(bottom: 96),
-        itemCount: rows.length,
-        itemBuilder: (context, index) {
-          final row = rows[index];
-          return Padding(
-            padding: EdgeInsets.only(
-              bottom: index == rows.length - 1 ? 0 : row.bottomSpacing,
-            ),
-            child: row.child,
-          );
-        },
+      return RefreshIndicator(
+        onRefresh: _loadData,
+        child: ListView.builder(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(bottom: 96),
+          itemCount: rows.length,
+          itemBuilder: (context, index) {
+            final row = rows[index];
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: index == rows.length - 1 ? 0 : row.bottomSpacing,
+              ),
+              child: row.child,
+            );
+          },
+        ),
       );
     }
 
@@ -278,7 +352,11 @@ class _TemplatePageState extends ConsumerState<TemplatePage> {
             template: template,
             accountName: _accountName(template.accountId),
             categoryName: _categoryName(template.categoryId),
-            busy: _submitting,
+            busy:
+                _submitting ||
+                !snapshot.ready ||
+                snapshot.busy ||
+                snapshot.pending != null,
             onApply: () => _applyTemplate(template),
             onDelete: () => _deleteTemplate(template),
           );
@@ -292,7 +370,14 @@ class _TemplateEmptyState extends StatelessWidget {
   const _TemplateEmptyState({
     required this.hasAccounts,
     required this.hasCategories,
+    required this.onReturn,
   });
+
+  final Future<void> Function() onReturn;
+  Future<void> _completeSetup(BuildContext context, String path) async {
+    await context.push<void>(path);
+    if (context.mounted) await onReturn();
+  }
 
   final bool hasAccounts;
   final bool hasCategories;
@@ -317,7 +402,7 @@ class _TemplateEmptyState extends StatelessWidget {
         _TemplateDependencyAction(
           icon: Icons.account_balance_wallet_outlined,
           label: '账户',
-          onPressed: () => context.push(AppRoutePaths.accounts),
+          onPressed: () => _completeSetup(context, AppRoutePaths.accounts),
         ),
       );
     }
@@ -326,7 +411,7 @@ class _TemplateEmptyState extends StatelessWidget {
         _TemplateDependencyAction(
           icon: Icons.category_outlined,
           label: '分类',
-          onPressed: () => context.push(AppRoutePaths.categories),
+          onPressed: () => _completeSetup(context, AppRoutePaths.categories),
         ),
       );
     }
@@ -357,9 +442,8 @@ class _TemplateEmptyState extends StatelessWidget {
               children: [
                 Text(
                   '还没有模板',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -507,9 +591,8 @@ class _TemplateCardState extends State<_TemplateCard> {
                       template.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -522,13 +605,18 @@ class _TemplateCardState extends State<_TemplateCard> {
                   ],
                 ),
               ),
-              Text(
-                '${isIncome ? '+' : '-'}${formatMoney(template.amount)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  color: amountColor,
-                  fontWeight: FontWeight.w900,
+              Expanded(
+                child: Text(
+                  template.amount == 0
+                      ? '可变金额'
+                      : '${isIncome ? '+' : '-'}${formatMoney(template.amount)}',
+                  textAlign: TextAlign.end,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: amountColor,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
             ],
@@ -539,9 +627,8 @@ class _TemplateCardState extends State<_TemplateCard> {
               template.remark,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                color: colorScheme.onSurfaceVariant,
-              ),
+              style: Theme.of(context).textTheme.bodyMedium
+                  ?.copyWith(color: colorScheme.onSurfaceVariant),
             ),
           ],
           const SizedBox(height: 6),
@@ -707,9 +794,8 @@ class _TemplateFormSheetState extends ConsumerState<_TemplateFormSheet> {
             children: [
               Text(
                 '新增模板',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 16),
               SegmentedButton<TransactionType>(

@@ -214,9 +214,8 @@ class _AIProviderSetupSurface extends StatelessWidget {
                   Expanded(
                     child: Text(
                       '分析方式',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
                   Icon(
@@ -483,8 +482,14 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
     _selectedPreset = provider == null
         ? widget.presets.first
         : widget.presets.firstWhere(
-            (preset) => preset.providerType == provider.providerType,
-            orElse: () => widget.presets.first,
+            (preset) =>
+                preset.providerType == provider.providerType &&
+                _serviceOrigin(preset.baseUrl) ==
+                    _serviceOrigin(provider.baseUrl),
+            orElse: () => widget.presets.firstWhere(
+              (preset) => preset.id == 'openai-compatible',
+              orElse: () => widget.presets.first,
+            ),
           );
     _nameController = TextEditingController(
       text: provider?.name ?? _selectedPreset.name,
@@ -497,6 +502,17 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
     );
     _apiKeyController = TextEditingController();
     _enabled = provider?.enabled ?? true;
+  }
+
+  String _serviceOrigin(String address) {
+    final uri = Uri.tryParse(address.trim());
+    if (uri == null ||
+        !uri.hasAuthority ||
+        !const {'https', 'http'}.contains(uri.scheme) ||
+        uri.host.isEmpty) {
+      return '';
+    }
+    return uri.origin;
   }
 
   @override
@@ -525,19 +541,23 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
             children: [
               Text(
                 widget.provider == null ? '添加方式' : '编辑方式',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
                 initialValue: _selectedPreset.id,
+                isExpanded: true,
                 decoration: const InputDecoration(labelText: '分析方式'),
                 items: [
                   for (final preset in widget.presets)
                     DropdownMenuItem(
                       value: preset.id,
-                      child: Text(preset.name),
+                      child: Text(
+                        preset.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                 ],
                 onChanged: (value) {
@@ -546,6 +566,10 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
                     orElse: () => widget.presets.first,
                   );
                   setState(() {
+                    if (_serviceOrigin(_baseUrlController.text) !=
+                        _serviceOrigin(preset.baseUrl)) {
+                      _apiKeyController.clear();
+                    }
                     _selectedPreset = preset;
                     _nameController.text = preset.name;
                     _baseUrlController.text = preset.baseUrl;
@@ -566,13 +590,31 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
               const SizedBox(height: 10),
               TextField(
                 controller: _modelController,
-                decoration: const InputDecoration(labelText: '分析能力'),
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: '分析能力',
+                  hintText: '填写模型 ID',
+                  suffixIcon: _selectedPreset.models.length < 2
+                      ? null
+                      : PopupMenuButton<String>(
+                          tooltip: '选择模型',
+                          icon: const Icon(Icons.expand_more_rounded),
+                          onSelected: (model) => _modelController.text = model,
+                          itemBuilder: (_) => [
+                            for (final model in _selectedPreset.models)
+                              PopupMenuItem(value: model, child: Text(model)),
+                          ],
+                        ),
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
                 key: const ValueKey('ai-provider-api-key'),
                 controller: _apiKeyController,
                 obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
                 decoration: const InputDecoration(labelText: '密钥'),
               ),
               const SizedBox(height: 10),
@@ -604,13 +646,19 @@ class _AIProviderEditorSheetState extends State<_AIProviderEditorSheet> {
     final baseUrl = _baseUrlController.text.trim();
     final model = _modelController.text.trim();
     final apiKey = _apiKeyController.text.trim();
+    if (widget.provider != null &&
+        apiKey.isEmpty &&
+        _serviceOrigin(widget.provider!.baseUrl) != _serviceOrigin(baseUrl)) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('服务地址已更换，请填写新服务的密钥')));
+      return;
+    }
     if (name.isEmpty ||
         baseUrl.isEmpty ||
         model.isEmpty ||
         (widget.provider == null && apiKey.isEmpty)) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请补全方式信息')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请补全方式信息')));
       return;
     }
     Navigator.of(context).pop(
@@ -681,9 +729,8 @@ class _AIReportGenerateSheetState extends State<_AIReportGenerateSheet> {
             children: [
               Text(
                 '生成报告',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 14),
               DropdownButtonFormField<String>(
@@ -769,23 +816,20 @@ class _AIReportGenerateSheetState extends State<_AIReportGenerateSheet> {
     final start = _startController.text.trim();
     final end = _endController.text.trim();
     if (start.isEmpty || end.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请填写报告周期')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请填写报告周期')));
       return;
     }
     final startDate = _parseDate(start);
     final endDate = _parseDate(end);
     if (startDate == null || endDate == null) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请输入有效日期')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请输入有效日期')));
       return;
     }
     if (startDate.isAfter(endDate)) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('开始日期不能晚于结束日期')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('开始日期不能晚于结束日期')));
       return;
     }
     Navigator.of(context).pop(
@@ -837,9 +881,8 @@ class _AIReportScheduleForm extends StatelessWidget {
               Expanded(
                 child: Text(
                   '定期报告',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Icon(

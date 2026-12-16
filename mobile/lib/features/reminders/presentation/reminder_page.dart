@@ -1,11 +1,15 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../app/router/app_route_paths.dart';
 
 import '../../../core/formatters/money_formatter.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/providers/core_providers.dart';
 
 import '../../../app/theme/app_theme.dart';
 import '../../../app/widgets/adaptive_page_container.dart';
@@ -21,6 +25,7 @@ import '../../attachments/presentation/attachment_picker_field.dart';
 import '../../transactions/application/ledger_refresh.dart';
 import '../application/reminder_payment_controller.dart';
 import '../data/reminder_repository.dart';
+import '../data/reminder_calendar.dart';
 
 class ReminderPage extends ConsumerStatefulWidget {
   const ReminderPage({super.key});
@@ -39,6 +44,72 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
 
   bool get _isBusy => _busyAction != null;
 
+  Future<void> _exportCalendar(ReminderItem item) async {
+    if (_isBusy) return;
+    final revision = ref.read(ledgerSessionRevisionProvider);
+    bool current() =>
+        mounted && revision == ref.read(ledgerSessionRevisionProvider);
+    bool available() {
+      if (!current()) return false;
+      final data = ref.read(reminderDashboardProvider);
+      return !data.isLoading &&
+          !data.hasError &&
+          data.asData?.value.reminders.contains(item) == true;
+    }
+
+    final event = ReminderCalendar.preview(item, DateTime.now());
+    if (event == null || !available()) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('提醒状态已变化，请刷新后重试')));
+      return;
+    }
+    setState(() => _busyAction = 'calendar-${item.id}');
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          scrollable: true,
+          title: const Text('导出日历'),
+          content: Text('''到期提醒 · ${event.date} 09:00
+当地时间 ${event.alarm} 09:00 提醒${event.days == 0 && item.advanceDays > 0 ? '（提前提醒时间已过）' : ''}
+
+仅含本次日期和通用标题。保存后请自行导入系统日历，后续变更不会同步。'''),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('保存 .ics'),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted || !current()) return;
+      final latest = ReminderCalendar.preview(item, DateTime.now());
+      if (!available() ||
+          latest?.date != event.date ||
+          latest?.days != event.days) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('提醒状态已变化，请刷新后重试')));
+        return;
+      }
+      final saved = await ref.read(calendarSaverProvider)(event, available);
+      if (saved && mounted && current()) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('文件已保存，请自行导入系统日历')));
+      }
+    } catch (_) {
+      if (mounted && current()) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存日历文件失败，请重试')));
+      }
+    } finally {
+      if (mounted) setState(() => _busyAction = null);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final dashboardState = ref.watch(reminderDashboardProvider);
@@ -48,6 +119,11 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
       appBar: AppBar(
         title: const Text('负债'),
         actions: [
+          IconButton(
+            tooltip: '分期管理',
+            onPressed: _isBusy ? null : () => context.push(AppRoutePaths.debt),
+            icon: const Icon(Icons.account_balance_outlined),
+          ),
           IconButton(
             key: const ValueKey('reminder-add'),
             onPressed: _isBusy ? null : () => _openReminderForm(),
@@ -71,6 +147,7 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
               ? null
               : _retryAttachments,
           onRefresh: () => ref.refresh(reminderDashboardProvider.future),
+          onCalendar: _exportCalendar,
           onToggle: _toggleReminder,
           onEdit: (reminder) => _openReminderForm(
             reminder: reminder,
@@ -98,9 +175,8 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
       return;
     }
     if (_isBusy) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('提醒操作正在处理中，请稍候')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('提醒操作正在处理中，请稍候')));
       return;
     }
     if (_attachmentRetry != null) {
@@ -162,19 +238,20 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
     ReminderItem? reminder,
     List<Account> debtAccounts = const [],
   }) async {
-    var editingReminder = reminder;
-    final dashboard = ref.read(reminderDashboardProvider).valueOrNull;
+    var candidate = reminder;
+    final dashboard = ref.read(reminderDashboardProvider).value;
     var accounts = debtAccounts.isEmpty
         ? dashboard?.debtAccounts ?? const <Account>[]
         : debtAccounts;
-    if (editingReminder != null && _hasAttachmentRetryFor(editingReminder.id)) {
-      final refreshed = await _prepareRetryRecordForEdit(editingReminder.id);
+    if (candidate != null && _hasAttachmentRetryFor(candidate.id)) {
+      final refreshed = await _prepareRetryRecordForEdit(candidate.id);
       if (refreshed == null || !mounted) {
         return;
       }
-      editingReminder = refreshed.item;
+      candidate = refreshed.item;
       accounts = refreshed.debtAccounts;
     }
+    final editingReminder = candidate;
     final result = await _showReminderFormDialog(
       context: context,
       reminder: editingReminder,
@@ -263,9 +340,8 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
     List<Account> paymentAccounts,
   ) async {
     if (ref.read(reminderPaymentControllerProvider).containsKey(reminder.id)) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('请先通过“重试确认上次付款”确认原付款结果')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('请先通过“重试确认上次付款”确认原付款结果')));
       return;
     }
     final result = await _showPaymentDialog(
@@ -420,9 +496,8 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
           _allowAttachmentRetryDismissal = false;
         });
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(successMessage)));
     } catch (error) {
       if (!mounted) {
         return;
@@ -436,9 +511,8 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
           _attachmentRetryRecordId = error.recordId;
           _allowAttachmentRetryDismissal = false;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
       } else {
         setState(
           () => _errorMessage = error is ApiException
@@ -527,18 +601,16 @@ class _ReminderPageState extends ConsumerState<ReminderPage> {
       }
       if (latestItem == null) {
         setState(_clearAttachmentRetryState);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('负债提醒已不存在，旧附件重试已取消')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('负债提醒已不存在，旧附件重试已取消')));
         return null;
       }
       setState(_clearAttachmentRetryState);
       return (item: latestItem, debtAccounts: dashboard.debtAccounts);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('刷新最新负债提醒失败，已保留附件重试')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('刷新最新负债提醒失败，已保留附件重试')));
       }
       return null;
     } finally {
@@ -556,6 +628,7 @@ class _ReminderContent extends StatelessWidget {
     required this.errorMessage,
     required this.onRetryAttachments,
     required this.onRefresh,
+    required this.onCalendar,
     required this.onToggle,
     required this.onEdit,
     required this.onDelete,
@@ -569,6 +642,7 @@ class _ReminderContent extends StatelessWidget {
   final String? errorMessage;
   final VoidCallback? onRetryAttachments;
   final Future<void> Function() onRefresh;
+  final ValueChanged<ReminderItem> onCalendar;
   final ValueChanged<ReminderItem> onToggle;
   final ValueChanged<ReminderItem> onEdit;
   final ValueChanged<ReminderItem> onDelete;
@@ -620,6 +694,7 @@ class _ReminderContent extends StatelessWidget {
                   reminder: row.reminder!,
                   busyAction: busyAction,
                   readOnly: row.readOnly,
+                  onCalendar: () => onCalendar(row.reminder!),
                   onToggle: () => onToggle(row.reminder!),
                   onEdit: () => onEdit(row.reminder!),
                   onDelete: () => onDelete(row.reminder!),
@@ -697,7 +772,7 @@ class _ReminderRow {
 
 enum _ReminderRowKind { error, pending, summary, empty, section, item }
 
-enum _ReminderMenuAction { none, payment, edit, toggle, delete }
+enum _ReminderMenuAction { none, calendar, payment, edit, toggle, delete }
 
 class _PendingPaymentPanel extends StatelessWidget {
   const _PendingPaymentPanel({
@@ -846,9 +921,8 @@ class _DebtSummaryCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '还款进度',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
               ),
               Text(
@@ -1027,6 +1101,7 @@ class _ReminderCard extends ConsumerStatefulWidget {
   const _ReminderCard({
     required this.reminder,
     required this.busyAction,
+    required this.onCalendar,
     required this.onToggle,
     required this.onEdit,
     required this.onDelete,
@@ -1036,6 +1111,7 @@ class _ReminderCard extends ConsumerStatefulWidget {
 
   final ReminderItem reminder;
   final String? busyAction;
+  final VoidCallback onCalendar;
   final VoidCallback onToggle;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
@@ -1050,6 +1126,9 @@ class _ReminderCardState extends ConsumerState<_ReminderCard> {
   bool _expanded = false;
   void _onMenuSelected(_ReminderMenuAction action) {
     switch (action) {
+      case _ReminderMenuAction.calendar:
+        widget.onCalendar();
+        return;
       case _ReminderMenuAction.payment:
         widget.onRecordPayment();
         return;
@@ -1132,9 +1211,8 @@ class _ReminderCardState extends ConsumerState<_ReminderCard> {
                         ].join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colorScheme.outline,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colorScheme.outline),
                       ),
                     ],
                   ),
@@ -1185,7 +1263,11 @@ class _ReminderCardState extends ConsumerState<_ReminderCard> {
                             semanticLabel: '提醒操作',
                           ),
                           tooltip: '提醒操作',
-                          onSelected: _onMenuSelected,
+                          onSelected: (action) {
+                            if (identical(widget.reminder, reminder)) {
+                              _onMenuSelected(action);
+                            }
+                          },
                           itemBuilder: (context) => [
                             if (!widget.readOnly && reminder.principal != null)
                               PopupMenuItem<_ReminderMenuAction>(
@@ -1200,6 +1282,23 @@ class _ReminderCardState extends ConsumerState<_ReminderCard> {
                                     size: 16,
                                   ),
                                   title: const Text('记录还款'),
+                                ),
+                              ),
+                            if (!widget.readOnly &&
+                                ReminderCalendar.preview(
+                                      reminder,
+                                      DateTime.now(),
+                                    ) !=
+                                    null)
+                              const PopupMenuItem<_ReminderMenuAction>(
+                                value: _ReminderMenuAction.calendar,
+                                child: ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: Icon(
+                                    Icons.event_available_outlined,
+                                    size: 16,
+                                  ),
+                                  title: Text('导出日历'),
                                 ),
                               ),
                             if (!widget.readOnly)
@@ -1290,9 +1389,9 @@ class _ReminderProgressLine extends StatelessWidget {
             child: LinearProgressIndicator(
               value: clamped,
               minHeight: 5,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerHighest,
+              backgroundColor: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest,
               color: color,
             ),
           ),
@@ -1347,9 +1446,8 @@ class _EmptyReminderCard extends StatelessWidget {
                 children: [
                   Text(
                     '还没有负债提醒',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 6),
                   Text(
@@ -1449,9 +1547,9 @@ class _ReminderFormDialogState extends State<_ReminderFormDialog> {
     _loanType = request.loanType;
     _principalSpendingMode = request.principalSpendingMode;
     _color = request.color;
-    _attachments = decodeAttachmentPaths(
-      request.evidence,
-    ).map(LedgerAttachment.fromPath).toList();
+    _attachments = decodeAttachmentPaths(request.evidence)
+        .map(LedgerAttachment.fromPath)
+        .toList();
     _showMoreDetails = false;
     final accountId = request.accountId;
     _accountId =

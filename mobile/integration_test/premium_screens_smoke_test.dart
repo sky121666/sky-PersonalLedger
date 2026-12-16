@@ -2,7 +2,7 @@ import 'dart:io' show Directory, File, Platform;
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
@@ -79,7 +79,11 @@ void main() {
       ) async {
         await _prepareScreenshotCapture(binding);
         await tester.pumpWidget(
-          _screenshotHost(_premiumShellApp(themeMode: variant.themeMode)),
+          ProviderScope(
+            child: _screenshotHost(
+              _premiumShellApp(themeMode: variant.themeMode),
+            ),
+          ),
         );
         await tester.pumpAndSettle();
 
@@ -117,10 +121,9 @@ void main() {
           ProviderScope(
             overrides: [
               authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
-              authControllerProvider.overrideWith((ref) {
+              authControllerProvider.overrideWith(() {
                 return _PreviewAuthController(
-                  ref,
-                  state: const AuthState(
+                  initialState: const AuthState(
                     stage: AuthStage.loginRequired,
                     serverUrl: 'https://ledger.example.com',
                     initialized: true,
@@ -167,12 +170,12 @@ void main() {
 
         await tester.pumpWidget(
           ProviderScope(
+            key: const ValueKey('setup-scope'),
             overrides: [
               authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
-              authControllerProvider.overrideWith((ref) {
+              authControllerProvider.overrideWith(() {
                 return _PreviewAuthController(
-                  ref,
-                  state: const AuthState(
+                  initialState: const AuthState(
                     stage: AuthStage.setupRequired,
                     serverUrl: 'https://ledger.example.com',
                     initialized: false,
@@ -190,7 +193,12 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        expect(find.text('先在浏览器初始化'), findsOneWidget);
+        expect(find.text('账本尚未初始化'), findsOneWidget);
+        expect(find.text('在手机上初始化'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('auth-setup-copy-address')),
+          findsOneWidget,
+        );
         expect(find.text('首次使用'), findsOneWidget);
         expect(find.byType(TextField), findsNothing);
         expect(
@@ -219,10 +227,11 @@ void main() {
           ProviderScope(
             overrides: [
               authRepositoryProvider.overrideWithValue(_FakeAuthRepository()),
-              authControllerProvider.overrideWith((ref) {
+              authControllerProvider.overrideWith(() {
                 return _PreviewAuthController(
-                  ref,
-                  state: const AuthState(stage: AuthStage.serverRequired),
+                  initialState: const AuthState(
+                    stage: AuthStage.serverRequired,
+                  ),
                 );
               }),
             ],
@@ -292,7 +301,8 @@ void main() {
           _expectTextOrScaffold('首页', findsOneWidget);
           _expectTextOrScaffold('当月结余', findsOneWidget);
           _expectByKey(const ValueKey('home-period-selector'));
-          _expectByKey(const ValueKey('home-net-assets-card'));
+          _expectByKey(const ValueKey('home-budget-summary-card'));
+          _expectTextOrScaffold('预算摘要', findsOneWidget);
           _expectStableVisualFrame(tester);
           await _capturePremiumScreenshot(
             binding,
@@ -307,13 +317,12 @@ void main() {
           _expectTextOrScaffold('最近交易', findsOneWidget);
           _expectByKey(const ValueKey('home-recent-transactions-all'));
 
-          await _scrollUntilVisibleIfPresent(tester, find.text('家庭支出'), 320);
-          _expectTextOrScaffold('家庭支出', findsOneWidget);
-          _expectByKey(const ValueKey('family-home-summary-card'));
-
-          await _scrollUntilVisibleIfPresent(tester, find.text('预算摘要'), 360);
-          _expectTextOrScaffold('预算摘要', findsOneWidget);
-          _expectByKey(const ValueKey('home-budget-summary-card'));
+          await _scrollUntilVisibleIfPresent(
+            tester,
+            find.byKey(const ValueKey('home-net-assets-card')),
+            240,
+          );
+          _expectByKey(const ValueKey('home-net-assets-card'));
           await _scrollUntilVisibleIfPresent(
             tester,
             find.byKey(const ValueKey('home-account-overview-card')),
@@ -321,6 +330,9 @@ void main() {
           );
           _expectTextOrScaffold('账户概览', findsOneWidget);
           _expectByKey(const ValueKey('home-account-overview-card'));
+          await _scrollUntilVisibleIfPresent(tester, find.text('家庭支出'), 320);
+          _expectTextOrScaffold('家庭支出', findsOneWidget);
+          _expectByKey(const ValueKey('family-home-summary-card'));
           expect(find.byType(PremiumSurface), findsWidgets);
           _expectStableVisualFrame(tester);
           await _capturePremiumScreenshot(
@@ -345,7 +357,7 @@ void main() {
                   (ref) async => _familyMembers,
                 ),
                 themeControllerProvider.overrideWith(
-                  (ref) => _FixedThemeController(AppThemePalette.teal),
+                  () => _FixedThemeController(AppThemePalette.teal),
                 ),
               ],
               child: _screenshotHost(
@@ -407,7 +419,7 @@ void main() {
                 _FakeTransactionRepository(),
               ),
               themeControllerProvider.overrideWith(
-                (ref) => _FixedThemeController(AppThemePalette.teal),
+                () => _FixedThemeController(AppThemePalette.teal),
               ),
             ],
             child: _screenshotHost(
@@ -434,7 +446,12 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         _expectTextOrScaffold('-¥32.50', findsOneWidget);
-        _expectTextOrScaffold('现金 · 2026-05-14 12:30', findsOneWidget);
+        _expectByKey(const ValueKey('transaction-day-header-2026-5-14'));
+        _expectTextOrScaffold('支 ¥32.50', findsOneWidget);
+        _expectTextOrScaffold('午餐', findsOneWidget);
+        _expectTextOrScaffold('现金 · 12:30', findsOneWidget);
+        _expectByKey(const ValueKey('transaction-day-header-2026-5-13'));
+        _expectTextOrScaffold('收 ¥8,600.00', findsOneWidget);
         _expectTextOrScaffold('工资', findsOneWidget);
         _expectTextOrScaffold('+¥8,600.00', findsOneWidget);
         _expectByKey(const ValueKey('transaction-add'));
@@ -458,7 +475,7 @@ void main() {
                 _FakeAccountRepository(),
               ),
               themeControllerProvider.overrideWith(
-                (ref) => _FixedThemeController(AppThemePalette.teal),
+                () => _FixedThemeController(AppThemePalette.teal),
               ),
             ],
             child: _screenshotHost(
@@ -1414,7 +1431,10 @@ void main() {
           expect(find.text('系统'), findsOneWidget);
           expect(find.text('浅色'), findsOneWidget);
           expect(find.text('深色'), findsOneWidget);
-          expect(find.text('主色'), findsOneWidget);
+          expect(find.text('整套外观'), findsOneWidget);
+          _expectByKey(const ValueKey('profile-theme-appearance-classic'));
+          expect(find.text('收支配色'), findsOneWidget);
+          _expectByKey(const ValueKey('profile-theme-palette-teal'));
           expect(find.text('主题色模板'), findsNothing);
           expect(
             find.byKey(const ValueKey('profile-theme-curation-rail')),
@@ -1493,36 +1513,15 @@ void main() {
         );
 
         await tester.scrollUntilVisible(
-          find.byKey(const ValueKey('profile-settings-theme-panel')),
-          360,
+          find.byKey(const ValueKey('profile-save')),
+          280,
           scrollable: find.byType(Scrollable).first,
         );
         await tester.pumpAndSettle();
-        expect(
-          find.byKey(const ValueKey('profile-settings-theme-panel')),
-          findsOneWidget,
-        );
-        expect(find.text('外观'), findsOneWidget);
-        expect(find.text('模式'), findsOneWidget);
-        expect(find.text('跟随系统'), findsOneWidget);
-        expect(find.text('浅色模式'), findsOneWidget);
-        expect(find.text('深色模式'), findsOneWidget);
-        expect(find.text('主色'), findsOneWidget);
-        expect(find.text('设置主题中心'), findsNothing);
-        expect(find.text('模板数量'), findsNothing);
-        expect(
-          find.byKey(const ValueKey('profile-settings-theme-template-matrix')),
-          findsNothing,
-        );
-        expect(find.text('推荐主题策展'), findsNothing);
-        expect(find.text('财务语义预览'), findsNothing);
-        expect(find.text('黑曜蓝'), findsNothing);
+        expect(find.text('外观'), findsNothing);
+        expect(find.text('收支配色'), findsNothing);
+        _expectByKey(const ValueKey('profile-save'));
         _expectStableVisualFrame(tester);
-        await _capturePremiumScreenshot(
-          binding,
-          tester,
-          'profile-settings-appearance-${variant.name}',
-        );
       });
     }
   });
@@ -1779,9 +1778,12 @@ Future<List<int>> _takeRepaintBoundaryScreenshot() async {
 }
 
 class _PreviewAuthController extends AuthController {
-  _PreviewAuthController(super.ref, {required AuthState state}) {
-    this.state = state;
-  }
+  _PreviewAuthController({required this.initialState});
+
+  final AuthState initialState;
+
+  @override
+  AuthState build() => initialState;
 
   @override
   Future<void> bootstrap() async {}
@@ -1885,8 +1887,7 @@ const _aiReports = [
     periodEnd: '2026-05-24T23:59:59Z',
     providerName: 'DeepSeek',
     model: 'deepseek-v4-flash',
-    contentJson:
-        '{"summary":"支出结构稳定","highlights":["净现金流为正"],"risks":["餐饮预算接近上限"],"suggestions":["下周继续保持每日记录"]}',
+    contentJson: '{"summary":"支出结构稳定","highlights":["净现金流为正"],"risks":["餐饮预算接近上限"],"suggestions":["下周继续保持每日记录"]}',
   ),
 ];
 
@@ -2210,9 +2211,6 @@ class _FakeDataManagementRepository implements DataManagementRepository {
   Future<List<AutoBackupFile>?> listAutoBackupFiles() async {
     return (await getAutoBackupOverview()).files;
   }
-
-  @override
-  Future<void> restoreBackup(PlatformFile file) async {}
 
   @override
   Future<TransactionImportPreview> previewTransactionImport(
@@ -3070,9 +3068,12 @@ class _FakeProfileRepository implements ProfileRepository {
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.initialPalette);
+
+  final AppThemePalette initialPalette;
+
+  @override
+  AppThemeSettings build() => AppThemeSettings(palette: initialPalette);
 
   @override
   Future<void> load() async {}

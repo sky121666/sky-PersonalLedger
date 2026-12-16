@@ -1,0 +1,12 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:orientation="horizontal" android:layout_width="match_parent"
+    android:layout_height="match_parent" android:background="@drawable/ledger_surface">
+    <TextView android:id="@+id/ledger_transaction" android:text="@string/ledger_transaction"
+        android:layout_width="0dp" android:layout_weight="1" android:layout_height="match_parent"
+        android:gravity="center" android:textColor="@color/ledger_text" android:textSize="15sp"
+        android:background="?android:attr/selectableItemBackground"/>
+    <TextView android:id="@+id/ledger_smart" android:text="@string/ledger_smart"
+        android:layout_width="0dp" android:layout_weight="1.25" android:layout_height="match_parent"
+        android:gravity="center" android:textColor="@color/ledger_text" android:textSize="15sp"
+        android:background="?android:attr/selectableItemBackground"/>
+</LinearLayout>

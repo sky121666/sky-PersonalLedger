@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/widgets/auth_flow_shell.dart';
@@ -143,7 +143,8 @@ void main() {
         ),
       );
 
-      expect(find.text('先在浏览器初始化'), findsOneWidget);
+      expect(find.text('在手机上初始化'), findsOneWidget);
+      expect(find.textContaining('浏览器'), findsOneWidget);
       expect(find.textContaining('初始化令牌'), findsOneWidget);
       expect(find.byType(TextField), findsNothing);
       expect(
@@ -190,7 +191,14 @@ void main() {
         ),
       );
 
-      await tester.tap(find.byKey(const ValueKey('profile-logout')));
+      final logout = find.byKey(const ValueKey('profile-logout'));
+      await tester.scrollUntilVisible(
+        logout,
+        220,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(logout);
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, '退出'));
       await tester.pumpAndSettle();
@@ -239,9 +247,8 @@ Future<_TestAuthController> _pumpAuthPage(
     ProviderScope(
       overrides: [
         authRepositoryProvider.overrideWithValue(repository),
-        authControllerProvider.overrideWith((ref) {
+        authControllerProvider.overrideWith(() {
           controller = _TestAuthController(
-            ref,
             repository: repository,
             initialState: state,
           );
@@ -278,17 +285,13 @@ Future<void> _scrollIntoTapArea(WidgetTester tester, Finder finder) async {
 }
 
 class _TestAuthController extends AuthController {
-  _TestAuthController(
-    super.ref, {
-    required _FakeAuthRepository repository,
-    required AuthState initialState,
-  }) : _repository = repository {
-    state = initialState;
-  }
+  _TestAuthController({required this._repository, required this.initialState});
+  final AuthState initialState;
+  @override
+  AuthState build() => initialState;
 
   final _FakeAuthRepository _repository;
 
-  @override
   AuthState get debugState => state;
 
   @override

@@ -72,6 +72,7 @@ class UserProfile {
     this.avatar = '',
     this.bio = '',
     this.lastLoginAt,
+    this.homePreset,
   });
 
   final int id;
@@ -82,6 +83,7 @@ class UserProfile {
   final String bio;
   final String createdAt;
   final String? lastLoginAt;
+  final String? homePreset;
 
   String get displayName => nickname.isEmpty ? username : nickname;
 
@@ -99,6 +101,9 @@ class UserProfile {
       bio: map['bio'] as String? ?? '',
       createdAt: map['created_at'] as String? ?? '',
       lastLoginAt: map['last_login_at'] as String?,
+      homePreset: map['home_preset'] is String
+          ? map['home_preset'] as String
+          : null,
     );
   }
 }

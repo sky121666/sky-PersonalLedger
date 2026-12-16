@@ -36,9 +36,8 @@ class _AIReportsEmptyState extends StatelessWidget {
                   children: [
                     Text(
                       '还没有报告',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -101,9 +100,8 @@ class _AIReportGeneratingSurface extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 '正在生成报告',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -185,9 +183,8 @@ class _AIReportCard extends StatelessWidget {
           ),
           title: Text(
             title,
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w700),
           ),
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 6),
@@ -198,9 +195,8 @@ class _AIReportCard extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   report.providerName,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelMedium?.copyWith(color: colorScheme.outline),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: colorScheme.outline),
                 ),
                 if (parsed.summary.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -296,9 +292,8 @@ class _AIReportAccountChanges extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               '账户变化',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -358,10 +353,8 @@ class _AIReportStatusChip extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         child: Text(
           label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: color,
-            fontWeight: FontWeight.w700,
-          ),
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: color, fontWeight: FontWeight.w700),
         ),
       ),
     );
@@ -442,9 +435,8 @@ class _AIReportSection extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               title,
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
           ],
         ),

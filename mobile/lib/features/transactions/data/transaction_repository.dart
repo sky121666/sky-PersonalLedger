@@ -32,7 +32,10 @@ class TransactionRepository {
       );
     }
     return data.copyWith(
-      list: data.list.where((item) => !item.isSystemSeed).toList(),
+      // 服务端默认已排除系统种子；客户端仅在未显式要求时做兜底过滤。
+      list: query.includeSystem
+          ? data.list
+          : data.list.where((item) => !item.isSystemSeed).toList(),
     );
   }
 

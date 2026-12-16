@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/core/auth/auth_token_pair.dart';
@@ -8,6 +9,26 @@ import 'package:personal_ledger/features/auth/application/auth_controller.dart';
 import 'package:personal_ledger/features/auth/data/auth_repository.dart';
 
 void main() {
+  for (final unavailable in [false, true]) {
+    test(unavailable ? '加密存储读取失败时返回连接页' : '本机存储重置后返回连接页', () async {
+      final container = ProviderContainer.test(
+        overrides: [
+          secureStorageServiceProvider.overrideWithValue(
+            unavailable ? _UnreadableStorage() : _FakeSecureStorage(),
+          ),
+        ],
+      );
+      await _waitForAuthStage(
+        container,
+        predicate: (stage) => stage != AuthStage.checking,
+      );
+      final state = container.read(authControllerProvider);
+      expect(state.stage, AuthStage.serverRequired);
+      expect(state.serverUrl, isNull);
+      expect(state.errorMessage, unavailable ? isNotNull : isNull);
+    });
+  }
+
   test(
     'connectServer strips FormatException prefix from validation errors',
     () async {
@@ -79,37 +100,34 @@ void main() {
     },
   );
 
-  test(
-    'bootstrap blocks a stored local HTTP URL until that exact URL is acknowledged',
-    () async {
-      final storage = _FakeSecureStorage()
-        ..serverUrl = 'http://192.168.1.20:8080'
-        ..insecureLocalHttpAcknowledgedUrl = 'http://192.168.1.21:8080'
-        ..accessToken = 'stored-access'
-        ..refreshToken = 'stored-refresh';
-      final repository = _FakeAuthRepository();
-      final container = ProviderContainer(
-        overrides: [
-          secureStorageServiceProvider.overrideWithValue(storage),
-          authRepositoryProvider.overrideWithValue(repository),
-        ],
-      );
-      addTearDown(container.dispose);
+  test('bootstrap blocks a stored local HTTP URL until that exact URL is acknowledged', () async {
+    final storage = _FakeSecureStorage()
+      ..serverUrl = 'http://192.168.1.20:8080'
+      ..insecureLocalHttpAcknowledgedUrl = 'http://192.168.1.21:8080'
+      ..accessToken = 'stored-access'
+      ..refreshToken = 'stored-refresh';
+    final repository = _FakeAuthRepository();
+    final container = ProviderContainer(
+      overrides: [
+        secureStorageServiceProvider.overrideWithValue(storage),
+        authRepositoryProvider.overrideWithValue(repository),
+      ],
+    );
+    addTearDown(container.dispose);
 
-      await _waitForAuthStage(
-        container,
-        predicate: (stage) => stage != AuthStage.checking,
-      );
+    await _waitForAuthStage(
+      container,
+      predicate: (stage) => stage != AuthStage.checking,
+    );
 
-      final state = container.read(authControllerProvider);
-      expect(state.stage, AuthStage.serverRequired);
-      expect(state.serverUrl, 'http://192.168.1.20:8080');
-      expect(state.errorMessage, contains('需要确认风险'));
-      expect(await storage.readAccessToken(), isNull);
-      expect(await storage.readRefreshToken(), isNull);
-      expect(repository.getStatusCalls, 0);
-    },
-  );
+    final state = container.read(authControllerProvider);
+    expect(state.stage, AuthStage.serverRequired);
+    expect(state.serverUrl, 'http://192.168.1.20:8080');
+    expect(state.errorMessage, contains('需要确认风险'));
+    expect(await storage.readAccessToken(), isNull);
+    expect(await storage.readRefreshToken(), isNull);
+    expect(repository.getStatusCalls, 0);
+  });
 
   for (final storedUrl in <String>[
     'http://ledger.example.com',
@@ -406,4 +424,10 @@ class _FakeAuthRepository implements AuthRepository {
       throw error;
     }
   }
+}
+
+class _UnreadableStorage extends _FakeSecureStorage {
+  @override
+  Future<String?> readServerUrl() async =>
+      throw PlatformException(code: 'unreadable');
 }

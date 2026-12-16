@@ -149,7 +149,7 @@ void main() {
     expect(repository.calls, hasLength(1));
     container.invalidate(reminderRepositoryProvider);
     expect(container.read(reminderPaymentControllerProvider)['r1'], isNotNull);
-    container.read(ledgerSessionRevisionProvider.notifier).state++;
+    container.read(ledgerSessionRevisionProvider.notifier).bump();
     expect(container.read(reminderPaymentControllerProvider), isEmpty);
     repository.gate!.complete();
     await first;

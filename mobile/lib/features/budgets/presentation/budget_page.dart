@@ -1,10 +1,10 @@
-import 'dart:math' as math;
-
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
 import '../../../core/network/api_exception.dart';
+import '../../../core/providers/core_providers.dart';
+
 import 'package:go_router/go_router.dart';
 
 import '../../../app/router/app_route_paths.dart';
@@ -16,6 +16,8 @@ import '../../../app/widgets/ledger_icon.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../categories/data/category.dart';
 import '../../family/data/family_repository.dart';
+import '../../home/data/home_repository.dart';
+import '../../transactions/presentation/transaction_drilldown.dart';
 import '../application/budget_revision_amount.dart';
 import '../application/budget_revision_controller.dart';
 import '../data/budget_repository.dart';
@@ -41,6 +43,8 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       appBar: AppBar(title: const Text('预算')),
       body: Column(
         children: [
+          if (_busyAction == 'review')
+            const LinearProgressIndicator(semanticsLabel: '正在核对生效月额度'),
           if (pending != null)
             Padding(
               padding: const EdgeInsets.all(16),
@@ -83,11 +87,11 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
                 onAddCategory: () => _openCategoryBudgetDialog(dashboard),
                 onAddMember: () => _openMemberBudgetDialog(
                   dashboard,
-                  familyMembersState.valueOrNull ?? const [],
+                  familyMembersState.value ?? const [],
                 ),
                 onDeleteCategory: _deleteCategoryBudget,
                 onDeleteMember: _deleteMemberBudget,
-                familyMembers: familyMembersState.valueOrNull ?? const [],
+                familyMembers: familyMembersState.value ?? const [],
               ),
             ),
           ),
@@ -114,9 +118,8 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
   Future<void> _openCategoryBudgetDialog(BudgetDashboard dashboard) async {
     final categories = dashboard.availableExpenseCategories;
     if (categories.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('所有支出分类都已设置预算')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('所有支出分类都已设置预算')));
       return;
     }
     final initialCategory = categories.firstWhere(
@@ -141,9 +144,8 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
   ) async {
     final enabledMembers = members.where((member) => member.isEnabled).toList();
     if (enabledMembers.isEmpty) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('补充家庭成员')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('补充家庭成员')));
       return;
     }
 
@@ -183,9 +185,15 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
     bool stopping = false,
   }) async {
     final list = dashboard.budgetList;
-    if (!_canStartRevision(list)) {
-      return;
-    }
+    if (_busyAction != null || !_canStartRevision(list)) return;
+    // Both the form and a month lookup can outlive the ledger that opened them.
+    final repository = ref.read(budgetRepositoryProvider);
+    final session = ref.read(ledgerSessionRevisionProvider);
+    final controller = ref.read(budgetRevisionControllerProvider.notifier);
+    bool isCurrent() =>
+        mounted &&
+        ref.read(budgetRepositoryProvider) == repository &&
+        ref.read(ledgerSessionRevisionProvider) == session;
     final result = await _showBudgetFormDialog(
       context: context,
       title: title,
@@ -199,22 +207,63 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       allowTotalScope: allowTotalScope,
       stopping: stopping,
     );
-    if (result == null || !mounted) return;
-    final confirmed = await showAppConfirmDialog(
-      context: context,
-      title: stopping ? '确认停用预算' : '确认预算生效',
-      message:
-          '${result.effectiveMonth} 起${stopping ? '停用' : '生效'}，'
-          '并沿用至后续变更。既往额度不回填。'
-          '\n月份按账本时区 ${list.metadata!.monthTimezone} 计算。',
-      confirmText: stopping ? '确认停用' : '确认生效',
-      isDanger: stopping,
-    );
-    if (!confirmed || !mounted) return;
-    final scope = list.scope(
+    if (result == null || !isCurrent()) return;
+    final metadata = list.metadata!;
+    final settingMember = !stopping && result.memberId?.isNotEmpty == true;
+    var scopeList = list;
+    if (settingMember && result.effectiveMonth != metadata.month) {
+      setState(() {
+        _busyAction = 'review';
+        _errorMessage = null;
+      });
+      try {
+        final target = await repository.getList(month: result.effectiveMonth);
+        if (!mounted ||
+            !isCurrent() ||
+            ModalRoute.of(context)?.isCurrent == false) {
+          return;
+        }
+        final month = target?.metadata;
+        if (target == null ||
+            month == null ||
+            !month.supportsRevisions ||
+            month.month != result.effectiveMonth ||
+            (month.month != month.currentMonth &&
+                month.month != month.nextMonth)) {
+          throw const FormatException('预算月份不匹配');
+        }
+        scopeList = target;
+      } catch (_) {
+        if (isCurrent()) setState(() => _errorMessage = '目标月份预算读取失败，未提交，请重试');
+        return;
+      } finally {
+        if (mounted) setState(() => _busyAction = null);
+      }
+    }
+
+    final scope = scopeList.scope(
       categoryId: result.categoryId,
       memberId: result.memberId,
     );
+    if (!mounted) return;
+    final confirmed = await showAppConfirmDialog(
+      context: context,
+      title: stopping ? '确认停用预算' : '确认预算生效',
+      message: settingMember
+          ? _memberRevisionMessage(
+              result,
+              scope,
+              members,
+              categories,
+              scopeList.metadata!,
+            )
+          : '${result.effectiveMonth} 起${stopping ? '停用' : '生效'}，'
+                '并沿用至后续变更。既往额度不回填。'
+                '\n月份按账本时区 ${metadata.monthTimezone} 计算。',
+      confirmText: stopping ? '确认停用' : '确认生效',
+      isDanger: stopping,
+    );
+    if (!confirmed || !isCurrent()) return;
     final request = BudgetRevisionRequest(
       categoryId: result.categoryId,
       memberId: result.memberId,
@@ -228,8 +277,7 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       action: 'total',
       successMessage:
           '预算已确认从 ${result.effectiveMonth} 起${stopping ? '停用' : '生效'}',
-      request: () =>
-          ref.read(budgetRevisionControllerProvider.notifier).submit(request),
+      request: () => controller.submit(request),
     );
   }
 
@@ -238,7 +286,7 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
   Future<void> _deleteMemberBudget(BudgetItem budget) => _stopBudget(budget);
 
   Future<void> _stopBudget(BudgetItem budget) async {
-    final dashboard = ref.read(budgetDashboardProvider).valueOrNull;
+    final dashboard = ref.read(budgetDashboardProvider).value;
     if (dashboard == null) return;
     await _openScopeDialog(
       dashboard,
@@ -269,9 +317,10 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
       }
       ref.invalidate(budgetDashboardProvider);
       ref.invalidate(memberBudgetsProvider);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage)));
+      ref.invalidate(homeSummaryByPeriodProvider);
+      ref.invalidate(homeSummaryProvider);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(successMessage)));
     } catch (error) {
       if (!mounted) {
         return;
@@ -292,6 +341,37 @@ class _BudgetPageState extends ConsumerState<BudgetPage> {
 String _budgetTargetName(String value) {
   final name = value.trim();
   return name.isEmpty ? '预算' : name;
+}
+
+String _memberRevisionMessage(
+  _BudgetFormResult result,
+  BudgetItem? scope,
+  List<FamilyMember> members,
+  List<Category> categories,
+  BudgetMetadata metadata,
+) {
+  final member = members.where((m) => m.id == result.memberId).firstOrNull;
+  final category = categories
+      .where((c) => c.id == result.categoryId)
+      .firstOrNull;
+  final name = member?.name ?? scope?.memberName ?? result.memberId!;
+  final label = result.categoryId?.isNotEmpty == true
+      ? category?.name ?? scope?.categoryName ?? result.categoryId!
+      : '成员总预算';
+  return '修改对象：$name · $label'
+      '\n已有额度：${_memberAllowance(scope)}'
+      '\n新额度：${_formatMoney(result.amount)}'
+      '\n生效月：${result.effectiveMonth} 起生效，沿用至后续变更。既往额度不回填。'
+      '\n月份按账本时区 ${metadata.monthTimezone} 计算。取消不会写入。';
+}
+
+String _memberAllowance(BudgetItem? scope) {
+  if (scope == null || scope.scopeBasis == 'unknown') return '未记录';
+  if (scope.scopeBasis == 'inactive' || !scope.isActive) return '已停用';
+  if (scope.scopeBasis == 'current_settings_trial') {
+    return scope.amount == null ? '试算' : '试算 ${_formatMoney(scope.amount)}';
+  }
+  return scope.amount == null ? '未记录' : _formatMoney(scope.amount);
 }
 
 class _BudgetContent extends StatelessWidget {
@@ -342,6 +422,7 @@ class _BudgetContent extends StatelessWidget {
             final row = rows[index];
             return _BudgetRowTile(
               row: row,
+              month: _budgetDrilldownMonth(dashboard.budgetList.metadata),
               busyAction: busyAction,
               onEditTotal: onEditTotal,
               onAddCategory: onAddCategory,
@@ -356,6 +437,14 @@ class _BudgetContent extends StatelessWidget {
   }
 }
 
+final _budgetMonthPattern = RegExp(r'^[1-9]\d{3}-(0[1-9]|1[0-2])$');
+
+/// 预算已用额度必须跟随服务端账本月份；无法确认月份时不提供明细入口。
+String? _budgetDrilldownMonth(BudgetMetadata? metadata) {
+  final month = metadata?.month.trim() ?? '';
+  return _budgetMonthPattern.hasMatch(month) ? month : null;
+}
+
 List<_BudgetRow> _buildBudgetRows({
   required String? errorMessage,
   required BudgetListResponse budgetList,
@@ -368,20 +457,18 @@ List<_BudgetRow> _buildBudgetRows({
       const _BudgetRow.gap(12),
     ],
     _BudgetRow.summary(budgetList.totalBudget),
-    const _BudgetRow.gap(16),
+    const _BudgetRow.gap(12),
     _BudgetRow.categoryHeader(
       count: budgetList.categoryBudgets.length,
       availableCount: availableCategoryCount,
     ),
-    const _BudgetRow.gap(8),
-    if (budgetList.categoryBudgets.isEmpty)
-      _BudgetRow.emptyCategory(availableCount: availableCategoryCount)
-    else
-      for (final budget in budgetList.categoryBudgets) ...[
+    if (budgetList.categoryBudgets.isEmpty) ...[
+      const _BudgetRow.gap(8),
+      _BudgetRow.emptyCategory(availableCount: availableCategoryCount),
+    ] else
+      for (final budget in budgetList.categoryBudgets)
         _BudgetRow.category(budget),
-        const _BudgetRow.gap(8),
-      ],
-    const _BudgetRow.gap(16),
+    const _BudgetRow.gap(12),
     _BudgetRow.memberPanel(
       budgets: budgetList.memberBudgets,
       count: budgetList.memberBudgets.length,
@@ -393,6 +480,7 @@ List<_BudgetRow> _buildBudgetRows({
 class _BudgetRowTile extends StatelessWidget {
   const _BudgetRowTile({
     required this.row,
+    required this.month,
     required this.busyAction,
     required this.onEditTotal,
     required this.onAddCategory,
@@ -402,6 +490,7 @@ class _BudgetRowTile extends StatelessWidget {
   });
 
   final _BudgetRow row;
+  final String? month;
   final String? busyAction;
   final VoidCallback onEditTotal;
   final VoidCallback onAddCategory;
@@ -419,6 +508,7 @@ class _BudgetRowTile extends StatelessWidget {
       ),
       _BudgetRowKind.summary => _BudgetSummaryCard(
         budget: row.budget,
+        month: month,
         busy: busyAction == 'total',
         onEdit: onEditTotal,
       ),
@@ -432,11 +522,13 @@ class _BudgetRowTile extends StatelessWidget {
       ),
       _BudgetRowKind.category => _CategoryBudgetCard(
         budget: row.budget!,
+        month: month,
         busy: busyAction == 'delete-${row.budget!.id}',
         onDelete: () => onDeleteCategory(row.budget!),
       ),
       _BudgetRowKind.memberPanel => _MemberBudgetPanel(
         budgets: row.budgets,
+        month: month,
         count: row.count,
         availableMemberCount: row.availableCount,
         busyAction: busyAction,
@@ -619,11 +711,13 @@ class _MessagePanel extends StatelessWidget {
 class _BudgetSummaryCard extends StatelessWidget {
   const _BudgetSummaryCard({
     required this.budget,
+    required this.month,
     required this.busy,
     required this.onEdit,
   });
 
   final BudgetItem? budget;
+  final String? month;
   final bool busy;
   final VoidCallback onEdit;
 
@@ -634,6 +728,14 @@ class _BudgetSummaryCard extends StatelessWidget {
     final amount = totalBudget?.amount;
     final remaining = totalBudget?.remaining;
     final percentage = totalBudget?.percentage;
+    final totalMonth = month;
+    final usedDrilldown = totalBudget != null && totalMonth != null
+        ? () => openTransactionDrilldown(
+            context,
+            source: 'budgets',
+            month: totalMonth,
+          )
+        : null;
     final statusColor = totalBudget == null
         ? Theme.of(context).colorScheme.primary
         : _budgetStatusColor(context, percentage);
@@ -660,9 +762,8 @@ class _BudgetSummaryCard extends StatelessWidget {
                   children: [
                     Text(
                       '本月预算',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -694,22 +795,16 @@ class _BudgetSummaryCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          if (totalBudget == null)
-            Text(
-              '未设置',
-              style: Theme.of(
-                context,
-              ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
-            )
-          else if (!totalBudget.hasKnownAllowance) ...[
-            Text(
-              totalBudget.basisLabel ?? '额度未知',
-              style: Theme.of(context).textTheme.headlineSmall,
+          if (totalBudget != null) const SizedBox(height: 8),
+          if (totalBudget != null && !totalBudget.hasKnownAllowance) ...[
+            _BudgetMetricLine(
+              key: const ValueKey('budget-total-spent-drilldown'),
+              label: '已用',
+              value: _formatMoney(used),
+              onTap: usedDrilldown,
+              semanticLabel: '查看总预算已用明细',
             ),
-            const SizedBox(height: 10),
-            _BudgetMetricLine(label: '已用', value: _formatMoney(used)),
-          ] else ...[
+          ] else if (totalBudget != null) ...[
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -733,39 +828,44 @@ class _BudgetSummaryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 4),
-            Text(
-              _formatMoney(remaining),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w800,
-                color: remaining! >= 0
-                    ? Theme.of(context).colorScheme.onSurface
-                    : Theme.of(context).colorScheme.error,
-                fontFeatures: const [FontFeature.tabularFigures()],
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                _formatMoney(remaining),
+                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: remaining! >= 0
+                      ? Theme.of(context).colorScheme.onSurface
+                      : Theme.of(context).colorScheme.error,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ),
             const SizedBox(height: 10),
             _BudgetProgressBar(percentage: percentage),
             const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: _BudgetMetricLine(
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  _BudgetMetricLine(
+                    key: const ValueKey('budget-total-spent-drilldown'),
                     label: '已用',
                     value: _formatMoney(used),
                     valueColor: statusColor,
+                    onTap: usedDrilldown,
+                    semanticLabel: '查看总预算已用明细',
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _BudgetMetricLine(
+                  _BudgetMetricLine(
                     label: '总额',
                     value: _formatMoney(amount),
                     alignEnd: true,
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ],
         ],
@@ -838,123 +938,40 @@ class _EmptyCategoryBudgetCard extends StatelessWidget {
 class _CategoryBudgetCard extends StatelessWidget {
   const _CategoryBudgetCard({
     required this.budget,
+    required this.month,
     required this.busy,
     required this.onDelete,
   });
 
   final BudgetItem budget;
+  final String? month;
   final bool busy;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
-    final statusColor = _budgetStatusColor(context, budget.percentage);
-    final riskText = _budgetRiskText(budget);
+    final categoryName = budget.categoryName.trim().isEmpty
+        ? '未命名分类'
+        : budget.categoryName.trim();
+    final categoryId = budget.categoryId?.trim() ?? '';
+    final drilldownMonth = month;
+    final drilledCategory = drilldownMonth != null && categoryId.isNotEmpty
+        ? () => openTransactionDrilldown(
+            context,
+            source: 'budgets',
+            month: drilldownMonth,
+            categoryId: categoryId,
+            label: categoryName,
+          )
+        : null;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      decoration: BoxDecoration(
-        border: Border(bottom: BorderSide(color: colorScheme.outlineVariant)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              IconBadge(
-                icon: Icons.category_outlined,
-                color: statusColor,
-                size: 36,
-                iconSize: 18,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      budget.categoryName.isEmpty
-                          ? '未命名分类'
-                          : budget.categoryName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${_formatMoney(budget.spent)} / ${_formatMoney(budget.amount)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    _budgetPercentageText(budget),
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _budgetRemainingText(budget),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 4),
-              IconButton(
-                key: ValueKey('budget-category-delete-${budget.id}'),
-                onPressed: busy ? null : onDelete,
-                icon: busy
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.pause_circle_outline),
-                color: colorScheme.error,
-                tooltip:
-                    '停用${budget.categoryName.isEmpty ? '未命名分类' : budget.categoryName}预算',
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (budget.hasKnownAllowance)
-            _BudgetProgressBar(percentage: budget.percentage),
-          const SizedBox(height: 5),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  riskText ?? '提醒 ${budget.alertThreshold}%',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: riskText == null ? colorScheme.outline : statusColor,
-                    fontWeight: riskText == null ? null : FontWeight.w700,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    return _BudgetDetail(
+      budget: budget,
+      title: categoryName,
+      member: false,
+      onSpent: drilledCategory,
+      busy: busy,
+      onDelete: onDelete,
     );
   }
 }
@@ -1030,9 +1047,8 @@ class _CompactBudgetEmptyState extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -1070,6 +1086,7 @@ class _CompactBudgetEmptyState extends StatelessWidget {
 class _MemberBudgetPanel extends StatelessWidget {
   const _MemberBudgetPanel({
     required this.budgets,
+    required this.month,
     required this.count,
     required this.availableMemberCount,
     required this.busyAction,
@@ -1078,6 +1095,7 @@ class _MemberBudgetPanel extends StatelessWidget {
   });
 
   final List<BudgetItem> budgets;
+  final String? month;
   final int count;
   final int availableMemberCount;
   final String? busyAction;
@@ -1097,9 +1115,8 @@ class _MemberBudgetPanel extends StatelessWidget {
         childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
         title: Text(
           '成员',
-          style: Theme.of(
-            context,
-          ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.bold),
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.bold),
         ),
         subtitle: Text('$count / ${count + availableMemberCount}'),
         trailing: Row(
@@ -1121,6 +1138,7 @@ class _MemberBudgetPanel extends StatelessWidget {
             for (final budget in budgets)
               _MemberBudgetCard(
                 budget: budget,
+                month: month,
                 busy: busyAction == 'delete-${budget.id}',
                 onDelete: () => onDelete(budget),
               ),
@@ -1145,24 +1163,77 @@ class _BudgetDependencyAction {
 class _MemberBudgetCard extends StatelessWidget {
   const _MemberBudgetCard({
     required this.budget,
+    required this.month,
     required this.busy,
     required this.onDelete,
   });
 
   final BudgetItem budget;
+  final String? month;
+  final bool busy;
+  final VoidCallback onDelete;
+
+  @override
+  Widget build(BuildContext context) {
+    final memberName = budget.memberName.isEmpty ? '家庭成员' : budget.memberName;
+    final title = budget.categoryName.isEmpty
+        ? memberName
+        : '$memberName · ${budget.categoryName}';
+    final memberId = budget.memberId?.trim() ?? '';
+    final categoryId = budget.categoryId?.trim() ?? '';
+    final drilldownMonth = month;
+    final memberLabel = budget.categoryName.trim().isEmpty
+        ? memberName
+        : budget.categoryName.trim();
+    final drilledMember = drilldownMonth != null && memberId.isNotEmpty
+        ? () => openTransactionDrilldown(
+            context,
+            source: 'budgets',
+            month: drilldownMonth,
+            memberId: memberId,
+            categoryId: categoryId.isEmpty ? null : categoryId,
+            label: memberLabel,
+          )
+        : null;
+
+    return _BudgetDetail(
+      budget: budget,
+      title: title,
+      member: true,
+      onSpent: drilledMember,
+      busy: busy,
+      onDelete: onDelete,
+    );
+  }
+}
+
+class _BudgetDetail extends StatelessWidget {
+  const _BudgetDetail({
+    required this.budget,
+    required this.title,
+    required this.member,
+    required this.onSpent,
+    required this.busy,
+    required this.onDelete,
+  });
+  final BudgetItem budget;
+  final String title;
+  final bool member;
+  final VoidCallback? onSpent;
   final bool busy;
   final VoidCallback onDelete;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final memberName = budget.memberName.isEmpty ? '家庭成员' : budget.memberName;
-    final title = budget.categoryName.isEmpty
-        ? memberName
-        : '$memberName · ${budget.categoryName}';
     final statusColor = _budgetStatusColor(context, budget.percentage);
     final riskText = _budgetRiskText(budget);
-
+    final scope = member ? 'member' : 'category';
+    final moneyStyle = Theme.of(context).textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w700,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(
@@ -1172,64 +1243,43 @@ class _MemberBudgetCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               IconBadge(
-                icon: Icons.person_outline,
+                icon: member ? Icons.person_outline : Icons.category_outlined,
                 color: statusColor,
                 size: 36,
                 iconSize: 18,
               ),
               const SizedBox(width: 10),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      '${_formatMoney(budget.spent)} / ${_formatMoney(budget.amount)}',
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: colorScheme.onSurfaceVariant,
-                        fontWeight: FontWeight.w700,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    _budgetPercentageText(budget),
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: statusColor,
-                      fontWeight: FontWeight.w800,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+              if (budget.hasKnownAllowance)
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        _budgetPercentageText(budget),
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: statusColor,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    _budgetRemainingText(budget),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                      fontWeight: FontWeight.w700,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
+                ),
               const SizedBox(width: 4),
               IconButton(
-                key: ValueKey('budget-member-delete-${budget.id}'),
+                key: ValueKey('budget-$scope-delete-${budget.id}'),
                 onPressed: busy ? null : onDelete,
                 icon: busy
                     ? const SizedBox(
@@ -1243,7 +1293,36 @@ class _MemberBudgetCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              children: [
+                _BudgetDrilldownLink(
+                  key: ValueKey('budget-$scope-spent-${budget.id}'),
+                  semanticLabel: '查看$title已用明细',
+                  onTap: onSpent,
+                  child: Text(
+                    budget.hasKnownAllowance
+                        ? '${_formatMoney(budget.spent)} / ${_formatMoney(budget.amount)}'
+                        : _formatMoney(budget.spent),
+                    style: moneyStyle,
+                  ),
+                ),
+                if (budget.hasKnownAllowance)
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      _budgetRemainingText(budget),
+                      style: moneyStyle,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 5),
           if (budget.hasKnownAllowance)
             _BudgetProgressBar(percentage: budget.percentage),
           const SizedBox(height: 5),
@@ -1269,45 +1348,103 @@ class _MemberBudgetCard extends StatelessWidget {
 
 class _BudgetMetricLine extends StatelessWidget {
   const _BudgetMetricLine({
+    super.key,
     required this.label,
     required this.value,
     this.valueColor,
     this.alignEnd = false,
+    this.onTap,
+    this.semanticLabel,
   });
 
   final String label;
   final String value;
   final Color? valueColor;
   final bool alignEnd;
+  final VoidCallback? onTap;
+  final String? semanticLabel;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return Column(
-      crossAxisAlignment: alignEnd
-          ? CrossAxisAlignment.end
-          : CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: colorScheme.onSurfaceVariant,
-            fontWeight: FontWeight.w800,
+    return _BudgetDrilldownLink(
+      semanticLabel: semanticLabel ?? '查看$label明细',
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: alignEnd
+            ? CrossAxisAlignment.end
+            : CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: colorScheme.onSurfaceVariant,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 2),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              value,
+              textAlign: alignEnd ? TextAlign.right : TextAlign.left,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: valueColor ?? colorScheme.onSurface,
+                fontWeight: FontWeight.w900,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 仅在能确定明细范围时展示入口，编辑、停用仍独立操作。
+class _BudgetDrilldownLink extends StatelessWidget {
+  const _BudgetDrilldownLink({
+    super.key,
+    required this.semanticLabel,
+    required this.onTap,
+    required this.child,
+  });
+
+  final String semanticLabel;
+  final VoidCallback? onTap;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tap = onTap;
+    if (tap == null) {
+      return child;
+    }
+    return Semantics(
+      container: true,
+      button: true,
+      label: semanticLabel,
+      onTap: tap,
+      child: ExcludeSemantics(
+        child: InkWell(
+          onTap: tap,
+          borderRadius: BorderRadius.circular(6),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(child: child),
+                Icon(
+                  Icons.chevron_right_rounded,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.primary,
+                ),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: 2),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          textAlign: alignEnd ? TextAlign.right : TextAlign.left,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: valueColor ?? colorScheme.onSurface,
-            fontWeight: FontWeight.w900,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
-      ],
+      ),
     );
   }
 }
@@ -1338,9 +1475,8 @@ class _SectionTitle extends StatelessWidget {
             children: [
               Text(
                 title,
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w900),
               ),
               if (subtitle != null) ...[
                 const SizedBox(height: 2),
@@ -1370,8 +1506,11 @@ class _BudgetProgressBar extends StatelessWidget {
     return ClipRRect(
       borderRadius: BorderRadius.circular(99),
       child: LinearProgressIndicator(
-        minHeight: 10,
-        value: math.min(percentage ?? 0, 100) / 100,
+        minHeight: 6,
+        value: ((percentage ?? 0) / 100).clamp(0.0, 1.0),
+        semanticsValue: percentage == null
+            ? null
+            : '${percentage!.toStringAsFixed(0)}%',
         backgroundColor: Theme.of(context).colorScheme.surfaceContainerHighest,
         color: _budgetStatusColor(context, percentage),
       ),

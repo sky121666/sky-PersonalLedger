@@ -1,4 +1,7 @@
+import 'fixture_file.dart';
+
 import 'dart:async';
+
 import 'package:personal_ledger/app/router/app_router.dart';
 import 'package:personal_ledger/app/router/app_route_paths.dart';
 import 'package:personal_ledger/features/auth/application/auth_controller.dart';
@@ -7,7 +10,7 @@ import 'package:personal_ledger/features/home/presentation/home_page.dart';
 import 'package:personal_ledger/features/statistics/data/statistics_repository.dart';
 import 'package:personal_ledger/features/statistics/presentation/mobile_statistics_page.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
@@ -17,6 +20,7 @@ import 'package:personal_ledger/features/ai/data/ai_report_repository.dart';
 import 'package:personal_ledger/features/templates/data/template_repository.dart';
 import 'package:personal_ledger/core/providers/core_providers.dart';
 import 'package:personal_ledger/features/data_management/data/data_management_repository.dart';
+import 'package:personal_ledger/features/data_management/data/restore_session.dart';
 import 'package:personal_ledger/features/data_management/presentation/data_management_page.dart';
 
 void main() {
@@ -96,9 +100,7 @@ void main() {
       final repository = _FakeDataManagementRepository();
       final container = ProviderContainer(
         overrides: [
-          authControllerProvider.overrideWith(
-            (ref) => _AuthenticatedController(ref),
-          ),
+          authControllerProvider.overrideWith(() => _AuthenticatedController()),
           homeSummaryByPeriodProvider.overrideWith(
             (ref, query) async => throw StateError('合成离线首页'),
           ),
@@ -106,8 +108,9 @@ void main() {
             (ref, query) async => throw StateError('合成离线统计'),
           ),
           dataManagementRepositoryProvider.overrideWithValue(repository),
+          restoreSessionProvider.overrideWithValue(repository),
           backupFilePickerProvider.overrideWithValue(
-            () async => PlatformFile(
+            () async => FixtureFile(
               name: 'fixture.json',
               size: 2,
               path: '/synthetic/fixture.json',
@@ -153,7 +156,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    for (final nextAction in ['return', 'logout', 'another restore']) {
+    for (final nextAction in ['return', 'logout', 'reopen']) {
       testWidgets('恢复pending后$nextAction，迟到成功只刷新仍有效账本', (tester) async {
         tester.view.physicalSize = const Size(1200, 2200);
         tester.view.devicePixelRatio = 1;
@@ -165,15 +168,16 @@ void main() {
         final container = ProviderContainer(
           overrides: [
             authControllerProvider.overrideWith(
-              (ref) => _AuthenticatedController(ref),
+              () => _AuthenticatedController(),
             ),
             homeSummaryByPeriodProvider.overrideWith((ref, query) async {
               ref.watch(ledgerDataRevisionProvider);
               return _restoredSummary(repository.restored ? 456 : 123);
             }),
             dataManagementRepositoryProvider.overrideWithValue(repository),
+            restoreSessionProvider.overrideWithValue(repository),
             backupFilePickerProvider.overrideWithValue(
-              () async => PlatformFile(
+              () async => FixtureFile(
                 name: 'fixture.json',
                 size: 2,
                 path: '/synthetic/fixture.json',
@@ -200,23 +204,21 @@ void main() {
         expect(find.text('¥123.00'), findsWidgets);
         final originalRevision = container.read(ledgerDataRevisionProvider);
         if (nextAction == 'logout') {
-          (container.read(authControllerProvider.notifier)
-                  as _AuthenticatedController)
-              .simulateLogout();
-          container.read(ledgerSessionRevisionProvider.notifier).state++;
+          (container.read(
+            authControllerProvider.notifier,
+          ) as _AuthenticatedController).simulateLogout();
+          container.read(ledgerSessionRevisionProvider.notifier).bump();
           await tester.pumpAndSettle();
-        } else if (nextAction == 'another restore') {
-          final second = Completer<void>();
-          repository.restoreRelease = second;
-          await _startRoutedRestore(tester, container);
-          expect(repository.restoreBackupCalls, 2);
-          second.complete();
+        } else if (nextAction == 'reopen') {
+          oldRouter.push(AppRoutePaths.dataManagement);
           await tester.pumpAndSettle();
-          expect(
-            container.read(ledgerDataRevisionProvider),
-            originalRevision + 1,
-          );
-          expect(find.text('¥456.00'), findsWidgets);
+          await tester.tap(find.byKey(const ValueKey('restore-panel-toggle')));
+          await tester.pumpAndSettle();
+          expect(find.text('选择副本'), findsNothing);
+          await tester.tap(find.text('核对结果'));
+          await tester.pumpAndSettle();
+          expect(repository.restoreBackupCalls, 1);
+          expect(container.read(ledgerDataRevisionProvider), originalRevision);
         }
         first.complete();
         await tester.pumpAndSettle();
@@ -296,9 +298,107 @@ void main() {
       expect(find.textContaining('网络失败'), findsAtLeastNWidgets(1));
     });
 
+    for (final state in [
+      RestoreState.notCommitted,
+      RestoreState.pending,
+      RestoreState.completed,
+      RestoreState.unknown,
+    ]) {
+      testWidgets('暗色窄屏终止恢复可取消，确认后按实际结果处理 $state', (tester) async {
+        final repo = _FakeDataManagementRepository()
+          ..status = const RestoreOutcome(RestoreState.unknown, id: 'original');
+        await _pumpPage(
+          tester,
+          repo,
+          physicalSize: const Size(320, 640),
+          scale: 1.5,
+          theme: ThemeData.dark(),
+        );
+        final container = ProviderScope.containerOf(
+          tester.element(find.byType(DataManagementPage)),
+        );
+        final before = container.read(ledgerDataRevisionProvider);
+        Future<void> tap(String label) async {
+          final target = find.text(label);
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+          await tester.pumpAndSettle();
+        }
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('restore-panel-toggle')),
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.tap(find.byKey(const ValueKey('restore-panel-toggle')));
+        await tester.pumpAndSettle();
+        await tap('请求终止恢复');
+        await tap('取消');
+        expect(repo.cancelled, isEmpty);
+        await tap('请求终止恢复');
+        repo.status = RestoreOutcome(state, id: 'original');
+        await tap('确认终止');
+        expect(repo.cancelled, ['original']);
+        expect(repo.restoreBackupCalls, 0);
+        expect(
+          container.read(ledgerDataRevisionProvider),
+          before +
+              ([RestoreState.pending, RestoreState.completed].contains(state)
+                  ? 1
+                  : 0),
+        );
+        expect(
+          find.text('请求终止恢复'),
+          state == RestoreState.unknown ? findsOneWidget : findsNothing,
+        );
+        if (state == RestoreState.notCommitted) {
+          expect(find.text('选择副本'), findsNothing);
+          await tap('确认并返回');
+          expect(find.text('选择副本'), findsOneWidget);
+        } else if (state == RestoreState.pending) {
+          expect(find.textContaining('附件待恢复'), findsOneWidget);
+        } else if (state == RestoreState.completed) {
+          expect(find.text('数据已恢复'), findsOneWidget);
+        } else {
+          expect(find.textContaining('未能确认终止'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('账本已提交时立即刷新，重复核对不重刷，附件恢复后再同步', (tester) async {
+      final repository = _FakeDataManagementRepository()
+        ..status = const RestoreOutcome(RestoreState.pending);
+      await _pumpPage(
+        tester,
+        repository,
+        physicalSize: const Size(320, 1800),
+        scale: 1.6,
+      );
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(DataManagementPage)),
+      );
+      final before = container.read(ledgerDataRevisionProvider);
+      await tester.tap(find.byKey(const ValueKey('restore-panel-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('附件待恢复'), findsOneWidget);
+      expect(find.text('选择副本'), findsNothing);
+      expect(container.read(ledgerDataRevisionProvider), before + 1);
+      await tester.tap(find.text('核对结果'));
+      await tester.pumpAndSettle();
+      expect(container.read(ledgerDataRevisionProvider), before + 1);
+      repository.status = const RestoreOutcome(RestoreState.completed);
+      await tester.tap(find.text('核对结果'));
+      await tester.pumpAndSettle();
+      expect(repository.restoreBackupCalls, 0);
+      expect(container.read(ledgerDataRevisionProvider), before + 2);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('先选择并展示备份文件信息，最终确认后才恢复', (tester) async {
       final repository = _FakeDataManagementRepository();
-      final selectedFile = PlatformFile(
+      final selectedFile = FixtureFile(
         name: 'ledger-2026-08-24.json',
         size: 2048,
         path: '/tmp/ledger-2026-08-24.json',
@@ -530,6 +630,23 @@ void main() {
       expect(find.text('可撤销'), findsAtLeastNWidgets(1));
     });
 
+    testWidgets('同一账单已在另一端导入时显示零新增，禁用撤销', (tester) async {
+      final repo = _FakeDataManagementRepository()
+        ..recentTransactionImport = _transactionImportPreview()
+        ..allDuplicates = true;
+      await _pumpPage(tester, repo);
+      await tester.tap(find.byKey(const ValueKey('transaction-import-commit')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认导入'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('未新增交易'), findsAtLeastNWidgets(1));
+      expect(
+        find.byKey(const ValueKey('transaction-import-rollback')),
+        findsNothing,
+      );
+      expect(find.text('可撤销'), findsNothing);
+    });
+
     testWidgets('页面恢复时会用完整批次详情补回行级诊断', (tester) async {
       final summary = _transactionImportPreview(invalidRows: 1);
       final detail = _transactionImportPreview(
@@ -663,6 +780,8 @@ Future<void> _pumpPage(
   WidgetTester tester,
   _FakeDataManagementRepository repository, {
   Size physicalSize = const Size(1200, 2200),
+  double scale = 1,
+  ThemeData? theme,
   BackupFilePicker? backupFilePicker,
 }) async {
   tester.view.physicalSize = physicalSize;
@@ -674,16 +793,27 @@ Future<void> _pumpPage(
     ProviderScope(
       overrides: [
         dataManagementRepositoryProvider.overrideWithValue(repository),
+        restoreSessionProvider.overrideWithValue(repository),
         if (backupFilePicker != null)
           backupFilePickerProvider.overrideWithValue(backupFilePicker),
       ],
-      child: const MaterialApp(home: DataManagementPage()),
+      child: MaterialApp(
+        theme: theme,
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: const DataManagementPage(),
+          ),
+        ),
+      ),
     ),
   );
   await tester.pumpAndSettle();
 }
 
-class _FakeDataManagementRepository implements DataManagementRepository {
+class _FakeDataManagementRepository
+    implements DataManagementRepository, RestoreSession {
   int downloadBackupCalls = 0;
   int exportCsvCalls = 0;
   final exportFilters = <ExportTransactionsFilter?>[];
@@ -698,6 +828,7 @@ class _FakeDataManagementRepository implements DataManagementRepository {
   int listRecentTransactionImportsCalls = 0;
   int getTransactionImportCalls = 0;
   int validateTransactionImportCalls = 0;
+  bool allDuplicates = false;
   int commitTransactionImportCalls = 0;
   int rollbackTransactionImportCalls = 0;
   final List<AutoBackupSettings> saveAutoBackupCalls = [];
@@ -760,11 +891,37 @@ class _FakeDataManagementRepository implements DataManagementRepository {
   }
 
   @override
-  Future<void> restoreBackup(PlatformFile file) async {
+  Future<RestoreOutcome> start(PlatformFile file) async {
     restoreBackupCalls += 1;
     await restoreRelease?.future;
     restored = true;
+    return const RestoreOutcome(RestoreState.completed);
   }
+
+  RestoreOutcome? status;
+  final cancelled = <String>[];
+  @override
+  Future<RestoreOutcome> cancel(String id) async {
+    cancelled.add(id);
+    return status!;
+  }
+
+  @override
+  Future<RestoreOutcome> check() async =>
+      status ??
+      (restoreBackupCalls > 0 && !restored
+          ? const RestoreOutcome(RestoreState.unknown)
+          : const RestoreOutcome(RestoreState.ready));
+
+  @override
+  void checkSession() {}
+
+  @override
+  void dispose() {}
+
+  @override
+  Future<RestoreOutcome> acknowledgeFailure(String id) async =>
+      const RestoreOutcome(RestoreState.ready);
 
   @override
   Future<TransactionImportPreview> previewTransactionImport(
@@ -816,7 +973,10 @@ class _FakeDataManagementRepository implements DataManagementRepository {
   @override
   Future<TransactionImportPreview> commitTransactionImport(String id) async {
     commitTransactionImportCalls += 1;
-    recentTransactionImport = _transactionImportPreview(status: 'committed');
+    recentTransactionImport = _transactionImportPreview(
+      status: 'committed',
+      duplicates: allDuplicates ? 2 : 0,
+    );
     return recentTransactionImport!;
   }
 
@@ -878,6 +1038,7 @@ TransactionImportPreview _transactionImportPreview({
   String filename = 'transactions.csv',
   String status = 'previewed',
   int invalidRows = 0,
+  int duplicates = 0,
   List<TransactionImportRow> rows = const [],
 }) {
   final now = DateTime(2026, 8, 1, 10);
@@ -889,8 +1050,10 @@ TransactionImportPreview _transactionImportPreview({
     totalRows: 2,
     validRows: 2 - invalidRows,
     invalidRows: invalidRows,
-    duplicateRows: 0,
-    createdRows: status == 'committed' || status == 'rolled_back' ? 2 : 0,
+    duplicateRows: duplicates,
+    createdRows: status == 'committed' || status == 'rolled_back'
+        ? 2 - duplicates
+        : 0,
     rolledBackRows: status == 'rolled_back' ? 2 : 0,
     rows: rows,
     rowsTruncated: false,
@@ -906,12 +1069,11 @@ class _AuthenticatedController extends AuthController {
     state = state.copyWith(stage: AuthStage.loginRequired);
   }
 
-  _AuthenticatedController(super.ref) {
-    state = const AuthState(
-      stage: AuthStage.authenticated,
-      serverUrl: 'https://synthetic.example',
-    );
-  }
+  @override
+  AuthState build() => const AuthState(
+    stage: AuthStage.authenticated,
+    serverUrl: 'https://synthetic.example',
+  );
 }
 
 class _RoutedApp extends ConsumerWidget {

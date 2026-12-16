@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +14,43 @@ import 'package:personal_ledger/features/profile/presentation/profile_page.dart'
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  for (final (width, scale) in [(390.0, 1.0), (320.0, 2.0), (1024.0, 1.0)]) {
+    testWidgets('功能页按可读宽度排布 $width / $scale', (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = Size(width, 1300);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.darkTheme(),
+            home: MediaQuery(
+              data: MediaQueryData(
+                size: Size(width, 1300),
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: const ProfilePage(),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Rect bounds(String key) => tester.getRect(find.byKey(ValueKey(key)));
+      final first = bounds('profile-entry-账户');
+      final next = bounds('profile-entry-账户明细');
+      expect(first.height, greaterThanOrEqualTo(48));
+      expect(first.top == next.top, scale == 1);
+      expect(first.overlaps(next), isFalse);
+      expect(
+        bounds('profile-section-日常账本').top ==
+            bounds('profile-section-计划与往来').top,
+        width >= 720,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('ProfilePage 展示主要设置入口并可进入目标页面', (tester) async {
     tester.view.physicalSize = const Size(1200, 2600);
     tester.view.devicePixelRatio = 1;
@@ -36,8 +73,8 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(authRepository),
-          authControllerProvider.overrideWith((ref) {
-            return _TestAuthController(ref);
+          authControllerProvider.overrideWith(() {
+            return _TestAuthController();
           }),
         ],
         child: MaterialApp.router(routerConfig: router),
@@ -136,8 +173,8 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(authRepository),
-          authControllerProvider.overrideWith((ref) {
-            return _TestAuthController(ref);
+          authControllerProvider.overrideWith(() {
+            return _TestAuthController();
           }),
         ],
         child: MaterialApp.router(routerConfig: router),
@@ -158,7 +195,7 @@ void main() {
     await tester.tap(find.text('深色'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('主色'),
+      find.text('收支配色'),
       220,
       scrollable: find.byType(Scrollable).first,
     );
@@ -168,12 +205,30 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('profile-theme-palette-cyan')));
     await tester.pumpAndSettle();
     expect(find.text('青色'), findsOneWidget);
-    expect(find.bySemanticsLabel('主色 青色，已选择'), findsOneWidget);
-    expect(find.bySemanticsLabel('主色 绿色，已选择'), findsNothing);
+    expect(find.bySemanticsLabel('收支配色 青色，已选择'), findsOneWidget);
+    expect(find.bySemanticsLabel('收支配色 绿色，已选择'), findsNothing);
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('profile-theme-appearance-pearl-lilac')),
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('profile-theme-appearance-pearl-lilac')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('整套外观'), findsOneWidget);
+    expect(find.bySemanticsLabel('整套外观 珍珠灰紫，已选择'), findsOneWidget);
+    expect(find.bySemanticsLabel('整套外观 经典外观，已选择'), findsNothing);
 
     final preferences = await SharedPreferences.getInstance();
+    expect(preferences.getKeys(), isEmpty);
+    await tester.tap(find.byKey(const ValueKey('profile-theme-apply')));
+    await tester.pumpAndSettle();
     expect(preferences.getString('app_theme_mode'), AppThemeMode.dark.name);
     expect(preferences.getString('app_theme_palette'), 'cyan');
+    expect(preferences.getString('app_theme_appearance'), 'pearl-lilac');
     await tester.drag(find.byType(ListView), const Offset(0, 3000));
     await tester.pumpAndSettle();
     expect(find.text('个人控制中枢 · 青色'), findsNothing);
@@ -221,8 +276,8 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(authRepository),
-          authControllerProvider.overrideWith((ref) {
-            return _TestAuthController(ref);
+          authControllerProvider.overrideWith(() {
+            return _TestAuthController();
           }),
         ],
         child: MaterialApp(
@@ -238,9 +293,16 @@ void main() {
         .widgetList<IconBadge>(find.byType(IconBadge))
         .map((badge) => badge.color)
         .toList();
-    expect(badgeColors, contains(AppThemePalette.graphite.incomeColor));
-    expect(badgeColors, contains(AppThemePalette.graphite.expenseColor));
+    expect(badgeColors, contains(theme.colorScheme.primary));
     expect(badgeColors, contains(AppThemePalette.graphite.warningColor));
+    expect(badgeColors, isNot(contains(AppThemePalette.graphite.expenseColor)));
+    for (final title in ['账户', '分类', '家庭成员']) {
+      final badge = find.descendant(
+        of: find.byKey(ValueKey('profile-entry-$title')),
+        matching: find.byType(IconBadge),
+      );
+      expect(tester.widget<IconBadge>(badge).color, theme.colorScheme.primary);
+    }
   });
 
   testWidgets('ProfilePage 设置分区和主题模板保持清晰层级', (tester) async {
@@ -255,8 +317,8 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(authRepository),
-          authControllerProvider.overrideWith((ref) {
-            return _TestAuthController(ref);
+          authControllerProvider.overrideWith(() {
+            return _TestAuthController();
           }),
         ],
         child: const MaterialApp(home: ProfilePage()),
@@ -284,8 +346,8 @@ void main() {
       ProviderScope(
         overrides: [
           authRepositoryProvider.overrideWithValue(authRepository),
-          authControllerProvider.overrideWith((ref) {
-            return _TestAuthController(ref);
+          authControllerProvider.overrideWith(() {
+            return _TestAuthController();
           }),
         ],
         child: const MaterialApp(home: ProfilePage()),
@@ -340,15 +402,13 @@ class _TargetPage extends StatelessWidget {
 }
 
 class _TestAuthController extends AuthController {
-  _TestAuthController(super.ref) {
-    state = const AuthState(
-      stage: AuthStage.authenticated,
-      serverUrl: 'https://ledger.example.com',
-      initialized: true,
-    );
-  }
-
   @override
+  AuthState build() => const AuthState(
+    stage: AuthStage.authenticated,
+    serverUrl: 'https://ledger.example.com',
+    initialized: true,
+  );
+
   AuthState get debugState => state;
 }
 

@@ -21,7 +21,9 @@ class AttachmentRepository {
     void Function(int sent, int total)? onSendProgress,
   }) async {
     final formData = FormData.fromMap({
-      'file': await MultipartFile.fromFile(file.path, filename: file.name),
+      'file': file.bytes == null
+          ? await MultipartFile.fromFile(file.path, filename: file.name)
+          : MultipartFile.fromBytes(file.bytes!, filename: file.name),
       'category': category,
       'ref_id': refId,
     });
@@ -61,8 +63,7 @@ class AttachmentRepository {
 
   Uri downloadUri(String path) {
     final baseUrl = _apiClient.dio.options.baseUrl;
-    return Uri.parse(
-      '$baseUrl/upload/download',
-    ).replace(queryParameters: {'path': path});
+    return Uri.parse('$baseUrl/upload/download')
+        .replace(queryParameters: {'path': path});
   }
 }

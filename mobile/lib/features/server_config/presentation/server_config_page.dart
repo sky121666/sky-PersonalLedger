@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -6,7 +6,11 @@ import '../../../app/widgets/app_state_views.dart';
 import '../../../app/widgets/auth_flow_shell.dart';
 import '../../../core/config/server_config_service.dart';
 import '../../../core/config/local_http_transport_policy.dart';
+import '../../../core/providers/core_providers.dart';
+import '../data/ledger_bookmarks.dart';
+import 'ledger_bookmarks_panel.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../transactions/presentation/offline_capture_page.dart';
 
 class ServerConfigPage extends ConsumerStatefulWidget {
   const ServerConfigPage({super.key});
@@ -36,8 +40,25 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
     super.dispose();
   }
 
+  bool _submitting = false;
+
   Future<void> _submitServerUrl() async {
+    if (_submitting) return;
+    setState(() => _submitting = true);
+    try {
+      await _connect();
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _connect() async {
     final input = _serverUrlController.text;
+    final state = ref.read(authControllerProvider);
+    if (state.retrySavedSession && state.serverUrl == input) {
+      await ref.read(authControllerProvider.notifier).bootstrap();
+      return;
+    }
     var acknowledgeInsecureLocalHttp = false;
     if (_localValidationError != null) {
       setState(() => _localValidationError = null);
@@ -46,7 +67,9 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
       final cleartextPermitted = await ref
           .read(localHttpTransportPolicyProvider)
           .isCleartextTrafficPermitted();
-      if (!mounted) {
+      if (!mounted ||
+          input != _serverUrlController.text ||
+          !identical(state, ref.read(authControllerProvider))) {
         return;
       }
       if (!cleartextPermitted) {
@@ -65,7 +88,10 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
         confirmText: '继续连接',
         isDanger: true,
       );
-      if (!confirmed || !mounted) {
+      if (!confirmed ||
+          !mounted ||
+          input != _serverUrlController.text ||
+          !identical(state, ref.read(authControllerProvider))) {
         return;
       }
       acknowledgeInsecureLocalHttp = true;
@@ -81,7 +107,7 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
   @override
   Widget build(BuildContext context) {
     final authState = ref.watch(authControllerProvider);
-    final isLoading = authState.stage == AuthStage.checking;
+    final isLoading = _submitting || authState.stage == AuthStage.checking;
     final accentColor = AppTheme.financeColors(context).brand;
 
     return AuthFlowShell(
@@ -90,10 +116,12 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
       subtitle: '',
       primaryLabel: '个人账本',
       accentColor: accentColor,
+      footer: authState.retrySavedSession ? const OfflineCaptureButton() : null,
       children: [
         TextField(
           key: const ValueKey('server-url-field'),
           controller: _serverUrlController,
+          readOnly: isLoading,
           focusNode: _serverUrlFocusNode,
           autofocus: false,
           autocorrect: false,
@@ -123,7 +151,7 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
           child: FilledButton.icon(
             key: const ValueKey('server-connect-button'),
             onPressed: isLoading ? null : _submitServerUrl,
-            icon: isLoading
+            icon: authState.stage == AuthStage.checking
                 ? const SizedBox.square(
                     dimension: 18,
                     child: CircularProgressIndicator(strokeWidth: 2),
@@ -131,6 +159,20 @@ class _ServerConfigPageState extends ConsumerState<ServerConfigPage> {
                 : const Icon(Icons.arrow_forward),
             label: const Text('进入账本'),
           ),
+        ),
+        LedgerBookmarksPanel(
+          store: LedgerBookmarks(ref.read(serverConfigServiceProvider)),
+          address: _serverUrlController,
+          onSelect: isLoading
+              ? null
+              : (address) {
+                  FocusScope.of(context).unfocus();
+                  setState(() {
+                    _serverUrlController.text = address;
+                    _localValidationError = null;
+                  });
+                  Scrollable.ensureVisible(_serverUrlFocusNode.context!);
+                },
         ),
       ],
     );

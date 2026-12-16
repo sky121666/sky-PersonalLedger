@@ -4,6 +4,8 @@ import '../../../core/network/auth_interceptor.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/config/server_config_service.dart';
 import '../../../core/providers/core_providers.dart';
+import '../../transactions/data/transaction_draft_store.dart'
+    show OfflineCapture;
 import '../data/auth_repository.dart';
 
 const _e2eServerUrl = String.fromEnvironment(
@@ -37,12 +39,14 @@ class AuthState {
     this.serverUrl,
     this.initialized,
     this.errorMessage,
+    this.retrySavedSession = false,
   });
 
   final AuthStage stage;
   final String? serverUrl;
   final bool? initialized;
   final String? errorMessage;
+  final bool retrySavedSession;
 
   bool get isAuthenticated => stage == AuthStage.authenticated;
 
@@ -68,29 +72,32 @@ final authRepositoryProvider = Provider<AuthRepository>((ref) {
   return AuthRepository(ref.watch(apiClientProvider));
 });
 
-final authControllerProvider = StateNotifierProvider<AuthController, AuthState>(
-  (ref) {
-    return AuthController(ref)..bootstrap();
-  },
+final authControllerProvider = NotifierProvider<AuthController, AuthState>(
+  AuthController.new,
 );
 
-class AuthController extends StateNotifier<AuthState> {
-  AuthController(this._ref) : super(const AuthState(stage: AuthStage.checking));
+class AuthController extends Notifier<AuthState> {
+  @override
+  AuthState build() {
+    _started = false;
+    final lifecycle = ref;
+    Future.microtask(() {
+      if (lifecycle.mounted && !_started) return bootstrap();
+    });
+    return const AuthState(stage: AuthStage.checking);
+  }
 
-  final Ref _ref;
+  bool _started = false;
   bool _apiInitialized = false;
 
   Future<void> bootstrap() async {
     final generation = _beginSessionChange(publishRevision: false);
     try {
-      // The initial bootstrap starts while its provider is being built.
-      // Publish dependencies after construction, unless a user action won.
-      await Future<void>.value();
       _checkGeneration(generation);
-      _ref.read(ledgerSessionRevisionProvider.notifier).state++;
-      final serverConfigService = _ref.read(serverConfigServiceProvider);
-      final secureStorage = _ref.read(secureStorageServiceProvider);
+      ref.read(ledgerSessionRevisionProvider.notifier).bump();
+      final serverConfigService = ref.read(serverConfigServiceProvider);
       final storedConfig = await serverConfigService.readStoredConfig();
+      _checkGeneration(generation);
       final config = await serverConfigService.readConfig();
       _checkGeneration(generation);
 
@@ -102,7 +109,8 @@ class AuthController extends StateNotifier<AuthState> {
           return;
         }
 
-        await _mutateSession(generation, secureStorage.clearTokens);
+        await _clearLocalIdentity(generation);
+        _checkGeneration(generation);
         if (storedConfig != null &&
             ServerConfigService.requiresInsecureLocalHttpConfirmation(
               storedConfig.baseUrl,
@@ -164,6 +172,7 @@ class AuthController extends StateNotifier<AuthState> {
 
     await connectServer(_e2eServerUrl, acknowledgeInsecureLocalHttp: true);
 
+    if (!ref.mounted) return false;
     if (_shouldAutoBootstrapE2E) {
       if (state.stage == AuthStage.setupRequired) {
         await setupPassword(_e2ePassword);
@@ -172,7 +181,7 @@ class AuthController extends StateNotifier<AuthState> {
       }
     }
 
-    return state.stage != AuthStage.serverRequired;
+    return ref.mounted && state.stage != AuthStage.serverRequired;
   }
 
   Future<bool> _maybeBootstrapWithRuntimeE2E(
@@ -188,6 +197,7 @@ class AuthController extends StateNotifier<AuthState> {
 
     await connectServer(_e2eServerUrl, acknowledgeInsecureLocalHttp: true);
 
+    if (!ref.mounted) return false;
     if (state.stage == AuthStage.authenticated) {
       return true;
     }
@@ -198,7 +208,7 @@ class AuthController extends StateNotifier<AuthState> {
       await login(_e2ePassword);
     }
 
-    return state.stage == AuthStage.authenticated;
+    return ref.mounted && state.stage == AuthStage.authenticated;
   }
 
   bool _isEnvironmentValidForAutoBootstrap(
@@ -218,12 +228,12 @@ class AuthController extends StateNotifier<AuthState> {
     bool acknowledgeInsecureLocalHttp = false,
   }) async {
     final generation = _beginSessionChange();
-    final serverConfigService = _ref.read(serverConfigServiceProvider);
-    final secureStorage = _ref.read(secureStorageServiceProvider);
+    final serverConfigService = ref.read(serverConfigServiceProvider);
     var configSaved = false;
 
     try {
-      await _mutateSession(generation, secureStorage.clearTokens);
+      await _clearLocalIdentity(generation);
+      _checkGeneration(generation);
       final config = await _mutateSession(
         generation,
         () => serverConfigService.saveServerUrl(
@@ -232,7 +242,8 @@ class AuthController extends StateNotifier<AuthState> {
         ),
       );
       configSaved = true;
-      await _ref.read(apiClientProvider).reloadBaseUrl();
+      _checkGeneration(generation);
+      await ref.read(apiClientProvider).reloadBaseUrl();
       _checkGeneration(generation);
       await _initializeApiClient();
       _checkGeneration(generation);
@@ -248,6 +259,7 @@ class AuthController extends StateNotifier<AuthState> {
           return;
         }
       }
+      if (!_isCurrentGeneration(generation)) return;
       _emitState(
         AuthState(
           stage: AuthStage.serverRequired,
@@ -259,19 +271,16 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   Future<void> setupPassword(String password) async {
-    await _authenticate(() => _ref.read(authRepositoryProvider).init(password));
+    await _authenticate(() => ref.read(authRepositoryProvider).init(password));
   }
 
   Future<void> login(String password) async {
-    await _authenticate(
-      () => _ref.read(authRepositoryProvider).login(password),
-    );
+    await _authenticate(() => ref.read(authRepositoryProvider).login(password));
   }
 
   Future<void> logout() async {
     final generation = _beginSessionChange();
-    final repository = _ref.read(authRepositoryProvider);
-    final secureStorage = _ref.read(secureStorageServiceProvider);
+    final repository = ref.read(authRepositoryProvider);
     try {
       await repository.logout();
     } catch (_) {
@@ -281,7 +290,8 @@ class AuthController extends StateNotifier<AuthState> {
     }
     if (!_isCurrentGeneration(generation)) return;
     try {
-      await _mutateSession(generation, secureStorage.clearTokens);
+      await _clearLocalIdentity(generation);
+      _checkGeneration(generation);
     } on SessionChangedException {
       return;
     }
@@ -292,12 +302,13 @@ class AuthController extends StateNotifier<AuthState> {
 
   Future<void> changeServer() async {
     final generation = _beginSessionChange();
-    final serverConfigService = _ref.read(serverConfigServiceProvider);
-    final secureStorage = _ref.read(secureStorageServiceProvider);
+    final serverConfigService = ref.read(serverConfigServiceProvider);
     try {
-      await _mutateSession(generation, secureStorage.clearTokens);
+      await _clearLocalIdentity(generation);
+      _checkGeneration(generation);
       await _mutateSession(generation, serverConfigService.clearConfig);
-      await _ref.read(apiClientProvider).reloadBaseUrl();
+      _checkGeneration(generation);
+      await ref.read(apiClientProvider).reloadBaseUrl();
       _checkGeneration(generation);
     } on SessionChangedException {
       return;
@@ -308,10 +319,8 @@ class AuthController extends StateNotifier<AuthState> {
   Future<void> expireSession() async {
     final generation = _beginSessionChange();
     try {
-      await _mutateSession(
-        generation,
-        _ref.read(secureStorageServiceProvider).clearTokens,
-      );
+      await _clearLocalIdentity(generation);
+      _checkGeneration(generation);
     } on SessionChangedException {
       return;
     }
@@ -328,12 +337,12 @@ class AuthController extends StateNotifier<AuthState> {
       return;
     }
 
-    final apiClient = _ref.read(apiClientProvider);
+    final apiClient = ref.read(apiClientProvider);
     await apiClient.initialize(
       interceptors: [
         AuthInterceptor(
           dio: apiClient.dio,
-          secureStorage: _ref.read(secureStorageServiceProvider),
+          secureStorage: ref.read(secureStorageServiceProvider),
           session: apiClient.session,
           onSessionExpired: expireSession,
         ),
@@ -345,23 +354,21 @@ class AuthController extends StateNotifier<AuthState> {
   Future<void> _detectInitialRoute(String serverUrl, int generation) async {
     try {
       _checkGeneration(generation);
-      final status = await _ref.read(authRepositoryProvider).getStatus();
+      final status = await ref.read(authRepositoryProvider).getStatus();
       _checkGeneration(generation);
-      final accessToken = await _ref
+      final accessToken = await ref
           .read(secureStorageServiceProvider)
           .readAccessToken();
       _checkGeneration(generation);
       final hasToken = accessToken != null && accessToken.isNotEmpty;
       final hasValidSession = status.initialized && hasToken
-          ? await _ref.read(authRepositoryProvider).validateSession()
+          ? await ref.read(authRepositoryProvider).validateSession()
           : false;
       _checkGeneration(generation);
 
       if (hasToken && !hasValidSession) {
-        await _mutateSession(
-          generation,
-          _ref.read(secureStorageServiceProvider).clearTokens,
-        );
+        await _clearLocalIdentity(generation);
+        _checkGeneration(generation);
       }
 
       if (hasValidSession) _activateSession(generation);
@@ -385,6 +392,7 @@ class AuthController extends StateNotifier<AuthState> {
         AuthState(
           stage: AuthStage.serverRequired,
           serverUrl: serverUrl,
+          retrySavedSession: true,
           errorMessage: _formatError(error),
         ),
       );
@@ -395,10 +403,8 @@ class AuthController extends StateNotifier<AuthState> {
   Future<void> _authenticate(Future<dynamic> Function() request) async {
     final generation = _beginSessionChange();
     try {
-      await _mutateSession(
-        generation,
-        _ref.read(secureStorageServiceProvider).clearTokens,
-      );
+      await _clearLocalIdentity(generation);
+      _checkGeneration(generation);
       final tokenPair = await request();
       _checkGeneration(generation);
       if (!tokenPair.isValid) {
@@ -406,7 +412,7 @@ class AuthController extends StateNotifier<AuthState> {
       }
       await _mutateSession(
         generation,
-        () => _ref
+        () => ref
             .read(secureStorageServiceProvider)
             .saveTokens(
               accessToken: tokenPair.accessToken,
@@ -434,10 +440,24 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> _clearLocalIdentity(int generation) async {
+    await _mutateSession(generation, () async {
+      final storage = ref.read(secureStorageServiceProvider);
+      try {
+        await OfflineCapture.clear();
+      } catch (_) {
+        // The offline capability is also bound to both tokens. A failed
+        // cache cleanup must never prevent local sign-out.
+      }
+      await storage.clearTokens();
+    });
+  }
+
   int _beginSessionChange({bool publishRevision = true}) {
-    final generation = _ref.read(apiClientProvider).session.invalidate();
+    _started = true;
+    final generation = ref.read(apiClientProvider).session.invalidate();
     if (publishRevision) {
-      _ref.read(ledgerSessionRevisionProvider.notifier).state++;
+      ref.read(ledgerSessionRevisionProvider.notifier).bump();
     }
     _emitState(state.copyWith(stage: AuthStage.checking, clearError: true));
     return generation;
@@ -445,12 +465,12 @@ class AuthController extends StateNotifier<AuthState> {
 
   void _activateSession(int generation) {
     _checkGeneration(generation);
-    _ref.read(apiClientProvider).session.activate(generation);
-    _ref.read(ledgerSessionRevisionProvider.notifier).state++;
+    ref.read(apiClientProvider).session.activate(generation);
+    ref.read(ledgerSessionRevisionProvider.notifier).bump();
   }
 
   bool _isCurrentGeneration(int generation) =>
-      mounted && _ref.read(apiClientProvider).session.isCurrent(generation);
+      ref.mounted && ref.read(apiClientProvider).session.isCurrent(generation);
 
   void _checkGeneration(int generation) {
     if (!_isCurrentGeneration(generation)) {
@@ -459,11 +479,12 @@ class AuthController extends StateNotifier<AuthState> {
   }
 
   Future<T> _mutateSession<T>(int generation, Future<T> Function() action) {
-    return _ref.read(apiClientProvider).session.mutate(generation, action);
+    _checkGeneration(generation);
+    return ref.read(apiClientProvider).session.mutate(generation, action);
   }
 
   void _emitState(AuthState next) {
-    if (!mounted) {
+    if (!ref.mounted) {
       return;
     }
     state = next;

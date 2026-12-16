@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -100,9 +100,8 @@ class _LendingPageState extends ConsumerState<LendingPage> {
       return;
     }
     if (_isBusy) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('借贷操作正在处理中，请稍候')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('借贷操作正在处理中，请稍候')));
       return;
     }
     if (_attachmentRetry != null) {
@@ -439,9 +438,8 @@ class _LendingPageState extends ConsumerState<LendingPage> {
           _allowAttachmentRetryDismissal = false;
         });
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(successMessage)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(successMessage)));
     } catch (error) {
       if (!mounted) {
         return;
@@ -455,9 +453,8 @@ class _LendingPageState extends ConsumerState<LendingPage> {
           _attachmentRetryRecordId = error.recordId;
           _allowAttachmentRetryDismissal = false;
         });
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(error.message)));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(error.message)));
       } else {
         setState(() => _errorMessage = '借贷记录保存失败');
       }
@@ -540,18 +537,16 @@ class _LendingPageState extends ConsumerState<LendingPage> {
       }
       if (latestItem == null) {
         setState(_clearAttachmentRetryState);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('借贷记录已不存在，旧附件重试已取消')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('借贷记录已不存在，旧附件重试已取消')));
         return null;
       }
       setState(_clearAttachmentRetryState);
       return (item: latestItem, accounts: dashboard.accounts);
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('刷新最新借贷记录失败，已保留附件重试')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('刷新最新借贷记录失败，已保留附件重试')));
       }
       return null;
     } finally {
@@ -629,9 +624,8 @@ class _SummarySection extends StatelessWidget {
                   children: [
                     Text(
                       summary.netLending >= 0 ? '净应收' : '净应付',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -938,9 +932,8 @@ class _LendingEmptyState extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -1329,10 +1322,8 @@ class _LendingMetaPill extends StatelessWidget {
       label,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-        color: color,
-        fontWeight: FontWeight.w800,
-      ),
+      style: Theme.of(context).textTheme.labelSmall
+          ?.copyWith(color: color, fontWeight: FontWeight.w800),
     );
   }
 }
@@ -1365,9 +1356,9 @@ class _LendingProgressLine extends StatelessWidget {
             child: LinearProgressIndicator(
               value: clamped,
               minHeight: 5,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.surfaceContainerHighest,
+              backgroundColor: Theme.of(context)
+                  .colorScheme
+                  .surfaceContainerHighest,
               color: color,
             ),
           ),
@@ -1470,9 +1461,8 @@ class _LendingDialogEmptyState extends StatelessWidget {
               children: [
                 Text(
                   title,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -1509,9 +1499,8 @@ class _LendingRecordTile extends StatelessWidget {
       title: Text(record.type.label),
       trailing: Text(
         _formatMoney(record.amount),
-        style: Theme.of(
-          context,
-        ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+        style: Theme.of(context).textTheme.titleSmall
+            ?.copyWith(fontWeight: FontWeight.w700),
       ),
       subtitle: Text(
         record.remark.isEmpty ? meta : '$meta · ${record.remark}',
@@ -1572,9 +1561,9 @@ class _LendingFormDialogState extends State<_LendingFormDialog> {
     _lendDate = item?.lendDate ?? DateTime.now();
     _dueDate = item?.dueDate;
     _accountId = item?.accountId;
-    _attachments = decodeAttachmentPaths(
-      item?.evidence ?? '',
-    ).map(LedgerAttachment.fromPath).toList();
+    _attachments = decodeAttachmentPaths(item?.evidence ?? '')
+        .map(LedgerAttachment.fromPath)
+        .toList();
     _showMoreDetails = false;
   }
 

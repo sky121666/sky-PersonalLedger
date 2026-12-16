@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -323,7 +323,7 @@ Future<void> _pumpPage(
       overrides: [
         accountLogRepositoryProvider.overrideWithValue(repository),
         themeControllerProvider.overrideWith(
-          (ref) => _FixedThemeController(palette),
+          () => _FixedThemeController(palette),
         ),
       ],
       child: MaterialApp(
@@ -337,9 +337,10 @@ Future<void> _pumpPage(
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.palette);
+  final AppThemePalette palette;
+  @override
+  AppThemeSettings build() => AppThemeSettings(palette: palette);
 
   @override
   Future<void> load() async {}

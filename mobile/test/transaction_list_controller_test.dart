@@ -1,17 +1,43 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/features/transactions/application/transaction_list_controller.dart';
 import 'package:personal_ledger/features/transactions/data/transaction_models.dart';
 import 'package:personal_ledger/features/transactions/data/transaction_repository.dart';
 
+TransactionListController _controller(TransactionRepository repository) {
+  final scope = ProviderContainer.test(
+    overrides: [transactionRepositoryProvider.overrideWithValue(repository)],
+  );
+  scope.listen(transactionListControllerProvider, (_, _) {});
+  return scope.read(transactionListControllerProvider.notifier);
+}
+
 void main() {
+  test('切换条件后不沿用其他条件下的金额与可操作账单', () async {
+    final repository = _ControlledRepository();
+    final controller = _controller(repository);
+    final first = controller.refresh();
+    repository.requests.single.complete(
+      _result('old', TransactionType.expense),
+    );
+    await first;
+    expect(controller.state.items.single.id, 'old');
+    final second = controller.updateFilters(type: TransactionType.income);
+    expect(controller.state.items, isEmpty);
+    expect(controller.state.total, 0);
+    repository.requests.last.completeError(Exception('offline'));
+    await second;
+    expect(controller.state.errorMessage, isNotNull);
+    expect(controller.state.items, isEmpty);
+  });
+
   test(
     'late results cannot replace a newer income filter or its loading state',
     () async {
       final repository = _ControlledRepository();
-      final controller = TransactionListController(repository);
-      addTearDown(controller.dispose);
+      final controller = _controller(repository);
       final oldLoad = controller.refresh();
       final incomeLoad = controller.updateFilters(type: TransactionType.income);
       repository.requests[1].complete(
@@ -30,53 +56,48 @@ void main() {
     },
   );
 
-  test(
-    'old pagination cannot append to a new filter and pagination waits for refresh',
-    () async {
-      final repository = _ControlledRepository();
-      final controller = TransactionListController(repository);
-      addTearDown(controller.dispose);
-      final firstLoad = controller.refresh();
-      repository.requests[0].complete(
-        _result('first', TransactionType.expense, total: 40),
-      );
-      await firstLoad;
-      final more = controller.loadMore();
-      expect(repository.queries[1].page, 2);
-      final filtered = controller.updateFilters(type: TransactionType.income);
-      await controller.loadMore();
-      expect(repository.requests, hasLength(3));
-      repository.requests[2].complete(
-        _result('income', TransactionType.income, total: 40),
-      );
-      await filtered;
-      repository.requests[1].complete(
-        _result('old-page-two', TransactionType.expense, page: 2, total: 40),
-      );
-      await more;
+  test('old pagination cannot append to a new filter and pagination waits for refresh', () async {
+    final repository = _ControlledRepository();
+    final controller = _controller(repository);
+    final firstLoad = controller.refresh();
+    repository.requests[0].complete(
+      _result('first', TransactionType.expense, total: 40),
+    );
+    await firstLoad;
+    final more = controller.loadMore();
+    expect(repository.queries[1].page, 2);
+    final filtered = controller.updateFilters(type: TransactionType.income);
+    await controller.loadMore();
+    expect(repository.requests, hasLength(3));
+    repository.requests[2].complete(
+      _result('income', TransactionType.income, total: 40),
+    );
+    await filtered;
+    repository.requests[1].complete(
+      _result('old-page-two', TransactionType.expense, page: 2, total: 40),
+    );
+    await more;
 
-      expect(controller.state.items.map((item) => item.id), ['income']);
-      expect(controller.state.page, 1);
-      final incomeMore = controller.loadMore();
-      expect(repository.queries.last.type, TransactionType.income);
-      expect(repository.queries.last.page, 2);
-      repository.requests.last.complete(
-        _result('income-two', TransactionType.income, page: 2, total: 40),
-      );
-      await incomeMore;
-      expect(controller.state.items.map((item) => item.id), [
-        'income',
-        'income-two',
-      ]);
-    },
-  );
+    expect(controller.state.items.map((item) => item.id), ['income']);
+    expect(controller.state.page, 1);
+    final incomeMore = controller.loadMore();
+    expect(repository.queries.last.type, TransactionType.income);
+    expect(repository.queries.last.page, 2);
+    repository.requests.last.complete(
+      _result('income-two', TransactionType.income, page: 2, total: 40),
+    );
+    await incomeMore;
+    expect(controller.state.items.map((item) => item.id), [
+      'income',
+      'income-two',
+    ]);
+  });
 
   test(
     'a keyword change rejects the old response before the debounce expires',
     () async {
       final repository = _ControlledRepository();
-      final controller = TransactionListController(repository);
-      addTearDown(controller.dispose);
+      final controller = _controller(repository);
       final firstLoad = controller.refresh();
       controller.updateKeyword('coffee');
       repository.requests[0].complete(
@@ -96,30 +117,27 @@ void main() {
     },
   );
 
-  test(
-    'an obsolete failure cannot replace the latest results or escape after disposal',
-    () async {
-      final repository = _ControlledRepository();
-      final controller = TransactionListController(repository);
-      final oldLoad = controller.refresh();
-      final newLoad = controller.updateFilters(type: TransactionType.income);
-      repository.requests[1].complete(
-        _result('income', TransactionType.income),
-      );
-      await newLoad;
-      repository.requests[0].completeError(Exception('old network failure'));
-      await oldLoad;
-      expect(controller.state.errorMessage, isNull);
-      expect(controller.state.items.single.id, 'income');
+  test('an obsolete failure cannot replace the latest results or escape after disposal', () async {
+    final repository = _ControlledRepository();
+    final scope = ProviderContainer.test(
+      overrides: [transactionRepositoryProvider.overrideWithValue(repository)],
+    );
+    scope.listen(transactionListControllerProvider, (_, _) {});
+    final controller = scope.read(transactionListControllerProvider.notifier);
+    final oldLoad = controller.refresh();
+    final newLoad = controller.updateFilters(type: TransactionType.income);
+    repository.requests[1].complete(_result('income', TransactionType.income));
+    await newLoad;
+    repository.requests[0].completeError(Exception('old network failure'));
+    await oldLoad;
+    expect(controller.state.errorMessage, isNull);
+    expect(controller.state.items.single.id, 'income');
 
-      final pending = controller.refresh();
-      controller.dispose();
-      repository.requests.last.complete(
-        _result('late', TransactionType.expense),
-      );
-      await expectLater(pending, completes);
-    },
-  );
+    final pending = controller.refresh();
+    scope.dispose();
+    repository.requests.last.complete(_result('late', TransactionType.expense));
+    await expectLater(pending, completes);
+  });
 }
 
 TransactionListResult _result(

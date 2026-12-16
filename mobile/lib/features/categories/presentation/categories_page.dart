@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../app/theme/app_theme.dart';
@@ -69,7 +69,7 @@ class CategoriesPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(categoryListControllerProvider);
-    final selectedType = state.valueOrNull?.type ?? CategoryType.expense;
+    final selectedType = state.value?.type ?? CategoryType.expense;
     return Scaffold(
       appBar: AppBar(
         title: const Text('分类'),
@@ -224,9 +224,8 @@ class _CategoryEmptyState extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 6),
                     Text(
@@ -271,9 +270,8 @@ class _CategoryHeader extends StatelessWidget {
           Expanded(
             child: Text(
               '${selectedType.label}分类',
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
           const SizedBox(width: 12),
@@ -484,15 +482,13 @@ class _CategoryCardState extends ConsumerState<_CategoryCard> {
               .read(categoryListControllerProvider.notifier)
               .delete(category.id);
           if (context.mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('删除成功')));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('删除成功')));
           }
         } catch (error) {
           if (context.mounted) {
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(const SnackBar(content: Text('分类删除失败')));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('分类删除失败')));
           }
         }
     }
@@ -558,16 +554,14 @@ class _CategoryFormSheetState extends ConsumerState<_CategoryFormSheet> {
             children: [
               Text(
                 isEditing ? '编辑分类' : '新增${widget.type.label}分类',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 16),
               Text(
                 '基础信息',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleSmall
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 10),
               TextFormField(
@@ -589,9 +583,8 @@ class _CategoryFormSheetState extends ConsumerState<_CategoryFormSheet> {
                 leading: const Icon(Icons.palette_outlined),
                 title: Text(
                   '外观',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.titleSmall
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
                 children: [
                   TextFormField(
@@ -687,15 +680,13 @@ class _CategoryFormSheetState extends ConsumerState<_CategoryFormSheet> {
       }
       if (mounted) {
         Navigator.of(context).pop();
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('保存成功')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('保存成功')));
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('分类保存失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('分类保存失败')));
       }
     } finally {
       if (mounted) {

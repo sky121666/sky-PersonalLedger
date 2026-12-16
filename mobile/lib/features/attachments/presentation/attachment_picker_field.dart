@@ -1,7 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -44,9 +44,8 @@ class AttachmentPickerField extends ConsumerWidget {
           children: [
             Text(
               '附件',
-              style: Theme.of(
-                context,
-              ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+              style: Theme.of(context).textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w800),
             ),
             const Spacer(),
             if (totalCount > 0)
@@ -149,9 +148,8 @@ class AttachmentPickerField extends ConsumerWidget {
                     onTap: () async {
                       final file = await picker.pickImageFromGallery();
                       if (context.mounted) {
-                        Navigator.of(
-                          context,
-                        ).pop(file == null ? const [] : [file]);
+                        Navigator.of(context)
+                            .pop(file == null ? const [] : [file]);
                       }
                     },
                   ),
@@ -162,9 +160,8 @@ class AttachmentPickerField extends ConsumerWidget {
                       onTap: () async {
                         final file = await picker.pickImageFromCamera();
                         if (context.mounted) {
-                          Navigator.of(
-                            context,
-                          ).pop(file == null ? const [] : [file]);
+                          Navigator.of(context)
+                              .pop(file == null ? const [] : [file]);
                         }
                       },
                     ),
@@ -224,9 +221,8 @@ class AttachmentPickerField extends ConsumerWidget {
     PendingAttachmentFile file,
   ) async {
     if (!file.isImage) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('保存后可查看')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('保存后可查看')));
       return;
     }
     await showDialog<void>(
@@ -234,7 +230,9 @@ class AttachmentPickerField extends ConsumerWidget {
       builder: (context) => Dialog(
         clipBehavior: Clip.antiAlias,
         child: InteractiveViewer(
-          child: Image.file(File(file.path), fit: BoxFit.contain),
+          child: file.bytes == null
+              ? Image.file(File(file.path), fit: BoxFit.contain)
+              : Image.memory(file.bytes!, fit: BoxFit.contain),
         ),
       ),
     );
@@ -257,9 +255,8 @@ class AttachmentPickerField extends ConsumerWidget {
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('附件保存失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('附件保存失败')));
       }
     }
   }
@@ -304,9 +301,8 @@ class _AttachmentPickOption extends StatelessWidget {
                 Expanded(
                   child: Text(
                     title,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w800),
                   ),
                 ),
                 Icon(Icons.chevron_right, color: colorScheme.outline, size: 20),
@@ -418,9 +414,8 @@ class _AttachmentTileState extends State<_AttachmentTile> {
                         title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
+                        style: Theme.of(context).textTheme.titleSmall
+                            ?.copyWith(fontWeight: FontWeight.w800),
                       ),
                       const SizedBox(height: 3),
                       Text(
@@ -506,9 +501,8 @@ class _UploadProgressTile extends StatelessWidget {
                   progress.fileName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w800),
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(fontWeight: FontWeight.w800),
                 ),
               ),
               Text(

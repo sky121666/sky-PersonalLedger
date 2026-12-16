@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
@@ -15,7 +16,7 @@ void main() {
     setUp(() async {
       directory = await Directory.systemTemp.createTemp('ledger-export-test-');
       picker = _SavePicker()..destination = '${directory.path}/chosen.json';
-      FilePicker.platform = picker;
+      FilePickerPlatform.instance = picker;
       debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
@@ -41,19 +42,15 @@ void main() {
         expect(picker.savedName, 'backup.json');
       },
     );
-    test(
-      'desktop writes the exact bytes to the chosen filename containing percent',
-      () async {
-        debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
-        picker.destination = '${directory.path}/100%账本.json';
-        final result = await DataManagementRepository(
-          _DownloadClient(),
-        ).downloadBackup();
-        expect(await File(result.path).readAsBytes(), [123, 125]);
-        expect(result.filename, '100%账本.json');
-        expect(picker.savedBytes, isNull);
-      },
-    );
+    test('desktop writes the exact bytes to the chosen filename containing percent', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      picker.destination = '${directory.path}/100%账本.json';
+      final result = await DataManagementRepository(_DownloadClient())
+          .downloadBackup();
+      expect(await File(result.path).readAsBytes(), [123, 125]);
+      expect(result.filename, '100%账本.json');
+      expect(picker.savedBytes, [123, 125]);
+    });
     test(
       'desktop permission or invalid destination cannot report success',
       () async {
@@ -67,9 +64,8 @@ void main() {
     );
     test('system cancellation does not report a saved path', () async {
       picker.destination = null;
-      final result = await DataManagementRepository(
-        _DownloadClient(),
-      ).downloadBackup();
+      final result = await DataManagementRepository(_DownloadClient())
+          .downloadBackup();
       expect(result.path, isEmpty);
       expect(picker.savedBytes, [123, 125]);
     });
@@ -183,22 +179,30 @@ class _DownloadClient implements ApiClient {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-class _SavePicker extends FilePicker {
+class _SavePicker extends FilePickerPlatform {
   String? destination;
   String? savedName;
   Uint8List? savedBytes;
   @override
-  Future<String?> saveFile({
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
     String? dialogTitle,
-    String? fileName,
     String? initialDirectory,
-    FileType type = FileType.any,
     List<String>? allowedExtensions,
-    Uint8List? bytes,
-    bool lockParentWindow = false,
+    Function(FilePickerStatus)? onFileSaving,
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
   }) async {
     savedName = fileName;
     savedBytes = bytes;
-    return destination;
+    if (destination == null) return null;
+    if (defaultTargetPlatform == TargetPlatform.macOS) {
+      await File(destination!).writeAsBytes(bytes, flush: true);
+    }
+    return Uri.file(destination!);
   }
 }

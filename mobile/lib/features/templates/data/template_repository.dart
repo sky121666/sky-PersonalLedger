@@ -196,7 +196,7 @@ class ApplyTemplateRequest {
       if (idempotencyKey != null && idempotencyKey!.isNotEmpty)
         'idempotency_key': idempotencyKey,
       if (transactionDate != null)
-        'transaction_date': _formatDate(transactionDate!),
+        'transaction_date': transactionDate!.toUtc().toIso8601String(),
       if (amount != null) 'amount': amount,
     };
   }
@@ -227,11 +227,4 @@ DateTime? _toDateTime(Object? value) {
     return null;
   }
   return DateTime.tryParse(value.toString());
-}
-
-String _formatDate(DateTime date) {
-  final year = date.year.toString().padLeft(4, '0');
-  final month = date.month.toString().padLeft(2, '0');
-  final day = date.day.toString().padLeft(2, '0');
-  return '$year-$month-$day';
 }

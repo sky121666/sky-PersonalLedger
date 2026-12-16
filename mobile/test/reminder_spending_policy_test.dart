@@ -147,15 +147,14 @@ void main() {
       'principal_spending_mode': 'on_payment',
     });
     expect(
-      ReminderFormRequest.fromReminder(
-        saved,
-      ).toJson()['principal_spending_mode'],
+      ReminderFormRequest.fromReminder(saved)
+          .toJson()['principal_spending_mode'],
       'on_payment',
     );
     expect(
-      ReminderFormRequest.fromReminder(
-        saved,
-      ).copyWith(principalSpendingMode: '').toJson()['principal_spending_mode'],
+      ReminderFormRequest.fromReminder(saved)
+          .copyWith(principalSpendingMode: '')
+          .toJson()['principal_spending_mode'],
       '',
     );
   });
@@ -213,10 +212,7 @@ fixture(int? capability) {
             data: {
               'code': 0,
               'data': request.path == '/debt/capabilities'
-                  ? {
-                      if (capability != null)
-                        'reminder_spending_policy_version': capability,
-                    }
+                  ? {'reminder_spending_policy_version': ?capability}
                   : {'id': 'r1'},
             },
           ),

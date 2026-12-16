@@ -1,20 +1,39 @@
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/core_providers.dart';
 import '../../accounts/application/account_controller.dart';
+import '../../budgets/data/budget_repository.dart';
+import '../../family/data/family_repository.dart';
 import '../../home/data/home_repository.dart';
+import '../../net_worth/data/net_worth_repository.dart';
 import '../../statistics/data/statistics_repository.dart';
 import 'transaction_list_controller.dart';
+
+// A filtered drilldown should refresh without discarding the current filters.
+final transactionDrilldownRevisionProvider = Provider<Object>(
+  (ref) => Object(),
+);
 
 void invalidateLedgerMutationProviders(
   void Function(ProviderOrFamily provider) invalidateProvider,
 ) {
   invalidateProvider(transactionListControllerProvider);
+  invalidateProvider(transactionDrilldownRevisionProvider);
   invalidateProvider(accountListControllerProvider);
   invalidateProvider(homeSummaryProvider);
   invalidateProvider(homeSummaryByPeriodProvider);
   invalidateProvider(homeDateTransactionsProvider);
   invalidateProvider(statisticsDashboardProvider);
+  invalidateProvider(statisticsPreviousTrendProvider);
+  invalidateProvider(budgetDashboardProvider);
+  invalidateProvider(memberBudgetsProvider);
+  invalidateProvider(familySummaryProvider);
+  invalidateProvider(familySummaryByPeriodProvider);
+  invalidateProvider(familyStatisticsProvider);
+  invalidateProvider(familyStatisticsByPeriodProvider);
+  invalidateProvider(assetTrendProvider);
+  invalidateProvider(netWorthSnapshotProvider);
 }
 
 // Keep a refresh callback alive across page disposal, while revoking it when
@@ -43,7 +62,7 @@ final ledgerRestoreCompletionProvider = Provider<bool Function() Function()>((
     return () {
       if (!current || completed) return false;
       completed = true;
-      ref.read(ledgerDataRevisionProvider.notifier).state++;
+      ref.read(ledgerDataRevisionProvider.notifier).bump();
       return true;
     };
   };

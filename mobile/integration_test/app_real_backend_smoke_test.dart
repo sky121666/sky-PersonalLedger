@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -83,7 +83,7 @@ Future<void> _waitForAuthStep(WidgetTester tester) async {
         .byKey(const Key('auth-setup-recheck-button'))
         .evaluate()
         .isNotEmpty) {
-      fail('隔离测试账本尚未初始化。请在启动客户端验收前完成后端初始化；手机端只提供浏览器初始化指引。');
+      fail('隔离测试账本尚未初始化。请在验收前由管理员完成首次设置。');
     }
 
     if (find

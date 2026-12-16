@@ -109,6 +109,7 @@ class NotificationSetting {
     required this.webhookSecret,
     required this.notifyPaymentDue,
     required this.notifyBudgetAlert,
+    this.notifyInventoryExpiry = true,
     required this.notifyLendingDue,
     required this.notifyAnnualReport,
     required this.advanceDays,
@@ -134,6 +135,7 @@ class NotificationSetting {
       webhookSecret = '',
       notifyPaymentDue = true,
       notifyBudgetAlert = true,
+      notifyInventoryExpiry = true,
       notifyLendingDue = true,
       notifyAnnualReport = true,
       advanceDays = 3;
@@ -157,6 +159,7 @@ class NotificationSetting {
   final String webhookSecret;
   final bool notifyPaymentDue;
   final bool notifyBudgetAlert;
+  final bool notifyInventoryExpiry;
   final bool notifyLendingDue;
   final bool notifyAnnualReport;
   final int advanceDays;
@@ -179,6 +182,7 @@ class NotificationSetting {
     String? webhookSecret,
     bool? notifyPaymentDue,
     bool? notifyBudgetAlert,
+    bool? notifyInventoryExpiry,
     bool? notifyLendingDue,
     bool? notifyAnnualReport,
     int? advanceDays,
@@ -203,6 +207,8 @@ class NotificationSetting {
       webhookSecret: webhookSecret ?? this.webhookSecret,
       notifyPaymentDue: notifyPaymentDue ?? this.notifyPaymentDue,
       notifyBudgetAlert: notifyBudgetAlert ?? this.notifyBudgetAlert,
+      notifyInventoryExpiry:
+          notifyInventoryExpiry ?? this.notifyInventoryExpiry,
       notifyLendingDue: notifyLendingDue ?? this.notifyLendingDue,
       notifyAnnualReport: notifyAnnualReport ?? this.notifyAnnualReport,
       advanceDays: advanceDays ?? this.advanceDays,
@@ -233,6 +239,7 @@ class NotificationSetting {
       webhookSecret: json['webhook_secret'] as String? ?? '',
       notifyPaymentDue: json['notify_payment_due'] as bool? ?? true,
       notifyBudgetAlert: json['notify_budget_alert'] as bool? ?? true,
+      notifyInventoryExpiry: json['notify_inventory_expiry'] as bool? ?? true,
       notifyLendingDue: json['notify_lending_due'] as bool? ?? true,
       notifyAnnualReport: json['notify_annual_report'] as bool? ?? true,
       advanceDays: _toInt(json['advance_days'], fallback: 3),
@@ -260,6 +267,7 @@ class NotificationSettingRequest {
     required this.webhookSecret,
     required this.notifyPaymentDue,
     required this.notifyBudgetAlert,
+    this.notifyInventoryExpiry = true,
     required this.notifyLendingDue,
     required this.notifyAnnualReport,
     required this.advanceDays,
@@ -283,6 +291,7 @@ class NotificationSettingRequest {
   final String webhookSecret;
   final bool notifyPaymentDue;
   final bool notifyBudgetAlert;
+  final bool notifyInventoryExpiry;
   final bool notifyLendingDue;
   final bool notifyAnnualReport;
   final int advanceDays;
@@ -307,6 +316,7 @@ class NotificationSettingRequest {
       if (webhookSecret.isNotEmpty) 'webhook_secret': webhookSecret,
       'notify_payment_due': notifyPaymentDue,
       'notify_budget_alert': notifyBudgetAlert,
+      'notify_inventory_expiry': notifyInventoryExpiry,
       'notify_lending_due': notifyLendingDue,
       'notify_annual_report': notifyAnnualReport,
       'advance_days': advanceDays,

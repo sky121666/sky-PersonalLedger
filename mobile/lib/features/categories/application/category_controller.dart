@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/providers/core_providers.dart';
@@ -9,13 +11,9 @@ final categoryRepositoryProvider = Provider<CategoryRepository>((ref) {
 });
 
 final categoryListControllerProvider =
-    StateNotifierProvider<
-      CategoryListController,
-      AsyncValue<CategoryListState>
-    >((ref) {
-      ref.watch(categoryRepositoryProvider);
-      return CategoryListController(ref)..load();
-    });
+    NotifierProvider<CategoryListController, AsyncValue<CategoryListState>>(
+      CategoryListController.new,
+    );
 
 class CategoryListState {
   const CategoryListState({required this.type, required this.categories});
@@ -31,16 +29,15 @@ class CategoryListState {
   }
 }
 
-class CategoryListController
-    extends StateNotifier<AsyncValue<CategoryListState>> {
-  CategoryListController(this._ref)
-    : super(
-        const AsyncValue.data(
-          CategoryListState(type: CategoryType.expense, categories: []),
-        ),
-      );
+class CategoryListController extends Notifier<AsyncValue<CategoryListState>> {
+  @override
+  AsyncValue<CategoryListState> build() {
+    ref.watch(categoryRepositoryProvider);
+    _type = CategoryType.expense;
+    unawaited(_fetch());
+    return const AsyncLoading();
+  }
 
-  final Ref _ref;
   CategoryType _type = CategoryType.expense;
   int _loadGeneration = 0;
 
@@ -55,32 +52,43 @@ class CategoryListController
 
   /// 加载当前类型分类列表。
   Future<void> load() async {
-    if (!mounted) return;
+    if (!ref.mounted) return;
+    state = const AsyncValue.loading();
+    await _fetch();
+  }
+
+  Future<void> _fetch() async {
+    final lifecycle = ref;
     final generation = ++_loadGeneration;
     final type = _type;
-    state = const AsyncValue.loading();
     final result = await AsyncValue.guard(() async {
-      final result = await _ref.read(categoryRepositoryProvider).list(type);
-      return CategoryListState(type: type, categories: result.categories);
+      final result = await ref.read(categoryRepositoryProvider).list(type);
+      return CategoryListState(
+        type: type,
+        categories: List.unmodifiable(result.categories),
+      );
     });
-    if (mounted && generation == _loadGeneration) state = result;
+    if (lifecycle.mounted && generation == _loadGeneration) state = result;
   }
 
   /// 创建分类并刷新列表。
   Future<void> create(CreateCategoryRequest request) async {
-    await _ref.read(categoryRepositoryProvider).create(request);
-    await load();
+    final lifecycle = ref;
+    await ref.read(categoryRepositoryProvider).create(request);
+    if (lifecycle.mounted) await load();
   }
 
   /// 更新分类并刷新列表。
   Future<void> update(String id, UpdateCategoryRequest request) async {
-    await _ref.read(categoryRepositoryProvider).update(id, request);
-    await load();
+    final lifecycle = ref;
+    await ref.read(categoryRepositoryProvider).update(id, request);
+    if (lifecycle.mounted) await load();
   }
 
   /// 删除分类并刷新列表。
   Future<void> delete(String id) async {
-    await _ref.read(categoryRepositoryProvider).delete(id);
-    await load();
+    final lifecycle = ref;
+    await ref.read(categoryRepositoryProvider).delete(id);
+    if (lifecycle.mounted) await load();
   }
 }

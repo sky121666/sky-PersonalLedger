@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/providers/active_sources.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/providers/core_providers.dart';
 import '../../accounts/data/account_type_rules.dart';
@@ -117,6 +118,7 @@ class BudgetSummary {
     required this.overBudgetCategories,
     this.scopeBasis = '',
     this.metadata,
+    this.alertThreshold,
   });
 
   final double? totalAmount;
@@ -128,6 +130,9 @@ class BudgetSummary {
   final String scopeBasis;
   final BudgetMetadata? metadata;
 
+  /// 新接口可选的总预算预警阈值（百分数）。旧接口不返回该字段时为 null。
+  final int? alertThreshold;
+
   bool get hasKnownAllowance =>
       scopeBasis != 'unknown' &&
       scopeBasis != 'inactive' &&
@@ -136,8 +141,34 @@ class BudgetSummary {
 
   bool get shouldDisplay => scopeBasis.isNotEmpty || (totalAmount ?? 0) > 0;
 
-  double? get remainingAmount =>
-      hasKnownAllowance ? totalAmount! - totalSpent : null;
+  double? get remainingAmount => hasKnownAllowance
+      ? (_toCents(totalAmount!) - _toCents(totalSpent)) / 100
+      : null;
+
+  /// 按整数分比较金额，避免浮点误差把一分钱超支误判为刚好用完。
+  /// over=超支，exhausted=刚好用完，null=仍有结余。
+  String? get remainingTier {
+    final total = totalAmount;
+    if (!hasKnownAllowance || total == null) return null;
+    final remainingCents = _toCents(total) - _toCents(totalSpent);
+    if (remainingCents < 0) return 'over';
+    if (remainingCents == 0) return 'exhausted';
+    return null;
+  }
+
+  /// 达到新接口提供的 alert_threshold 时视为预警。
+  /// 旧接口未返回阈值时不臆测具体状态，避免误报。
+  bool get isNearLimit {
+    final threshold = alertThreshold;
+    if (!hasKnownAllowance ||
+        remainingTier != null ||
+        threshold == null ||
+        threshold <= 0) {
+      return false;
+    }
+    final allowance = _toCents(totalAmount!);
+    return allowance > 0 && _toCents(totalSpent) * 100 >= allowance * threshold;
+  }
 
   String? get basisLabel {
     if (scopeBasis == 'inactive') return '已停用';
@@ -167,6 +198,9 @@ class BudgetSummary {
           : _toDouble(json['daily_available']),
       daysRemaining: json['days_remaining'] as int? ?? 0,
       scopeBasis: json['scope_basis'] as String? ?? '',
+      alertThreshold: json['alert_threshold'] == null
+          ? null
+          : _toInt(json['alert_threshold']),
       metadata: json['metadata'] == null
           ? null
           : BudgetMetadata.fromJson(json['metadata']),
@@ -178,10 +212,26 @@ class BudgetSummary {
 }
 
 class OverBudgetCategory {
-  const OverBudgetCategory({required this.name, required this.percentage});
+  const OverBudgetCategory({
+    required this.name,
+    required this.percentage,
+    this.status,
+    this.overAmount,
+  });
 
   final String name;
   final double percentage;
+
+  /// 可选状态：near（接近额度）/ exhausted（刚好用完）/ over（超支）。
+  /// 旧接口不返回该字段时为 null，保持兼容。
+  final String? status;
+
+  /// 可选超预算金额。旧接口不返回该字段时为 null。
+  final double? overAmount;
+
+  bool get isNear => status == 'near';
+  bool get isExhausted => status == 'exhausted';
+  bool get isOver => status == 'over';
 
   /// 从超预算分类 JSON 构建分类模型。
   factory OverBudgetCategory.fromJson(Object? json) {
@@ -192,6 +242,10 @@ class OverBudgetCategory {
     return OverBudgetCategory(
       name: json['name'] as String? ?? '未命名分类',
       percentage: _toDouble(json['percentage']),
+      status: json['status'] as String?,
+      overAmount: json['over_amount'] == null
+          ? null
+          : _toDouble(json['over_amount']),
     );
   }
 }
@@ -432,6 +486,7 @@ final homeSummaryProvider = FutureProvider<HomeSummary>((ref) {
 
 final homeSummaryByPeriodProvider =
     FutureProvider.family<HomeSummary, HomeSummaryQuery>((ref, query) {
+      ref.read(activeSourcesProvider).track(query, ref);
       return ref.watch(homeRepositoryProvider).getSummary(query: query);
     });
 
@@ -450,6 +505,17 @@ double _toDouble(Object? value) {
   }
   return 0;
 }
+
+/// 将动态整数值转换为 int（兼容后端数字与字符串）。
+int _toInt(Object? value) {
+  if (value is int) return value;
+  if (value is num) return value.round();
+  if (value is String) return int.tryParse(value) ?? 0;
+  return 0;
+}
+
+/// 金额转换为整数分，供精确比较使用。
+int _toCents(double value) => (value * 100).round();
 
 String _formatDate(DateTime date) {
   final month = date.month.toString().padLeft(2, '0');

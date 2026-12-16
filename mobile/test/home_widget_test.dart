@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -70,6 +70,46 @@ void main() {
         );
       });
     }
+
+    testWidgets('最近交易备注与分类相同时只显示一次并保留账户', (tester) async {
+      final row = find.byKey(const ValueKey('home-transaction-salary'));
+      final item = TransactionItem(
+        id: 'salary',
+        type: TransactionType.income,
+        amount: 3500,
+        accountId: 'bank',
+        categoryId: 'salary',
+        transactionDate: DateTime(2026, 11, 3),
+        remark: '工资',
+        category: const LedgerCategory(
+          id: 'salary',
+          name: '工资',
+          type: 'income',
+        ),
+        account: const LedgerAccount(id: 'bank', name: '工资卡', type: 'bank'),
+      );
+      await _pumpPage(
+        tester,
+        _FakeHomeRepository(
+          summaries: [
+            _summary(recentTransactions: [item]),
+          ],
+        ),
+      );
+      await tester.scrollUntilVisible(
+        row,
+        300,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('工资')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.text('工资卡')),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('最近付款全额与消费贡献明确分开显示', (tester) async {
       final repository = _FakeHomeRepository(
@@ -270,7 +310,7 @@ void main() {
       expect(find.text('快速记账'), findsNothing);
       expect(find.text('5 笔'), findsOneWidget);
       expect(find.text('预算守护'), findsNothing);
-      expect(find.text('已设置 40%'), findsOneWidget);
+      expect(find.textContaining('剩余 ¥1,800.00'), findsOneWidget);
       expect(find.text('家庭协同'), findsNothing);
       expect(find.text('1 人'), findsNothing);
       expect(find.text('AI 周报'), findsNothing);
@@ -343,10 +383,13 @@ void main() {
         find.byKey(const ValueKey('home-budget-summary-card')),
         findsOneWidget,
       );
-      expect(find.text('已设置 40%'), findsOneWidget);
-      expect(find.text('剩余预算'), findsOneWidget);
-      expect(find.text('日可用'), findsOneWidget);
-      expect(find.text('剩余天数'), findsOneWidget);
+      expect(find.textContaining('剩余 ¥1,800.00'), findsOneWidget);
+      expect(find.textContaining('已用 ¥1,200.00 / ¥3,000.00'), findsOneWidget);
+      expect(find.textContaining('日可用 ¥90.00'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home-budget-pace-bar')),
+        findsOneWidget,
+      );
     });
 
     testWidgets('首页核心财务卡跟随主题色模板', (tester) async {

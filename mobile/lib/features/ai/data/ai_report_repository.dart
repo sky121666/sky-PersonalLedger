@@ -218,6 +218,7 @@ class AIProviderSummary {
     required this.baseUrl,
     required this.model,
     required this.enabled,
+    this.updatedAt = '',
   });
 
   final String id;
@@ -226,6 +227,7 @@ class AIProviderSummary {
   final String baseUrl;
   final String model;
   final bool enabled;
+  final String updatedAt;
 
   factory AIProviderSummary.fromJson(Map<String, dynamic> json) {
     return AIProviderSummary(
@@ -234,6 +236,7 @@ class AIProviderSummary {
       providerType: json['provider_type'] as String? ?? 'openai_compatible',
       baseUrl: json['base_url'] as String? ?? '',
       model: json['model'] as String? ?? '',
+      updatedAt: json['updated_at'] as String? ?? '',
       enabled: json['enabled'] as bool? ?? false,
     );
   }

@@ -722,6 +722,7 @@ void main() {
         'webhook_secret': '',
         'notify_payment_due': true,
         'notify_budget_alert': false,
+        'notify_inventory_expiry': false,
         'notify_lending_due': true,
         'notify_annual_report': true,
         'advance_days': '5',
@@ -735,6 +736,11 @@ void main() {
       expect(setting.wecomEnabled, isTrue);
       expect(setting.smtpPort, 587);
       expect(setting.notifyBudgetAlert, isFalse);
+      expect(setting.notifyInventoryExpiry, isFalse);
+      expect(
+        NotificationSetting.fromJson(<String, dynamic>{}).notifyInventoryExpiry,
+        isTrue,
+      );
       expect(setting.advanceDays, 5);
       expect(result.success, isTrue);
       expect(result.message, '发送成功');
@@ -752,8 +758,7 @@ class _FailingNetworkAdapter implements HttpClientAdapter {
     throw DioException(
       requestOptions: options,
       type: DioExceptionType.connectionError,
-      message:
-          'Connection refused for https://ledger.example.com/api/v1/health?token=secret',
+      message: 'Connection refused for https://ledger.example.com/api/v1/health?token=secret',
     );
   }
 

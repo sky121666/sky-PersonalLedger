@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -223,9 +223,8 @@ void main() {
           paidOffAt: '2026-11-03T12:00:00+08:00',
         ),
       ];
-      ProviderScope.containerOf(
-        tester.element(find.byType(ReminderPage)),
-      ).invalidate(reminderDashboardProvider);
+      ProviderScope.containerOf(tester.element(find.byType(ReminderPage)))
+          .invalidate(reminderDashboardProvider);
       await tester.pumpAndSettle();
       final retry = find.byKey(
         const ValueKey('reminder-payment-retry-reminder-1'),

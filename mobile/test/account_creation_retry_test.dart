@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/core/config/server_config_service.dart';
@@ -101,7 +101,7 @@ void main() {
       controller.create(request('Original', 125)),
       throwsException,
     );
-    fixture.container.read(ledgerDataRevisionProvider.notifier).state++;
+    fixture.container.read(ledgerDataRevisionProvider.notifier).bump();
     controller = fixture.container.read(accountListControllerProvider.notifier);
     await controller.create(request('Changed after restore', 999));
     expect(fixture.sent[1], fixture.sent[0]);
@@ -117,7 +117,7 @@ void main() {
       controller.create(request('Owner one', 125)),
       throwsException,
     );
-    fixture.container.read(ledgerSessionRevisionProvider.notifier).state++;
+    fixture.container.read(ledgerSessionRevisionProvider.notifier).bump();
     controller = fixture.container.read(accountListControllerProvider.notifier);
     await controller.create(request('Owner two', 999));
     expect(fixture.sent[1]['name'], 'Owner two');
@@ -286,16 +286,16 @@ creationFixture(List<int?> statuses, {bool malformedFirst = false}) {
   final container = ProviderContainer(
     overrides: [
       apiClientProvider.overrideWithValue(client),
-      themeControllerProvider.overrideWith((ref) => _AccountTestTheme()),
+      themeControllerProvider.overrideWith(() => _AccountTestTheme()),
     ],
   );
   return (container: container, sent: sent);
 }
 
 class _AccountTestTheme extends ThemeController {
-  _AccountTestTheme() {
-    state = const AppThemeSettings(palette: AppThemePalette.teal);
-  }
+  @override
+  AppThemeSettings build() =>
+      const AppThemeSettings(palette: AppThemePalette.teal);
 
   @override
   Future<void> load() async {}

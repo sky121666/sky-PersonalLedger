@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
+import 'package:personal_ledger/app/widgets/ledger_icon.dart';
 
 void main() {
   group('AppTheme', () {
@@ -330,6 +331,292 @@ void main() {
       expect(ids.length, AppThemePalette.values.length);
       expect(labels, ['绿色', '蓝色', '青色', '紫色', '橙色', '灰色']);
       expect(AppThemePalette.selectableValues.length, 6);
+    });
+
+    test('四套整套外观各自拥有独立的表面与主色', () {
+      final themes = {
+        for (final appearance in AppThemeAppearance.values)
+          appearance: AppTheme.lightTheme(AppThemePalette.teal, appearance),
+      };
+
+      expect(AppThemeAppearance.values.length, 4);
+      expect(
+        themes.values.map((theme) => theme.scaffoldBackgroundColor).toSet(),
+        hasLength(4),
+      );
+      expect(
+        themes.values.map((theme) => theme.colorScheme.surface).toSet(),
+        hasLength(4),
+      );
+      expect(
+        themes.values.map((theme) => theme.colorScheme.primary).toSet(),
+        hasLength(4),
+      );
+    });
+
+    test('四套整套外观在深色下使用独立令牌', () {
+      for (final appearance in AppThemeAppearance.values) {
+        final light = AppTheme.lightTheme(AppThemePalette.teal, appearance);
+        final dark = AppTheme.darkTheme(AppThemePalette.teal, appearance);
+
+        expect(dark.brightness, Brightness.dark);
+        expect(dark.colorScheme.surface, isNot(light.colorScheme.surface));
+        expect(
+          dark.scaffoldBackgroundColor,
+          isNot(light.scaffoldBackgroundColor),
+        );
+        expect(
+          dark.scaffoldBackgroundColor.computeLuminance(),
+          lessThan(light.scaffoldBackgroundColor.computeLuminance()),
+        );
+      }
+    });
+
+    test('外观不只是换主色：控件、图表与字号一起变化', () {
+      final classic = AppTheme.lightTheme(
+        AppThemePalette.teal,
+        AppThemeAppearance.classic,
+      );
+      final pearl = AppTheme.lightTheme(
+        AppThemePalette.teal,
+        AppThemeAppearance.pearlLilac,
+      );
+      final mist = AppTheme.lightTheme(
+        AppThemePalette.teal,
+        AppThemeAppearance.mistBlue,
+      );
+      final classicFinance = classic.extension<AppFinanceColors>()!;
+      final pearlFinance = pearl.extension<AppFinanceColors>()!;
+
+      // 控件：输入框填充、选中态与实心按钮都跟随外观。
+      expect(
+        pearl.inputDecorationTheme.fillColor,
+        isNot(classic.inputDecorationTheme.fillColor),
+      );
+      expect(
+        pearl.filledButtonTheme.style?.backgroundColor?.resolve({}),
+        pearl.colorScheme.primary,
+      );
+      expect(
+        pearl.filledButtonTheme.style?.backgroundColor?.resolve({}),
+        isNot(classic.filledButtonTheme.style?.backgroundColor?.resolve({})),
+      );
+      expect(
+        pearl.chipTheme.color?.resolve({WidgetState.selected}),
+        isNot(classic.chipTheme.color?.resolve({WidgetState.selected})),
+      );
+
+      // 图表：网格与序列色跟随外观。
+      expect(pearlFinance.chartGrid, isNot(classicFinance.chartGrid));
+      expect(pearlFinance.seriesIncome, isNot(classicFinance.seriesIncome));
+      expect(pearlFinance.series.length, 6);
+      expect(pearlFinance.series.first, isNot(classicFinance.series.first));
+
+      // 字号层级：雾银蓝更紧凑。
+      expect(
+        mist.textTheme.displaySmall?.fontSize,
+        lessThan(classic.textTheme.displaySmall!.fontSize!),
+      );
+      expect(
+        pearl.textTheme.displaySmall?.fontSize,
+        greaterThan(classic.textTheme.displaySmall!.fontSize!),
+      );
+      expect(pearl.dialogTheme.shape, isNot(classic.dialogTheme.shape));
+    });
+
+    test('金融语义色仍由六套主色决定', () {
+      final theme = AppTheme.lightTheme(
+        AppThemePalette.violet,
+        AppThemeAppearance.mistBlue,
+      );
+      final financeColors = theme.extension<AppFinanceColors>()!;
+
+      expect(financeColors.income, AppThemePalette.violet.incomeColor);
+      expect(financeColors.expense, AppThemePalette.violet.expenseColor);
+      expect(financeColors.asset, AppThemePalette.violet.assetColor);
+      expect(financeColors.warning, AppThemePalette.violet.warningColor);
+      expect(financeColors.brand, theme.colorScheme.primary);
+      expect(financeColors.appearance, AppThemeAppearance.mistBlue);
+    });
+
+    test('外观标识兼容旧值并回落到经典外观', () {
+      expect(AppThemeAppearance.fromId('pearl'), AppThemeAppearance.pearlLilac);
+      expect(
+        AppThemeAppearance.fromId('pearl-lilac'),
+        AppThemeAppearance.pearlLilac,
+      );
+      expect(AppThemeAppearance.fromId('frosted'), AppThemeAppearance.mistBlue);
+      expect(
+        AppThemeAppearance.fromId('mist-blue'),
+        AppThemeAppearance.mistBlue,
+      );
+      expect(AppThemeAppearance.fromId('satin'), AppThemeAppearance.smokyRose);
+      expect(
+        AppThemeAppearance.fromId('smoky-rose'),
+        AppThemeAppearance.smokyRose,
+      );
+      expect(AppThemeAppearance.fromId('classic'), AppThemeAppearance.classic);
+      expect(AppThemeAppearance.fromId(null), AppThemeAppearance.classic);
+      expect(AppThemeAppearance.fromId('unknown'), AppThemeAppearance.classic);
+    });
+
+    test('四套外观和六种收支配色的明暗金额在卡片和画布上保持可读', () {
+      for (final appearance in AppThemeAppearance.values) {
+        for (final brightness in Brightness.values) {
+          final tokens = appearance.tokens(brightness);
+          for (final palette in AppThemePalette.selectableValues) {
+            final colors = AppFinanceColors.fromPalette(
+              palette,
+              appearance: appearance,
+              brightness: brightness,
+            );
+            for (final c in [
+              colors.income,
+              colors.expense,
+              colors.warning,
+              colors.asset,
+            ]) {
+              for (final bg in [tokens.surface, tokens.canvas]) {
+                expect(
+                  AppAppearanceTokens.contrastBetween(c, bg),
+                  greaterThanOrEqualTo(4.5),
+                  reason: '${appearance.id} ${brightness.name} ${palette.id}',
+                );
+              }
+            }
+          }
+        }
+      }
+    });
+
+    test('四套外观都保持正文可读性', () {
+      for (final appearance in AppThemeAppearance.values) {
+        for (final brightness in Brightness.values) {
+          final tokens = appearance.tokens(brightness);
+
+          expect(
+            tokens.bodyContrast,
+            greaterThanOrEqualTo(4.5),
+            reason: '${appearance.id} ${brightness.name}',
+          );
+          expect(
+            AppAppearanceTokens.contrastBetween(
+              tokens.action,
+              tokens.textOnAction,
+            ),
+            greaterThanOrEqualTo(4.5),
+            reason: '${appearance.id} ${brightness.name} filled action',
+          );
+          for (final surface in [
+            tokens.canvas,
+            tokens.surface,
+            tokens.surfaceField,
+          ]) {
+            expect(
+              AppAppearanceTokens.contrastBetween(tokens.controlLine, surface),
+              greaterThanOrEqualTo(3),
+            );
+            expect(
+              AppAppearanceTokens.contrastBetween(
+                tokens.textPlaceholder,
+                surface,
+              ),
+              greaterThanOrEqualTo(4.5),
+            );
+          }
+          expect(
+            AppAppearanceTokens.contrastBetween(
+              tokens.focusRing,
+              tokens.surface,
+            ),
+            greaterThanOrEqualTo(3),
+            reason: '${appearance.id} ${brightness.name} accent',
+          );
+        }
+      }
+    });
+
+    test('收支卡读数和曲线在渐变两端都有足够对比度', () {
+      for (final appearance in AppThemeAppearance.values) {
+        for (final brightness in Brightness.values) {
+          final colors = AppFinanceColors.fromPalette(
+            AppThemePalette.teal,
+            appearance: appearance,
+            brightness: brightness,
+          );
+          for (final bg in [colors.flowStart, colors.flowEnd]) {
+            for (final ink in [
+              colors.flowIncome,
+              colors.flowExpense,
+              colors.flowHighlight,
+              Color.alphaBlend(Colors.white.withValues(alpha: .82), bg),
+            ]) {
+              expect(
+                AppAppearanceTokens.contrastBetween(ink, bg),
+                greaterThanOrEqualTo(4.5),
+                reason: '$appearance $brightness $ink on $bg',
+              );
+            }
+          }
+        }
+      }
+    });
+
+    test('明暗主题下分类色兼容旧数据，图形和图标都高于 3:1', () {
+      for (final look in AppThemeAppearance.values) {
+        for (final theme in [
+          AppTheme.lightTheme(AppThemePalette.teal, look),
+          AppTheme.darkTheme(AppThemePalette.teal, look),
+        ]) {
+          final scheme = theme.colorScheme;
+          Color tint(String value) =>
+              ledgerCategoryColor(value, scheme.primary, scheme);
+          expect(tint('invalid'), scheme.primary);
+          expect(tint('00FFFFFF'), scheme.primary);
+          expect(tint('#abc'), tint('#FFAABBCC'));
+          for (final input in [
+            '#000',
+            '#fff',
+            '#d6f100',
+            '#314638',
+            '#4455ff',
+          ]) {
+            final color = tint(input);
+            for (final background in [
+              scheme.surface,
+              scheme.surfaceContainerHigh,
+            ]) {
+              expect(
+                AppAppearanceTokens.contrastBetween(color, background),
+                greaterThanOrEqualTo(3),
+              );
+            }
+            final tile = Color.alphaBlend(
+              color.withValues(alpha: .12),
+              scheme.surface,
+            );
+            expect(
+              AppAppearanceTokens.contrastBetween(
+                ledgerGlyphColor(color, scheme.surface),
+                tile,
+              ),
+              greaterThanOrEqualTo(3),
+            );
+          }
+        }
+      }
+    });
+
+    test('经典外观对齐 Web 表面、按钮和深色焦点色', () {
+      final theme = AppTheme.lightTheme();
+      final dark = AppTheme.darkTheme();
+
+      expect(theme.colorScheme.primary, AppTheme.seedColor);
+      expect(theme.colorScheme.surface, Colors.white);
+      expect(theme.scaffoldBackgroundColor, const Color(0xFFF5F5F0));
+      expect(theme.textTheme.displaySmall?.fontSize, 34);
+      expect(dark.colorScheme.surface, const Color(0xFF1B2624));
+      expect(dark.colorScheme.primary, const Color(0xFF89D5BF));
     });
   });
 }

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/features/statistics/data/statistics_models.dart';
@@ -296,13 +296,8 @@ class _FakeStatisticsRepository implements StatisticsRepository {
     String month, {
     StatisticsPeriod period = StatisticsPeriod.month,
   }) async {
-    return getDashboard(
-      StatisticsDashboardQuery(
-        month: month,
-        period: period,
-        categoryType: 'expense',
-      ),
-    ).then((dashboard) => dashboard.trend);
+    // 上月同期比较走独立查询；这里返回空结果只隐藏比较，不计入主面板调用。
+    return null;
   }
 }
 

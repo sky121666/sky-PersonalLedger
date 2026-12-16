@@ -1,22 +1,451 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:dio/dio.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
 import 'package:personal_ledger/app/theme/theme_mode_controller.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
+import 'package:personal_ledger/app/widgets/ledger_icon.dart';
+import 'package:personal_ledger/core/network/api_client.dart';
+import 'package:personal_ledger/core/providers/active_sources.dart';
 import 'package:personal_ledger/core/network/api_exception.dart';
+import 'package:personal_ledger/core/network/api_session.dart';
+import 'package:personal_ledger/core/providers/core_providers.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_models.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_picker_service.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_repository.dart';
 import 'package:personal_ledger/features/family/data/family_repository.dart';
+import 'package:personal_ledger/features/home/data/home_repository.dart'
+    as home;
 import 'package:personal_ledger/features/transactions/data/transaction_models.dart';
 import 'package:personal_ledger/features/transactions/data/transaction_repository.dart';
 import 'package:personal_ledger/features/transactions/presentation/quick_transaction_page.dart';
+import 'package:personal_ledger/features/transactions/presentation/quick_transaction_sheet.dart';
 
 void main() {
+  test('常用分类按近期次数及最近出现顺序排列，跳过自动流水和转账', () {
+    TransactionItem item(
+      String id, {
+      String source = 'manual',
+      TransactionType type = TransactionType.expense,
+    }) => TransactionItem(
+      id: id,
+      type: type,
+      amount: 3,
+      accountId: 'wallet',
+      categoryId: id,
+      source: source,
+      transactionDate: DateTime(2026, 10, 3),
+    );
+    expect(
+      recentCategoryOrder([
+        item('cab'),
+        item('lunch'),
+        item('rent'),
+        item('lunch'),
+        item('opening', source: 'system'),
+        item('debt', source: 'reminder'),
+        item('other', source: 'lending'),
+        item('move', type: TransactionType.transfer),
+        item(''),
+      ]),
+      ['lunch', 'cab', 'rent'],
+    );
+    expect(recentCategoryOrder(const []), isEmpty);
+    final mixed = [
+      item('old'),
+      item('salary', type: TransactionType.income),
+      item('salary', type: TransactionType.income),
+      TransactionItem(
+        id: 'later',
+        type: TransactionType.expense,
+        amount: 8,
+        accountId: 'wallet',
+        categoryId: 'new',
+        transactionDate: DateTime(2026, 10, 5),
+      ),
+    ];
+    expect(recentCategoryOrder(mixed), ['new', 'old']);
+    expect(recentCategoryOrder(mixed, type: TransactionType.income), [
+      'salary',
+    ]);
+  });
+
   group('QuickTransactionPage 表单校验', () {
+    test('首页数据失去监听或失效后不再用于快速记账', () async {
+      var loads = 0;
+      final scope = ProviderContainer.test(
+        overrides: [
+          home.homeRepositoryProvider.overrideWithValue(
+            _RecentRepository(() {
+              loads++;
+              return _RecentSummary([]);
+            }),
+          ),
+        ],
+      );
+      const query = home.HomeSummaryQuery(month: '2026-01');
+      final provider = home.homeSummaryByPeriodProvider(query);
+      final sources = scope.read(activeSourcesProvider);
+      expect(sources.contains(query), isFalse);
+      final sub = scope.listen(provider, (_, _) {});
+      await scope.read(provider.future);
+      expect(sources.contains(query), isTrue);
+      sub.close();
+      expect(sources.contains(query), isFalse);
+      scope.invalidate(provider);
+      expect(sources.contains(query), isFalse);
+      expect(loads, 1);
+    });
+
+    testWidgets('已加载首页分类优先且不重新拉取，切账后旧表单失效', (tester) async {
+      var loads = 0;
+      final repository = _FakeTransactionRepository()
+        ..extraCategories = [
+          const LedgerCategory(id: 'cab', name: '交通', type: 'expense'),
+        ];
+      await _pumpTransactionPage(
+        tester,
+        repository: repository,
+        sheet: true,
+        summary: () {
+          loads++;
+          return _RecentSummary([
+            TransactionItem(
+              id: 'trip',
+              type: TransactionType.expense,
+              amount: 12,
+              accountId: 'account-1',
+              categoryId: 'cab',
+              transactionDate: DateTime.now(),
+            ),
+          ]);
+        },
+      );
+      final cab = find.byKey(const ValueKey('transaction-shortcut-cab'));
+      final food = find.byKey(
+        const ValueKey('transaction-shortcut-category-expense'),
+      );
+      expect(tester.getTopLeft(cab).dx, lessThan(tester.getTopLeft(food).dx));
+      expect(loads, 1);
+      await tester.tap(cab);
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(cab),
+        listen: false,
+      );
+      container.read(ledgerSessionRevisionProvider.notifier).bump();
+      await tester.pumpAndSettle();
+      expect(cab, findsNothing);
+      expect(find.byKey(const ValueKey('transaction-save')), findsNothing);
+      expect(find.text('账本已切换，请重新打开记账页。'), findsOneWidget);
+      expect(repository.createCalls, isEmpty);
+    });
+
+    testWidgets('保存途中切账，迟到的成功响应不提示或关闭新账本页面', (tester) async {
+      final repository = _FakeTransactionRepository()
+        ..createGate = Completer<void>();
+      await _pumpTransactionPage(tester, repository: repository, sheet: true);
+      final amount = find.byKey(const ValueKey('transaction-amount'));
+      final container = ProviderScope.containerOf(
+        tester.element(amount),
+        listen: false,
+      );
+      await tester.enterText(amount, '18');
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-shortcut-category-expense')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('transaction-save')));
+      await tester.pump();
+      expect(repository.createCalls, hasLength(1));
+      container.read(ledgerSessionRevisionProvider.notifier).bump();
+      await tester.pump();
+      repository.createGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('账本已切换，请重新打开记账页。'), findsOneWidget);
+      expect(find.text('交易已创建'), findsNothing);
+      expect(repository.createCalls, hasLength(1));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('320 暗色双倍字减动，折算返回不抢焦点，连点仅保存一次', (tester) async {
+      final repository = _FakeTransactionRepository()
+        ..createGate = Completer<void>();
+      await _pumpTransactionPage(
+        tester,
+        repository: repository,
+        sheet: true,
+        accessible: true,
+      );
+      tester.view.physicalSize = const Size(320, 568);
+      addTearDown(tester.view.resetViewInsets);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 270);
+      await tester.pumpAndSettle();
+      final amount = find.byKey(const ValueKey('transaction-amount'));
+      await tester.enterText(amount, '20');
+      for (final confirm in [false, true]) {
+        await tester.tap(find.byTooltip('外币折算'));
+        await tester.pumpAndSettle();
+        final dialog = find.byType(Dialog);
+        expect(
+          ModalRoute.of(tester.element(dialog))!.transitionDuration,
+          Duration.zero,
+        );
+        final inputs = find.descendant(
+          of: dialog,
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(inputs.first, '3');
+        await tester.enterText(inputs.last, '7.125');
+        await tester.pumpAndSettle();
+        if (confirm) {
+          final apply = find.text('填入人民币');
+          await tester.ensureVisible(apply);
+          await tester.pumpAndSettle();
+          await tester.tap(apply);
+        } else {
+          await tester.binding.handlePopRoute();
+        }
+        tester.view.resetViewInsets();
+        await tester.pumpAndSettle();
+        expect(tester.testTextInput.isVisible, isFalse);
+        expect(find.text(confirm ? '21.38' : '20'), findsOneWidget);
+        if (!confirm) await tester.showKeyboard(amount);
+      }
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-shortcut-category-expense')),
+      );
+      await tester.pumpAndSettle();
+      final save = find.byKey(const ValueKey('transaction-save'));
+      await tester.tap(save);
+      await tester.tap(save);
+      await tester.pump();
+      expect(repository.createCalls, hasLength(1));
+      expect(repository.createCalls.single.amount, 21.38);
+      repository.createGate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(QuickTransactionPage), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('分类快捷项按类型筛选，重复点类型保留选择，清空后仍校验', (tester) async {
+      final repository = _FakeTransactionRepository();
+      await _pumpTransactionPage(tester, repository: repository);
+      final amount = find.byKey(const ValueKey('transaction-amount'));
+      final food = find.byKey(
+        const ValueKey('transaction-shortcut-category-expense'),
+      );
+      final salary = find.byKey(
+        const ValueKey('transaction-shortcut-category-income'),
+      );
+      final icon = tester.widget<LedgerIcon>(
+        find.descendant(of: food, matching: find.byType(LedgerIcon)),
+      );
+      expect(icon.icon, 'restaurant');
+      final scheme = Theme.of(tester.element(food)).colorScheme;
+      expect(
+        icon.color,
+        Color.lerp(const Color(0xffdb6244), scheme.onSurface, .32),
+      );
+      expect(salary, findsNothing);
+      await tester.enterText(amount, '18.50');
+      await tester.tap(food);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('支出'));
+      await tester.pumpAndSettle();
+      final currentCategory = find.byKey(
+        const ValueKey(('transaction-field-value', '分类', 'category-expense')),
+      );
+      final currentAccount = find.byKey(
+        const ValueKey(('transaction-field-value', '账户', 'account-1')),
+      );
+      expect(tester.widget<Text>(currentCategory).data, '餐饮');
+      expect(
+        tester.getRect(currentCategory).right,
+        moreOrLessEquals(tester.getRect(currentAccount).right, epsilon: 1),
+      );
+      await tester.tap(find.byTooltip('清空分类'));
+      await tester.pumpAndSettle();
+      await _tapSaveButton(tester);
+      await tester.pumpAndSettle();
+      expect(find.text('请选择分类'), findsOneWidget);
+      expect(repository.createCalls, isEmpty);
+      await tester.tap(food);
+      await tester.pumpAndSettle();
+      expect(find.text('请选择分类'), findsNothing);
+      await tester.tap(find.text('收入'));
+      await tester.pumpAndSettle();
+      expect(food, findsNothing);
+      expect(find.byTooltip('清空分类'), findsNothing);
+      expect(find.text('+¥ '), findsOneWidget);
+      await tester.tap(salary);
+      await tester.pumpAndSettle();
+      await _tapSaveButton(tester);
+      await tester.pumpAndSettle();
+      expect(repository.createCalls.single.categoryId, 'category-income');
+      expect(repository.createCalls.single.amount, 18.50);
+      expect(repository.createCalls.single.type, TransactionType.income);
+    });
+
+    testWidgets('完整分类菜单可选择快捷项以外的长名称分类', (tester) async {
+      const name = '家庭旅行期间的额外交通支出';
+      final repository = _FakeTransactionRepository()
+        ..extraCategories = [
+          for (var i = 0; i < 4; i++)
+            LedgerCategory(id: 'other-$i', name: '其他$i', type: 'expense'),
+          const LedgerCategory(id: 'travel', name: name, type: 'expense'),
+        ];
+      await _pumpTransactionPage(tester, repository: repository);
+      expect(
+        find.byKey(const ValueKey('transaction-shortcut-travel')),
+        findsNothing,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('transaction-amount')),
+        '23',
+      );
+      await _selectDropdownItem(tester, fieldLabel: '分类', itemText: name);
+      expect(find.text(name), findsOneWidget);
+      await _tapSaveButton(tester);
+      await tester.pumpAndSettle();
+      expect(repository.createCalls.single.categoryId, 'travel');
+    });
+
+    testWidgets('小屏新建只聚焦一次，手动收键、系统收键和选分类不重开键盘', (tester) async {
+      await _pumpTransactionPage(
+        tester,
+        repository: _FakeTransactionRepository(),
+        sheet: true,
+      );
+      final amount = find.byKey(const ValueKey('transaction-amount'));
+      final save = find.byKey(const ValueKey('transaction-save'));
+      final category = find.byKey(
+        const ValueKey('transaction-shortcut-category-expense'),
+      );
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.enterText('12.30');
+      tester.view.physicalSize = const Size(320, 568);
+      tester.view.padding = const FakeViewPadding(top: 24);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      expect(find.text('12.30'), findsOneWidget);
+      expect(tester.getTopLeft(amount).dy, greaterThanOrEqualTo(24));
+      expect(
+        tester.getBottomLeft(category).dy,
+        lessThanOrEqualTo(tester.getTopLeft(save).dy),
+      );
+      expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(288));
+      await tester.tap(find.byTooltip('收起键盘'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      tester.view.resetViewInsets();
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 34);
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(save).dy, lessThanOrEqualTo(534));
+      expect(find.byTooltip('收起键盘'), findsNothing);
+      await tester.tap(amount);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isTrue);
+      tester.testTextInput.hide();
+      await tester.tap(find.text('收入'));
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.tap(find.text('支出'));
+      await tester.pumpAndSettle();
+      await tester.showKeyboard(amount);
+      await tester.tap(category);
+      await tester.pumpAndSettle();
+      expect(tester.testTextInput.isVisible, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(amount, findsNothing);
+    });
+
+    testWidgets('继续仅选分类的空金额草稿时不弹键盘', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await _pumpTransactionPage(
+        tester,
+        repository: _FakeTransactionRepository(),
+        sheet: true,
+        client: _DraftClient(),
+      );
+      expect(tester.testTextInput.isVisible, isTrue);
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-shortcut-category-expense')),
+      );
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('打开记账'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('继续'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('清空分类'), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+    });
+
+    testWidgets('减少动态时编辑弹层立即开合且不抢金额焦点', (tester) async {
+      await _pumpTransactionPage(
+        tester,
+        repository: _FakeTransactionRepository(),
+        sheet: true,
+        accessible: true,
+        editingTransaction: TransactionItem(
+          id: 't',
+          type: TransactionType.expense,
+          amount: 18,
+          accountId: 'account-1',
+          categoryId: 'category-expense',
+          transactionDate: DateTime(2026),
+        ),
+      );
+      final page = find.byType(QuickTransactionPage);
+      final route = ModalRoute.of(tester.element(page))!;
+      expect(route.transitionDuration, Duration.zero);
+      expect(route.reverseTransitionDuration, Duration.zero);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(find.text('编辑交易'), findsOneWidget);
+    });
+
+    for (final embedded in [false, true]) {
+      testWidgets('窄屏暗色大字关闭动效，键盘上方可提交并校验分类 embedded=$embedded', (tester) async {
+        final repository = _FakeTransactionRepository()
+          ..accountName = '日常家庭生活开支银行卡';
+        await _pumpTransactionPage(
+          tester,
+          repository: repository,
+          embedded: embedded,
+          accessible: true,
+        );
+        tester.view.physicalSize = const Size(320, 640);
+        addTearDown(tester.view.resetViewInsets);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('transaction-amount')),
+          '3',
+        );
+        tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+        await tester.pumpAndSettle();
+        final button = find.byKey(const ValueKey('transaction-save'));
+        expect(tester.getBottomLeft(button).dy, lessThanOrEqualTo(360));
+        await tester.tap(button.hitTestable());
+        await tester.pumpAndSettle();
+        expect(find.text('请选择分类'), findsOneWidget);
+        expect(
+          tester.getBottomLeft(find.text('请选择分类')).dy,
+          lessThan(tester.getTopLeft(button).dy),
+        );
+        expect(repository.createCalls, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('空表单提交时显示金额和分类必填错误', (tester) async {
       final repository = _FakeTransactionRepository();
       await _pumpTransactionPage(tester, repository: repository);
@@ -91,8 +520,14 @@ void main() {
       final repository = _FakeTransactionRepository();
       await _pumpTransactionPage(tester, repository: repository);
 
+      await tester.tap(
+        find.byKey(const ValueKey('transaction-shortcut-category-expense')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.text('转账'));
       await tester.pumpAndSettle();
+      expect(find.text('分类'), findsNothing);
+      expect(find.byTooltip('清空分类'), findsNothing);
       await tester.enterText(
         find.byKey(const ValueKey('transaction-amount')),
         '20',
@@ -460,6 +895,15 @@ void main() {
       await _tapSaveButton(tester);
       await tester.pump();
 
+      expect(find.text('保存中…'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.byKey(const ValueKey('transaction-save')),
+            )
+            .onPressed,
+        isNull,
+      );
       await tester.binding.handlePopRoute();
       await tester.pump();
 
@@ -830,7 +1274,7 @@ void main() {
       expect(find.text('录入质量层'), findsNothing);
       expect(find.text('记账动线'), findsNothing);
       expect(find.text('等待金额'), findsNothing);
-      expect(find.widgetWithText(FilledButton, '记一笔'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, '保存记录'), findsOneWidget);
       expect(find.byType(PremiumSurface), findsNothing);
       expect(find.bySemanticsLabel('支出'), findsOneWidget);
       expect(find.bySemanticsLabel('收入'), findsOneWidget);
@@ -923,8 +1367,18 @@ Future<void> _pumpTransactionPage(
   List<FamilyMember> familyMembers = const [],
   bool embedded = false,
   bool pushAsRoute = false,
+  bool sheet = false,
+  ApiClient? client,
+  home.HomeSummary Function()? summary,
+  bool accessible = false,
   AppThemePalette palette = AppThemePalette.teal,
 }) async {
+  final now = DateTime.now();
+  final cached = home.homeSummaryByPeriodProvider(
+    home.HomeSummaryQuery(
+      month: '${now.year}-${now.month.toString().padLeft(2, '0')}',
+    ),
+  );
   repository.detail = editingTransaction;
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
@@ -934,6 +1388,11 @@ Future<void> _pumpTransactionPage(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        if (summary != null)
+          home.homeRepositoryProvider.overrideWithValue(
+            _RecentRepository(summary),
+          ),
+        if (client != null) ledgerApiClientProvider.overrideWithValue(client),
         transactionRepositoryProvider.overrideWithValue(repository),
         if (attachmentRepository != null)
           attachmentRepositoryProvider.overrideWithValue(attachmentRepository),
@@ -943,30 +1402,48 @@ Future<void> _pumpTransactionPage(
           ),
         familyMembersProvider.overrideWith((ref) async => familyMembers),
         themeControllerProvider.overrideWith(
-          (ref) => _FixedThemeController(palette),
+          () => _FixedThemeController(palette),
         ),
       ],
       child: MaterialApp(
         theme: AppTheme.lightTheme(palette),
         darkTheme: AppTheme.darkTheme(palette),
-        home: pushAsRoute
-            ? Builder(
-                builder: (context) => Scaffold(
-                  body: Center(
-                    child: FilledButton(
-                      key: const ValueKey('open-quick-transaction-page'),
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => QuickTransactionPage(
-                            editingTransaction: editingTransaction,
-                            embedded: embedded,
-                          ),
-                        ),
-                      ),
-                      child: const Text('打开记账'),
-                    ),
-                  ),
+        themeMode: accessible ? ThemeMode.dark : ThemeMode.system,
+        builder: accessible
+            ? (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: const TextScaler.linear(2),
+                  disableAnimations: true,
                 ),
+                child: child!,
+              )
+            : null,
+        home: pushAsRoute || sheet
+            ? Consumer(
+                builder: (context, ref, _) {
+                  if (summary != null) ref.watch(cached);
+                  return Scaffold(
+                    body: Center(
+                      child: FilledButton(
+                        key: const ValueKey('open-quick-transaction-page'),
+                        onPressed: sheet
+                            ? () => showQuickTransactionSheet(
+                                context,
+                                transaction: editingTransaction,
+                              )
+                            : () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => QuickTransactionPage(
+                                    editingTransaction: editingTransaction,
+                                    embedded: embedded,
+                                  ),
+                                ),
+                              ),
+                        child: const Text('打开记账'),
+                      ),
+                    ),
+                  );
+                },
               )
             : QuickTransactionPage(
                 editingTransaction: editingTransaction,
@@ -976,13 +1453,16 @@ Future<void> _pumpTransactionPage(
     ),
   );
   await tester.pumpAndSettle();
-  if (pushAsRoute) {
+  if (pushAsRoute || sheet) {
     await tester.tap(find.byKey(const ValueKey('open-quick-transaction-page')));
     await tester.pumpAndSettle();
   }
 }
 
-Future<void> _tapSaveButton(WidgetTester tester, {String label = '记一笔'}) async {
+Future<void> _tapSaveButton(
+  WidgetTester tester, {
+  String label = '保存记录',
+}) async {
   await tester.drag(find.byType(ListView), const Offset(0, -1000));
   await tester.pumpAndSettle();
 
@@ -1027,9 +1507,10 @@ Future<void> _selectDropdownItem(
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.palette);
+  final AppThemePalette palette;
+  @override
+  AppThemeSettings build() => AppThemeSettings(palette: palette);
 
   @override
   Future<void> load() async {}
@@ -1041,6 +1522,8 @@ class _FixedThemeController extends ThemeController {
 }
 
 class _FakeTransactionRepository implements TransactionRepository {
+  List<LedgerCategory> extraCategories = const [];
+  String accountName = '现金';
   final List<TransactionFormData> createCalls = [];
   final List<(String, TransactionFormData)> updateCalls = [];
   final List<(String, String)> attachmentUpdateCalls = [];
@@ -1063,17 +1546,24 @@ class _FakeTransactionRepository implements TransactionRepository {
 
   @override
   Future<List<LedgerAccount>> listAccounts() async {
-    return const [
-      LedgerAccount(id: 'account-1', name: '现金', type: 'cash'),
-      LedgerAccount(id: 'account-2', name: '储蓄卡', type: 'bank_card'),
+    return [
+      LedgerAccount(id: 'account-1', name: accountName, type: 'cash'),
+      const LedgerAccount(id: 'account-2', name: '储蓄卡', type: 'bank_card'),
     ];
   }
 
   @override
   Future<List<LedgerCategory>> listCategories({String? type}) async {
-    return const [
-      LedgerCategory(id: 'category-expense', name: '餐饮', type: 'expense'),
-      LedgerCategory(id: 'category-income', name: '工资', type: 'income'),
+    return [
+      const LedgerCategory(
+        id: 'category-expense',
+        name: '餐饮',
+        type: 'expense',
+        icon: 'restaurant',
+        color: '#DB6244',
+      ),
+      const LedgerCategory(id: 'category-income', name: '工资', type: 'income'),
+      ...extraCategories,
     ];
   }
 
@@ -1278,4 +1768,35 @@ class _UploadCall {
   final PendingAttachmentFile file;
   final String category;
   final String refId;
+}
+
+class _DraftClient extends Fake implements ApiClient {
+  @override
+  final dio = Dio(BaseOptions(baseUrl: 'https://sheet.invalid/api/'));
+  @override
+  final session = ApiSession();
+  @override
+  Future<T?> get<T>(
+    String path, {
+    Map<String, dynamic>? queryParameters,
+    Options? options,
+    T Function(Object?)? fromJsonT,
+  }) async {
+    expect(path, '/auth/profile');
+    return fromJsonT!({'id': 7});
+  }
+}
+
+class _RecentRepository extends Fake implements home.HomeRepository {
+  _RecentRepository(this.summary);
+  final home.HomeSummary Function() summary;
+  @override
+  Future<home.HomeSummary> getSummary({home.HomeSummaryQuery? query}) async =>
+      summary();
+}
+
+class _RecentSummary extends Fake implements home.HomeSummary {
+  _RecentSummary(this.recentTransactions);
+  @override
+  final List<TransactionItem> recentTransactions;
 }

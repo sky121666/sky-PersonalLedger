@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
@@ -50,12 +50,13 @@ void main() {
       expect(writeOnlyEndpoint.controller?.text, isEmpty);
       expect(find.text('推送'), findsNothing);
       expect(find.text('提醒规则'), findsOneWidget);
-      expect(find.text('4 项开启 · 提前 3 天'), findsOneWidget);
+      expect(find.text('5 项开启 · 提前 3 天'), findsOneWidget);
       expect(find.text('还款日提醒'), findsNothing);
       await tester.tap(
         find.byKey(const ValueKey('notification-reminder-settings')),
       );
       await tester.pumpAndSettle();
+      expect(find.text('物品到期提醒'), findsOneWidget);
       expect(find.text('还款日提醒'), findsOneWidget);
       final reminderSemantics = tester.widget<Semantics>(
         find.byKey(const ValueKey('notification-switch-semantics-还款日提醒')),
@@ -76,6 +77,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('notification-budget-alert')));
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('notification-inventory-expiry')),
+      );
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       await tester.drag(find.byType(ListView), const Offset(0, -900));
@@ -86,6 +91,10 @@ void main() {
       expect(repository.updateCalls, hasLength(1));
       expect(repository.updateCalls.single.enabled, isFalse);
       expect(repository.updateCalls.single.notifyBudgetAlert, isFalse);
+      expect(
+        repository.updateCalls.single.toJson()['notify_inventory_expiry'],
+        isFalse,
+      );
       expect(repository.updateCalls.single.advanceDays, 3);
     });
 

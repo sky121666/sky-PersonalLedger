@@ -16,6 +16,9 @@ import '../../features/categories/presentation/categories_page.dart';
 import '../../features/data_management/presentation/data_management_page.dart';
 import '../../features/ai/presentation/ai_reports_page.dart';
 import '../../features/family/presentation/family_page.dart';
+import '../../features/debt/presentation/debt_page.dart';
+import '../../features/inventory/presentation/inventory_page.dart';
+import '../../features/net_worth/presentation/net_worth_page.dart';
 import '../../features/home/presentation/home_page.dart';
 import '../../features/lendings/presentation/lending_page.dart';
 import '../../features/main/presentation/main_shell_page.dart';
@@ -126,6 +129,19 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         ),
       ),
       GoRoute(
+        path: AppRoutePaths.inventory,
+        builder: (context, state) =>
+            InventoryPage(initialTab: state.uri.queryParameters['tab']),
+      ),
+      GoRoute(
+        path: AppRoutePaths.netWorth,
+        builder: (context, state) => const NetWorthPage(),
+      ),
+      GoRoute(
+        path: AppRoutePaths.debt,
+        builder: (context, state) => const DebtPage(),
+      ),
+      GoRoute(
         path: AppRoutePaths.accounts,
         builder: (context, state) => const AccountsPage(),
       ),
@@ -184,7 +200,8 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutePaths.smartQuickLedger,
-        builder: (context, state) => const SmartQuickLedgerPage(),
+        builder: (context, state) =>
+            SmartQuickLedgerPage(takeSharedImage: state.extra == true),
       ),
       GoRoute(
         path: AppRoutePaths.dataManagement,
@@ -200,7 +217,9 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutePaths.aiReports,
-        builder: (context, state) => const AIReportsPage(),
+        builder: (context, state) => AIReportsPage(
+          providersOnly: state.uri.queryParameters['view'] == 'providers',
+        ),
       ),
     ],
   );
@@ -223,7 +242,7 @@ String? _redirectAuthenticated(String location) {
 
 class _RouterRefreshNotifier extends ChangeNotifier {
   _RouterRefreshNotifier(Ref ref) {
-    _removeListener = ref.listen<AuthState>(authControllerProvider, (_, __) {
+    _removeListener = ref.listen<AuthState>(authControllerProvider, (_, _) {
       notifyListeners();
     }).close;
   }

@@ -1,8 +1,14 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+
+import 'package:go_router/go_router.dart';
+import 'package:personal_ledger/app/router/app_route_paths.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
+import 'package:personal_ledger/core/storage/pending_write_store.dart';
+import 'package:personal_ledger/core/providers/core_providers.dart';
+import 'package:personal_ledger/core/network/api_exception.dart';
 import 'package:personal_ledger/app/widgets/finance_dashboard_widgets.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
 import 'package:personal_ledger/features/templates/data/template_repository.dart';
@@ -72,12 +78,55 @@ void main() {
       );
     });
 
-    testWidgets('新增模板时提交表单字段并刷新列表', (tester) async {
+    testWidgets('补齐账户返回后重读依赖并显示新增入口', (tester) async {
+      final repository = _FakeTemplateRepository()
+        ..templates = []
+        ..accounts = [];
+      final router = GoRouter(
+        routes: [
+          GoRoute(path: '/', builder: (_, _) => const TemplatePage()),
+          GoRoute(
+            path: AppRoutePaths.accounts,
+            builder: (context, _) => Scaffold(
+              body: TextButton(
+                onPressed: () {
+                  repository.accounts = _FakeTemplateRepository().accounts;
+                  context.pop();
+                },
+                child: const Text('完成添加'),
+              ),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            templateRepositoryProvider.overrideWithValue(repository),
+            pendingWriteStoreProvider('template')
+                .overrideWithValue(MemoryPendingWriteStore()),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('template-add')), findsNothing);
+      await tester.tap(find.text('账户'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('完成添加'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('template-add')), findsOneWidget);
+      expect(repository.listCalls, 2);
+    });
+
+    testWidgets('新增模板直接展示已确认的记录，不因列表不可用而重复保存', (tester) async {
       final repository = _FakeTemplateRepository();
       await _pumpPage(tester, repository);
 
       await tester.tap(find.byKey(const ValueKey('template-add')));
       await tester.pumpAndSettle();
+      repository.listErrors = 1;
       await tester.enterText(find.byKey(const ValueKey('template-name')), '咖啡');
       await tester.enterText(
         find.byKey(const ValueKey('template-amount')),
@@ -101,6 +150,8 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(repository.createCalls, hasLength(1));
+      expect(repository.listCalls, 1);
+      expect(find.byKey(const ValueKey('template-save')), findsNothing);
       expect(repository.createCalls.single.name, '咖啡');
       expect(repository.createCalls.single.amount, 18.5);
       expect(repository.createCalls.single.accountId, 'account-1');
@@ -121,9 +172,46 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
       await tester.pumpAndSettle();
 
+      expect(repository.applyCalls, isEmpty);
+      expect(find.text('32'), findsOneWidget);
+      expect(find.text('支出 · 现金 · 餐饮'), findsWidgets);
+      final field = find.byKey(const ValueKey('template-apply-amount'));
+      for (final bad in ['0', '-1', '1.001', 'NaN', '1e4']) {
+        await tester.enterText(field, bad);
+        await tester.tap(find.text('确认记账'));
+        await tester.pumpAndSettle();
+        expect(repository.applyCalls, isEmpty);
+      }
+      await tester.enterText(field, '25.39');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.calendar_today_outlined));
+      await tester.pumpAndSettle();
+      Navigator.pop(
+        tester.element(find.byType(DatePickerDialog)),
+        DateTime(2026, 3, 11),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.schedule));
+      await tester.pumpAndSettle();
+      Navigator.pop(
+        tester.element(find.byType(TimePickerDialog)),
+        const TimeOfDay(hour: 18, minute: 45),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2026-03-11'), findsOneWidget);
+      expect(find.text('18:45'), findsOneWidget);
+      await tester.tap(find.text('确认记账'));
+      await tester.pumpAndSettle();
+
       expect(repository.applyCalls, hasLength(1));
       expect(repository.applyCalls.single.$1, 'tpl-1');
-      expect(repository.applyCalls.single.$2.transactionDate, isNotNull);
+      final request = repository.applyCalls.single.$2;
+      expect(request.amount, 25.39);
+      expect(request.transactionDate, DateTime(2026, 3, 11, 18, 45));
+      expect(
+        request.toJson()['transaction_date'],
+        request.transactionDate!.toUtc().toIso8601String(),
+      );
       expect(find.text('已按模板记账'), findsOneWidget);
       expect(find.text('已用 4 次'), findsOneWidget);
     });
@@ -134,6 +222,8 @@ void main() {
       repository.listErrors = 1;
       await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
       await tester.pumpAndSettle();
+      await tester.tap(find.text('确认记账'));
+      await tester.pumpAndSettle();
       expect(repository.applyCalls, hasLength(1));
       expect(find.text('模板使用失败'), findsNothing);
       expect(find.text('已按模板记账，模板列表刷新失败'), findsOneWidget);
@@ -143,6 +233,22 @@ void main() {
       expect(find.text('已用 4 次'), findsOneWidget);
     });
 
+    testWidgets('提交后提前关闭弹层，成功仍刷新列表', (tester) async {
+      final release = Completer<void>();
+      final repository = _FakeTemplateRepository()..applyRelease = release;
+      await _pumpPage(tester, repository);
+      await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认记账'));
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      release.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('已用 4 次'), findsOneWidget);
+      expect(repository.applyCalls, hasLength(1));
+    });
+
     testWidgets('模板套用请求期间返回后成功仍刷新首页账务缓存', (tester) async {
       final release = Completer<void>();
       final repository = _FakeTemplateRepository()..applyRelease = release;
@@ -150,13 +256,15 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           templateRepositoryProvider.overrideWithValue(repository),
+          pendingWriteStoreProvider('template')
+              .overrideWithValue(MemoryPendingWriteStore()),
           homeSummaryProvider.overrideWith(
             (ref) async => _assetSummary(assets),
           ),
         ],
       );
       addTearDown(container.dispose);
-      final subscription = container.listen(homeSummaryProvider, (_, __) {});
+      final subscription = container.listen(homeSummaryProvider, (_, _) {});
       addTearDown(subscription.close);
       expect(
         (await container.read(homeSummaryProvider.future)).accounts.netAssets,
@@ -184,7 +292,12 @@ void main() {
       await tester.tap(find.text('打开模板'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认记账'));
+      await tester.tap(find.text('确认记账'));
       await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       assets = 456;
@@ -311,9 +424,10 @@ void main() {
       expect(find.text('午餐'), findsOneWidget);
     });
 
-    testWidgets('套用模板失败时展示错误且保留使用次数', (tester) async {
+    testWidgets('未知结果重开仅手动核对原请求，明确拒绝重试也不释放', (tester) async {
       final repository = _FakeTemplateRepository()..applyError = '套用模板失败';
-      await _pumpPage(tester, repository);
+      final store = MemoryPendingWriteStore();
+      await _pumpPage(tester, repository, store: store);
 
       expect(
         find.byKey(const ValueKey('template-apply-tpl-1')),
@@ -321,11 +435,78 @@ void main() {
       );
       await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
       await tester.pumpAndSettle();
-
+      await tester.tap(find.text('确认记账'));
+      await tester.pumpAndSettle();
       expect(repository.applyCalls, hasLength(1));
-      expect(find.text('模板使用失败'), findsOneWidget);
+      expect(find.textContaining('结果待确认'), findsOneWidget);
       expect(find.text('已按模板记账'), findsNothing);
       expect(find.text('已用 3 次'), findsOneWidget);
+      final original = repository.applyCalls.single.$2.toJson();
+      expect(store.record!['payload'], original);
+      await tester.pumpWidget(const SizedBox());
+      await _pumpPage(tester, repository, store: store);
+      await tester.tap(find.text('恢复上次模板记账'));
+      await tester.pumpAndSettle();
+      expect(repository.applyCalls, hasLength(1));
+      expect(
+        tester
+            .widget<TextField>(
+              find.byKey(const ValueKey('template-apply-amount')),
+            )
+            .readOnly,
+        isTrue,
+      );
+      repository.applyError = const ApiException(
+        message: '已拒绝',
+        statusCode: 422,
+      );
+      await tester.tap(find.text('重试确认结果'));
+      await tester.pumpAndSettle();
+      expect(store.record!['attempt'], 2);
+      repository.applyError = null;
+      await tester.tap(find.text('重试确认结果'));
+      await tester.pumpAndSettle();
+      expect(repository.applyCalls.map((pair) => pair.$2.toJson()), [
+        original,
+        original,
+        original,
+      ]);
+      expect(store.record, isNull);
+    });
+
+    testWidgets('会话变化后旧弹层不再显示或提交原请求', (tester) async {
+      final repository = _FakeTemplateRepository();
+      await _pumpPage(tester, repository);
+      await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(TemplatePage)),
+        listen: false,
+      );
+      container.read(ledgerSessionRevisionProvider.notifier).bump();
+      await tester.pumpAndSettle();
+      expect(find.text('确认记账'), findsNothing);
+      expect(find.textContaining('会话已变更'), findsOneWidget);
+      expect(repository.applyCalls, isEmpty);
+    });
+
+    testWidgets('暗色窄屏键盘展开后可滚动，取消不提交', (tester) async {
+      final repository = _FakeTemplateRepository();
+      await _pumpPage(tester, repository, mode: ThemeMode.dark);
+      tester.view.physicalSize = const Size(320, 640);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('template-apply-tpl-1')));
+      await tester.pumpAndSettle();
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      addTearDown(tester.view.resetViewInsets);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('确认记账'));
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(find.text('确认记账')).dy, lessThan(320));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(repository.applyCalls, isEmpty);
     });
 
     testWidgets('删除模板失败时展示错误且保留模板', (tester) async {
@@ -353,6 +534,8 @@ Future<void> _pumpPage(
   WidgetTester tester,
   _FakeTemplateRepository repository, {
   AppThemePalette palette = AppThemePalette.teal,
+  PendingWriteStore? store,
+  ThemeMode mode = ThemeMode.light,
 }) async {
   tester.view.physicalSize = const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
@@ -361,8 +544,13 @@ Future<void> _pumpPage(
 
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [templateRepositoryProvider.overrideWithValue(repository)],
+      overrides: [
+        templateRepositoryProvider.overrideWithValue(repository),
+        pendingWriteStoreProvider('template')
+            .overrideWithValue(store ?? MemoryPendingWriteStore()),
+      ],
       child: MaterialApp(
+        themeMode: mode,
         theme: AppTheme.lightTheme(palette),
         darkTheme: AppTheme.darkTheme(palette),
         home: const TemplatePage(),
@@ -407,7 +595,7 @@ class _FakeTemplateRepository implements TemplateRepository {
   var listCalls = 0;
   var listErrors = 0;
   String? createError;
-  String? applyError;
+  Object? applyError;
   Completer<void>? applyRelease;
   String? deleteError;
   List<LedgerAccount> accounts = const [
@@ -425,7 +613,7 @@ class _FakeTemplateRepository implements TemplateRepository {
     await applyRelease?.future;
     final error = applyError;
     if (error != null) {
-      throw StateError(error);
+      throw error;
     }
     final template = templates.firstWhere((item) => item.id == id);
     templates = [
@@ -446,7 +634,7 @@ class _FakeTemplateRepository implements TemplateRepository {
     return TransactionItem(
       id: 'tx-1',
       type: template.type,
-      amount: template.amount,
+      amount: request.amount ?? template.amount,
       accountId: template.accountId,
       categoryId: template.categoryId,
       transactionDate: request.transactionDate ?? DateTime(2026, 5, 18),

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/formatters/money_formatter.dart';
@@ -11,7 +11,9 @@ import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../budgets/data/budget_repository.dart';
 import '../../statistics/data/statistics_models.dart';
+import '../../transactions/presentation/transaction_drilldown.dart';
 import '../data/family_repository.dart';
+import 'report_pass_sheet.dart';
 
 class FamilyPage extends ConsumerStatefulWidget {
   const FamilyPage({super.key});
@@ -98,14 +100,12 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('成员已停用')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('成员已停用')));
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('成员停用失败')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('成员停用失败')));
       }
     } finally {
       if (mounted) {
@@ -146,18 +146,20 @@ class _FamilyPageState extends ConsumerState<FamilyPage> {
             if (members.isEmpty) {
               return const _FamilyEmptyState();
             }
-            final summary = summaryState.valueOrNull;
+            final summary = summaryState.value;
             final statisticsState = ref.watch(
               familyStatisticsByPeriodProvider(query),
             );
-            final statistics = statisticsState.valueOrNull;
+            final statistics = statisticsState.value;
             return _FamilyBody(
               members: members,
               selectedPeriod: _selectedPeriod,
+              month: _formatPeriodMonth(_selectedMonth),
+              drilldownEnabled: _selectedPeriod == StatisticsPeriod.month,
               summary: summary,
               loadingSummary: summaryState.isLoading,
               summaryHasError: summaryState.hasError,
-              budgets: memberBudgetsState.valueOrNull ?? const [],
+              budgets: memberBudgetsState.value ?? const [],
               statistics: statistics,
               statisticsHasError: statisticsState.hasError,
               submitting: _submittingMember,
@@ -178,6 +180,8 @@ class _FamilyBody extends StatelessWidget {
   const _FamilyBody({
     required this.members,
     required this.selectedPeriod,
+    required this.month,
+    required this.drilldownEnabled,
     required this.summary,
     required this.loadingSummary,
     required this.summaryHasError,
@@ -192,6 +196,8 @@ class _FamilyBody extends StatelessWidget {
 
   final List<FamilyMember> members;
   final StatisticsPeriod selectedPeriod;
+  final String month;
+  final bool drilldownEnabled;
   final FamilySummary? summary;
   final bool loadingSummary;
   final bool summaryHasError;
@@ -227,6 +233,8 @@ class _FamilyBody extends StatelessWidget {
             ),
             _FamilyRowKind.member => _FamilyMemberCard(
               member: row.member!,
+              month: month,
+              drilldownEnabled: drilldownEnabled,
               submitting: submitting,
               onEdit: () => onEdit(row.member!),
               onDisable: row.member!.isEnabled
@@ -237,6 +245,8 @@ class _FamilyBody extends StatelessWidget {
               budgets: budgets,
               summary: summary,
               statistics: statistics,
+              month: month,
+              drilldownEnabled: drilldownEnabled,
               summaryHasError: summaryHasError,
               statisticsHasError: statisticsHasError,
             ),
@@ -258,6 +268,11 @@ class _FamilyBody extends StatelessWidget {
     final hasCategoryStats =
         statistics?.members.any((member) => member.categories.isNotEmpty) ??
         false;
+    final familySummary = summary;
+    final hasUnassigned =
+        drilldownEnabled &&
+        familySummary != null &&
+        _familyUnassignedAmount(familySummary) != null;
     return [
       const _FamilyRow(_FamilyRowKind.summary),
       const _FamilyRow(_FamilyRowKind.sectionTitle, title: '成员'),
@@ -266,7 +281,8 @@ class _FamilyBody extends StatelessWidget {
       if (budgets.isNotEmpty ||
           summaryHasError ||
           statisticsHasError ||
-          (summary?.members.isNotEmpty ?? false) ||
+          (familySummary?.members.isNotEmpty ?? false) ||
+          hasUnassigned ||
           hasCategoryStats)
         const _FamilyRow(_FamilyRowKind.insights),
     ];
@@ -299,9 +315,8 @@ class _FamilySectionTitle extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       title,
-      style: Theme.of(
-        context,
-      ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+      style: Theme.of(context).textTheme.titleMedium
+          ?.copyWith(fontWeight: FontWeight.w700),
     );
   }
 }
@@ -333,9 +348,8 @@ class _FamilyEmptyState extends StatelessWidget {
               children: [
                 Text(
                   '还没有家庭成员',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -384,9 +398,8 @@ class _FamilySummaryHeader extends StatelessWidget {
         children: [
           Text(
             '$periodLabel 家庭支出',
-            style: Theme.of(
-              context,
-            ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
+            style: Theme.of(context).textTheme.titleSmall
+                ?.copyWith(fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
           SegmentedButton<StatisticsPeriod>(
@@ -427,6 +440,8 @@ class _FamilyInsightsSurface extends StatelessWidget {
     required this.budgets,
     required this.summary,
     required this.statistics,
+    required this.month,
+    required this.drilldownEnabled,
     required this.summaryHasError,
     required this.statisticsHasError,
   });
@@ -434,13 +449,20 @@ class _FamilyInsightsSurface extends StatelessWidget {
   final List<BudgetItem> budgets;
   final FamilySummary? summary;
   final FamilyStatistics? statistics;
+  final String month;
+  final bool drilldownEnabled;
   final bool summaryHasError;
   final bool statisticsHasError;
 
   @override
   Widget build(BuildContext context) {
     final financeColors = AppTheme.financeColors(context);
-    final hasSummary = summary?.members.isNotEmpty ?? false;
+    final familySummary = summary;
+    final hasSummary =
+        familySummary != null &&
+        (familySummary.members.isNotEmpty ||
+            (drilldownEnabled &&
+                _familyUnassignedAmount(familySummary) != null));
     final hasCategory =
         statistics?.members.any((member) => member.categories.isNotEmpty) ??
         false;
@@ -467,9 +489,8 @@ class _FamilyInsightsSurface extends StatelessWidget {
             Expanded(
               child: Text(
                 '统计',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w800),
               ),
             ),
             Icon(Icons.insights_outlined, size: 18, color: financeColors.asset),
@@ -478,8 +499,18 @@ class _FamilyInsightsSurface extends StatelessWidget {
         children: [
           if (budgets.isNotEmpty) _FamilyBudgetSurface(budgets: budgets),
           if (summaryHasError) const _FamilyInlineMessage(text: '家庭汇总加载失败'),
-          if (hasSummary) _FamilyRankingSurface(summary: summary!),
-          if (hasCategory) _FamilyCategorySurface(statistics: statistics!),
+          if (hasSummary)
+            _FamilyRankingSurface(
+              summary: summary!,
+              month: month,
+              drilldownEnabled: drilldownEnabled,
+            ),
+          if (hasCategory)
+            _FamilyCategorySurface(
+              statistics: statistics!,
+              month: month,
+              drilldownEnabled: drilldownEnabled,
+            ),
           if (statisticsHasError) const _FamilyInlineMessage(text: '分类统计加载失败'),
         ],
       ),
@@ -536,9 +567,8 @@ class _FamilyBudgetSurface extends StatelessWidget {
               Expanded(
                 child: Text(
                   '家庭预算',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
               Text(
@@ -642,19 +672,16 @@ class _FamilyBudgetRow extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
               Text(
                 budget.hasKnownAllowance
                     ? '${budget.percentage!.toStringAsFixed(0)}%'
                     : budget.basisLabel ?? '额度未知',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: color,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.labelMedium
+                    ?.copyWith(color: color, fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -694,23 +721,20 @@ class _FamilyMetric extends StatelessWidget {
       children: [
         Text(
           label,
-          style: Theme.of(
-            context,
-          ).textTheme.labelMedium?.copyWith(color: colorScheme.outline),
+          style: Theme.of(context).textTheme.labelMedium
+              ?.copyWith(color: colorScheme.outline),
         ),
         const SizedBox(height: 8),
         Text(
           value,
-          style: Theme.of(
-            context,
-          ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800),
+          style: Theme.of(context).textTheme.headlineSmall
+              ?.copyWith(fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 4),
         Text(
           helper,
-          style: Theme.of(
-            context,
-          ).textTheme.labelSmall?.copyWith(color: colorScheme.outline),
+          style: Theme.of(context).textTheme.labelSmall
+              ?.copyWith(color: colorScheme.outline),
         ),
       ],
     );
@@ -718,9 +742,15 @@ class _FamilyMetric extends StatelessWidget {
 }
 
 class _FamilyCategorySurface extends StatelessWidget {
-  const _FamilyCategorySurface({required this.statistics});
+  const _FamilyCategorySurface({
+    required this.statistics,
+    required this.month,
+    required this.drilldownEnabled,
+  });
 
   final FamilyStatistics statistics;
+  final String month;
+  final bool drilldownEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -739,15 +769,18 @@ class _FamilyCategorySurface extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 '成员分类拆分',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ],
           ),
           const SizedBox(height: 14),
           ...visibleMembers.map(
-            (member) => _FamilyCategoryMemberBlock(member: member),
+            (member) => _FamilyCategoryMemberBlock(
+              member: member,
+              month: month,
+              drilldownEnabled: drilldownEnabled,
+            ),
           ),
         ],
       ),
@@ -756,15 +789,32 @@ class _FamilyCategorySurface extends StatelessWidget {
 }
 
 class _FamilyCategoryMemberBlock extends StatelessWidget {
-  const _FamilyCategoryMemberBlock({required this.member});
+  const _FamilyCategoryMemberBlock({
+    required this.member,
+    required this.month,
+    required this.drilldownEnabled,
+  });
 
   final FamilyStatisticsMember member;
+  final String month;
+  final bool drilldownEnabled;
 
   @override
   Widget build(BuildContext context) {
     final memberColor = _memberColor(context, member.color);
     final categories = [...member.categories]
       ..sort((a, b) => b.amount.compareTo(a.amount));
+    final memberId = member.memberId.trim();
+    final memberName = member.name.isEmpty ? '未命名成员' : member.name;
+    final memberDrilldown = drilldownEnabled && memberId.isNotEmpty
+        ? () => openTransactionDrilldown(
+            context,
+            source: 'family',
+            month: month,
+            memberId: memberId,
+            label: member.name.isEmpty ? null : member.name,
+          )
+        : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Column(
@@ -782,27 +832,39 @@ class _FamilyCategoryMemberBlock extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  member.name.isEmpty ? '未命名成员' : member.name,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w700),
+                  memberName,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
               ),
-              Text(
-                _formatMoney(member.expenseTotal),
-                style: Theme.of(context).textTheme.labelMedium,
+              _FamilyDrilldownAmount(
+                key: ValueKey('family-category-member-${member.memberId}'),
+                semanticLabel: '查看$memberName支出明细',
+                onDrilldown: memberDrilldown,
+                text: _formatMoney(member.expenseTotal),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          ...categories
-              .take(3)
-              .map(
-                (category) => _FamilyCategoryRow(
-                  category: category,
-                  total: member.expenseTotal,
-                ),
-              ),
+          ...categories.take(3).map((category) {
+            final categoryId = category.categoryId.trim();
+            final categoryName = category.name.isEmpty ? '未分类' : category.name;
+            return _FamilyCategoryRow(
+              category: category,
+              total: member.expenseTotal,
+              onDrilldown: drilldownEnabled && memberId.isNotEmpty
+                  ? () => openTransactionDrilldown(
+                      context,
+                      source: 'family',
+                      month: month,
+                      memberId: memberId,
+                      categoryId: categoryId.isEmpty ? null : categoryId,
+                      uncategorized: categoryId.isEmpty,
+                      label: categoryName,
+                    )
+                  : null,
+            );
+          }),
         ],
       ),
     );
@@ -810,10 +872,15 @@ class _FamilyCategoryMemberBlock extends StatelessWidget {
 }
 
 class _FamilyCategoryRow extends StatelessWidget {
-  const _FamilyCategoryRow({required this.category, required this.total});
+  const _FamilyCategoryRow({
+    required this.category,
+    required this.total,
+    required this.onDrilldown,
+  });
 
   final FamilyStatisticsCategory category;
   final double total;
+  final VoidCallback? onDrilldown;
 
   @override
   Widget build(BuildContext context) {
@@ -845,8 +912,13 @@ class _FamilyCategoryRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          Text(
-            _formatMoney(category.amount),
+          _FamilyDrilldownAmount(
+            key: ValueKey(
+              'family-category-drilldown-${category.categoryId.isEmpty ? 'uncategorized' : category.categoryId}',
+            ),
+            semanticLabel: '查看$name明细',
+            onDrilldown: onDrilldown,
+            text: _formatMoney(category.amount),
             style: Theme.of(context).textTheme.labelSmall,
           ),
         ],
@@ -856,14 +928,23 @@ class _FamilyCategoryRow extends StatelessWidget {
 }
 
 class _FamilyRankingSurface extends StatelessWidget {
-  const _FamilyRankingSurface({required this.summary});
+  const _FamilyRankingSurface({
+    required this.summary,
+    required this.month,
+    required this.drilldownEnabled,
+  });
 
   final FamilySummary summary;
+  final String month;
+  final bool drilldownEnabled;
 
   @override
   Widget build(BuildContext context) {
     final ranked = [...summary.members]
       ..sort((a, b) => b.expenseTotal.compareTo(a.expenseTotal));
+    final unassigned = drilldownEnabled
+        ? _familyUnassignedAmount(summary)
+        : null;
     return Padding(
       padding: const EdgeInsets.only(top: 2, bottom: 14),
       child: Column(
@@ -875,35 +956,84 @@ class _FamilyRankingSurface extends StatelessWidget {
               const SizedBox(width: 8),
               Text(
                 '成员支出排行',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
             ],
           ),
           const SizedBox(height: 14),
           ...ranked.map(
-            (member) =>
-                _FamilyRankingRow(member: member, total: summary.totalExpense),
+            (member) => _FamilyRankingRow(
+              member: member,
+              total: summary.totalExpense,
+              onDrilldown: drilldownEnabled && member.memberId.trim().isNotEmpty
+                  ? () => openTransactionDrilldown(
+                      context,
+                      source: 'family',
+                      month: month,
+                      memberId: member.memberId.trim(),
+                      label: member.name.isEmpty ? null : member.name,
+                    )
+                  : null,
+            ),
           ),
+          if (unassigned != null)
+            _FamilyUnassignedRow(
+              amount: unassigned,
+              total: summary.totalExpense,
+              onDrilldown: () => openTransactionDrilldown(
+                context,
+                source: 'family',
+                month: month,
+                unassignedMember: true,
+                label: '未归属',
+              ),
+            ),
         ],
       ),
     );
   }
 }
 
-class _FamilyRankingRow extends StatelessWidget {
-  const _FamilyRankingRow({required this.member, required this.total});
+/// 只有成员合计不超过家庭总额、且确有正差额时才认定为未归属。
+/// 按分四舍五入，避免浮点余数产生虚假差额。
+double? _familyUnassignedAmount(FamilySummary summary) {
+  final total = summary.totalExpense;
+  if (!total.isFinite || total < 0) {
+    return null;
+  }
+  var memberCents = 0;
+  for (final member in summary.members) {
+    final value = member.expenseTotal;
+    if (!value.isFinite || value < 0) {
+      return null;
+    }
+    memberCents += (value * 100).round();
+  }
+  final totalCents = (total * 100).round();
+  if (memberCents > totalCents) {
+    return null;
+  }
+  final difference = totalCents - memberCents;
+  return difference > 0 ? difference / 100 : null;
+}
 
-  final FamilyMemberSummary member;
+class _FamilyUnassignedRow extends StatelessWidget {
+  const _FamilyUnassignedRow({
+    required this.amount,
+    required this.total,
+    required this.onDrilldown,
+  });
+
+  final double amount;
   final double total;
+  final VoidCallback onDrilldown;
 
   @override
   Widget build(BuildContext context) {
-    final color = _memberColor(context, member.color);
-    final ratio = total <= 0
-        ? 0.0
-        : (member.expenseTotal / total).clamp(0, 1).toDouble();
+    final colorScheme = Theme.of(context).colorScheme;
+    final color = colorScheme.onSurfaceVariant;
+    final ratio = total <= 0 ? 0.0 : (amount / total).clamp(0, 1).toDouble();
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -911,17 +1041,20 @@ class _FamilyRankingRow extends StatelessWidget {
         children: [
           Row(
             children: [
+              Icon(Icons.person_off_outlined, size: 16, color: color),
+              const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  member.name.isEmpty ? '未命名成员' : member.name,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600),
+                  '未归属',
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
-              Text(
-                '${_formatMoney(member.expenseTotal)} · ${member.count} 笔',
-                style: Theme.of(context).textTheme.labelMedium,
+              _FamilyDrilldownAmount(
+                key: const ValueKey('family-unassigned-drilldown'),
+                semanticLabel: '查看未归属支出明细',
+                onDrilldown: onDrilldown,
+                text: _formatMoney(amount),
               ),
             ],
           ),
@@ -941,15 +1074,117 @@ class _FamilyRankingRow extends StatelessWidget {
   }
 }
 
+class _FamilyRankingRow extends StatelessWidget {
+  const _FamilyRankingRow({
+    required this.member,
+    required this.total,
+    required this.onDrilldown,
+  });
+
+  final FamilyMemberSummary member;
+  final double total;
+  final VoidCallback? onDrilldown;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = _memberColor(context, member.color);
+    final ratio = total <= 0
+        ? 0.0
+        : (member.expenseTotal / total).clamp(0, 1).toDouble();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  member.name.isEmpty ? '未命名成员' : member.name,
+                  style: Theme.of(context).textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+              _FamilyDrilldownAmount(
+                key: ValueKey('family-member-drilldown-${member.memberId}'),
+                semanticLabel:
+                    '查看${member.name.isEmpty ? '成员' : member.name}支出明细',
+                onDrilldown: onDrilldown,
+                text:
+                    '${_formatMoney(member.expenseTotal)} · ${member.count} 笔',
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 8,
+              backgroundColor: color.withValues(alpha: 0.12),
+              valueColor: AlwaysStoppedAnimation<Color>(color),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 家庭页的短金额点击层，编辑、停用等原有操作保持独立。
+class _FamilyDrilldownAmount extends StatelessWidget {
+  const _FamilyDrilldownAmount({
+    super.key,
+    required this.semanticLabel,
+    required this.onDrilldown,
+    required this.text,
+    this.style,
+  });
+
+  final String semanticLabel;
+  final VoidCallback? onDrilldown;
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = style ?? Theme.of(context).textTheme.labelMedium;
+    final tap = onDrilldown;
+    if (tap == null) {
+      return Text(text, style: data);
+    }
+    return Semantics(
+      container: true,
+      button: true,
+      label: semanticLabel,
+      onTap: tap,
+      child: ExcludeSemantics(
+        child: InkWell(
+          onTap: tap,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+            child: Text(text, style: data),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _FamilyMemberCard extends StatefulWidget {
   const _FamilyMemberCard({
     required this.member,
+    required this.month,
+    required this.drilldownEnabled,
     required this.submitting,
     required this.onEdit,
     required this.onDisable,
   });
 
   final FamilyMember member;
+  final String month;
+  final bool drilldownEnabled;
   final bool submitting;
   final VoidCallback onEdit;
   final VoidCallback? onDisable;
@@ -978,119 +1213,146 @@ class _FamilyMemberCardState extends State<_FamilyMemberCard> {
     return PremiumSurface(
       accentColor: accent,
       padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: accent.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: SizedBox.square(
-              dimension: 42,
-              child: Center(
-                child: Text(
-                  initial,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    color: accent,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  member.name,
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                if (relationshipLabel.isNotEmpty) ...[
-                  const SizedBox(height: 3),
-                  Text(
-                    relationshipLabel,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodySmall?.copyWith(color: colorScheme.outline),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
+          Row(
             children: [
-              Text(
-                _formatMemberState(member),
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: colorScheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w700,
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(18),
                 ),
-              ),
-              const SizedBox(height: 4),
-              IconButton(
-                key: ValueKey('family-member-toggle-${member.id}'),
-                tooltip: _expanded
-                    ? '收起${member.name}操作'
-                    : '展开${member.name}操作',
-                onPressed: () => setState(() {
-                  _expanded = !_expanded;
-                }),
-                icon: Icon(
-                  _expanded
-                      ? Icons.keyboard_arrow_up_rounded
-                      : Icons.more_horiz_rounded,
-                ),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-              ),
-              if (_expanded && !submitting) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  alignment: WrapAlignment.end,
-                  children: [
-                    TextButton.icon(
-                      key: ValueKey('family-member-action-edit-${member.id}'),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        visualDensity: VisualDensity.compact,
+                child: SizedBox.square(
+                  dimension: 42,
+                  child: Center(
+                    child: Text(
+                      initial,
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        color: accent,
+                        fontWeight: FontWeight.w800,
                       ),
-                      onPressed: onEdit,
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('编辑'),
                     ),
-                    if (onDisable != null)
-                      TextButton.icon(
-                        key: ValueKey(
-                          'family-member-action-disable-${member.id}',
-                        ),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 6,
-                          ),
-                          visualDensity: VisualDensity.compact,
-                          foregroundColor: Theme.of(context).colorScheme.error,
-                        ),
-                        onPressed: onDisable,
-                        icon: const Icon(Icons.person_off_outlined, size: 16),
-                        label: const Text('停用'),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      member.name,
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    if (relationshipLabel.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        relationshipLabel,
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: colorScheme.outline),
                       ),
+                    ],
                   ],
                 ),
-              ],
+              ),
+              const SizedBox(width: 8),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    _formatMemberState(member),
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: colorScheme.onSurfaceVariant,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  IconButton(
+                    key: ValueKey('family-member-toggle-${member.id}'),
+                    tooltip: _expanded
+                        ? '收起${member.name}操作'
+                        : '展开${member.name}操作',
+                    onPressed: () => setState(() {
+                      _expanded = !_expanded;
+                    }),
+                    icon: Icon(
+                      _expanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.more_horiz_rounded,
+                    ),
+                    padding: EdgeInsets.zero,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
             ],
           ),
+          if (_expanded && !submitting) ...[
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.end,
+              children: [
+                if (widget.drilldownEnabled && member.id.trim().isNotEmpty)
+                  TextButton.icon(
+                    key: ValueKey(
+                      'family-member-action-drilldown-${member.id}',
+                    ),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => openTransactionDrilldown(
+                      context,
+                      source: 'family',
+                      month: widget.month,
+                      memberId: member.id,
+                      label: member.name.isEmpty ? null : member.name,
+                    ),
+                    icon: const Icon(Icons.receipt_long_outlined, size: 16),
+                    label: const Text('明细'),
+                  ),
+                TextButton.icon(
+                  key: ValueKey('family-member-action-edit-${member.id}'),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  onPressed: onEdit,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('编辑'),
+                ),
+                if (onDisable != null)
+                  TextButton.icon(
+                    key: ValueKey('family-member-action-disable-${member.id}'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                    onPressed: onDisable,
+                    icon: const Icon(Icons.person_off_outlined, size: 16),
+                    label: const Text('停用'),
+                  ),
+                if (widget.drilldownEnabled &&
+                    member.isEnabled &&
+                    member.id.isNotEmpty)
+                  ReportPassButton(member: member, month: widget.month),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1108,9 +1370,9 @@ class _FamilyMemberSheetRoute extends ModalBottomSheetRoute<bool> {
          ),
          isScrollControlled: true,
          useSafeArea: true,
-         modalBarrierColor: Theme.of(
-           context,
-         ).bottomSheetTheme.modalBarrierColor,
+         modalBarrierColor: Theme.of(context)
+             .bottomSheetTheme
+             .modalBarrierColor,
          barrierLabel: MaterialLocalizations.of(context).scrimLabel,
          barrierOnTapHint: MaterialLocalizations.of(
            context,
@@ -1245,9 +1507,8 @@ class _FamilyMemberFormSheetState extends State<_FamilyMemberFormSheet> {
                   Expanded(
                     child: Text(
                       widget.member == null ? '添加成员' : '编辑成员',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
+                      style: Theme.of(context).textTheme.titleLarge
+                          ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ),
                   IconButton(

@@ -1,3 +1,4 @@
+import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/features/home/data/home_repository.dart';
@@ -8,22 +9,19 @@ import 'package:personal_ledger/features/transactions/application/ledger_refresh
 import 'package:personal_ledger/features/transactions/application/transaction_list_controller.dart';
 
 void main() {
-  test(
-    'a completed newer restore revokes an earlier completion and cannot be completed twice',
-    () async {
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      final createCompletion = container.read(ledgerRestoreCompletionProvider);
-      final older = createCompletion();
-      final newer = createCompletion();
-      expect(newer(), isTrue);
-      await container.pump();
-      expect(container.read(ledgerDataRevisionProvider), 1);
-      expect(older(), isFalse);
-      expect(newer(), isFalse);
-      expect(container.read(ledgerDataRevisionProvider), 1);
-    },
-  );
+  test('a completed newer restore revokes an earlier completion and cannot be completed twice', () async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final createCompletion = container.read(ledgerRestoreCompletionProvider);
+    final older = createCompletion();
+    final newer = createCompletion();
+    expect(newer(), isTrue);
+    await container.pump();
+    expect(container.read(ledgerDataRevisionProvider), 1);
+    expect(older(), isFalse);
+    expect(newer(), isFalse);
+    expect(container.read(ledgerDataRevisionProvider), 1);
+  });
 
   for (final revision in [
     ledgerDataRevisionProvider,
@@ -39,14 +37,14 @@ void main() {
           ],
         );
         addTearDown(container.dispose);
-        final subscription = container.listen(homeSummaryProvider, (_, __) {});
+        final subscription = container.listen(homeSummaryProvider, (_, _) {});
         addTearDown(subscription.close);
         expect(
           (await container.read(homeSummaryProvider.future)).accounts.netAssets,
           123,
         );
         final oldRefresh = container.read(ledgerMutationRefreshProvider);
-        container.read(revision.notifier).state++;
+        container.read(revision.notifier).bump();
         await container.pump();
         assets = 456;
         oldRefresh();

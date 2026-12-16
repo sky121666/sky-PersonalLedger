@@ -1,5 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/widgets/auth_flow_shell.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
@@ -11,6 +12,39 @@ import 'package:personal_ledger/features/server_config/presentation/server_confi
 
 void main() {
   group('ServerConfigPage', () {
+    testWidgets('收藏去重，点选仅预填，私网仍需确认，可单独移除', (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final controller = await _pumpPage(tester);
+      final field = find.byKey(const ValueKey('server-url-field'));
+      const address = 'http://192.168.1.20:8080';
+      Future<void> tap(Finder f) async {
+        await tester.ensureVisible(f);
+        await tester.pumpAndSettle();
+        await tester.tap(f);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.enterText(field, '$address/');
+      await tap(find.text('常用账本'));
+      final name = find.widgetWithText(TextField, '账本名称');
+      await tester.enterText(name, '家用');
+      await tap(find.text('收藏上方地址'));
+      expect(find.text('家用'), findsOneWidget);
+      await tester.enterText(name, '重复');
+      await tap(find.text('收藏上方地址'));
+      expect(find.text('该地址已收藏'), findsOneWidget);
+      await tester.enterText(field, 'other.example.org');
+      await tap(find.text('家用'));
+      expect(tester.widget<TextField>(field).controller!.text, address);
+      expect(controller.connectCalls, isEmpty);
+      await tap(find.text('进入账本'));
+      expect(find.text('局域网 HTTP 风险'), findsOneWidget);
+      await tap(find.text('返回修改'));
+      await tap(find.byTooltip('移除家用'));
+      expect(find.text('家用'), findsNothing);
+      expect(controller.connectCalls, isEmpty);
+    });
+
     testWidgets('空服务器地址会展示基础校验错误', (tester) async {
       final controller = await _pumpPage(tester);
       final connectButton = find.byKey(const ValueKey('server-connect-button'));
@@ -139,8 +173,8 @@ Future<_TestAuthController> _pumpPage(
         localHttpTransportPolicyProvider.overrideWithValue(
           _FakeLocalHttpTransportPolicy(localHttpPermitted),
         ),
-        authControllerProvider.overrideWith((ref) {
-          controller = _TestAuthController(ref);
+        authControllerProvider.overrideWith(() {
+          controller = _TestAuthController();
           return controller;
         }),
       ],
@@ -183,14 +217,12 @@ Future<void> _scrollIntoTapArea(WidgetTester tester, Finder finder) async {
 }
 
 class _TestAuthController extends AuthController {
-  _TestAuthController(super.ref) {
-    state = const AuthState(stage: AuthStage.serverRequired);
-  }
+  @override
+  AuthState build() => const AuthState(stage: AuthStage.serverRequired);
 
   final List<String> connectCalls = [];
   final List<bool> insecureAcknowledgementCalls = [];
 
-  @override
   AuthState get debugState => state;
 
   @override

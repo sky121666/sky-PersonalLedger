@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:personal_ledger/app/theme/app_theme.dart';
 import 'package:personal_ledger/app/widgets/premium_surface.dart';
+import 'package:personal_ledger/core/providers/core_providers.dart';
 import 'package:personal_ledger/features/budgets/data/budget_repository.dart';
 import 'package:personal_ledger/features/budgets/presentation/budget_page.dart';
 import 'package:personal_ledger/features/categories/application/category_controller.dart';
@@ -12,6 +15,41 @@ import 'package:personal_ledger/features/family/data/family_repository.dart';
 
 void main() {
   group('BudgetPage', () {
+    for (final appearance in AppThemeAppearance.values) {
+      for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+        testWidgets('$appearance $mode 窄屏大字展示真实进度和已用入口', (tester) async {
+          await _pumpPage(
+            tester,
+            _FakeBudgetRepository(),
+            appearance: appearance,
+            mode: mode,
+            narrow: true,
+          );
+          expect(
+            tester
+                .widgetList<LinearProgressIndicator>(
+                  find.byType(LinearProgressIndicator),
+                )
+                .map((bar) => bar.value),
+            [0.4, 0.87],
+          );
+          expect(find.text('接近预算上限'), findsOneWidget);
+          expect(find.bySemanticsLabel('查看餐饮已用明细'), findsOneWidget);
+          await tester.scrollUntilVisible(find.text('成员'), 240);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('成员'));
+          await tester.pumpAndSettle();
+          final spent = find.byKey(
+            const ValueKey('budget-member-spent-member-budget-family'),
+          );
+          await tester.ensureVisible(spent);
+          await tester.pumpAndSettle();
+          expect(tester.getSize(spent).height, greaterThanOrEqualTo(44));
+          expect(find.text('35%'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
     testWidgets('展示总预算和分类预算进度', (tester) async {
       final budgetRepository = _FakeBudgetRepository();
       await _pumpPage(tester, budgetRepository);
@@ -294,13 +332,213 @@ void main() {
       );
       expect(surfaces.length, greaterThanOrEqualTo(1));
     });
+
+    testWidgets('核对已有成员总额，取消不写入，确认才提交原版本', (tester) async {
+      final repo = _FakeBudgetRepository();
+      await _pumpPage(tester, repo);
+      await _reviewMember(tester);
+      expect(find.textContaining('修改对象：家人 · 成员总预算'), findsOneWidget);
+      expect(find.textContaining('已有额度：¥1,200.00'), findsOneWidget);
+      expect(find.textContaining('新额度：¥900.00'), findsOneWidget);
+      expect(find.textContaining('生效月：2026-11'), findsOneWidget);
+      expect(find.textContaining('取消不会写入'), findsOneWidget);
+      expect(repo.revisionCalls, isEmpty);
+      await tester.tap(find.widgetWithText(OutlinedButton, '取消'));
+      await tester.pumpAndSettle();
+      expect(repo.revisionCalls, isEmpty);
+      await _reviewMember(tester);
+      await _confirmRevision(tester);
+      final call = repo.revisionCalls.single;
+      expect(call.memberId, 'member-family');
+      expect(call.categoryId, '');
+      expect(call.amount, 900);
+      expect(call.effectiveMonth, '2026-11');
+      expect(call.expectedRevision, 0);
+      expect(repo.getListMonthCalls.whereType<String>(), isEmpty);
+    });
+
+    testWidgets('成员分类额度和提交版本均取自同一分类，不沿用成员总额', (tester) async {
+      final repo = _FakeBudgetRepository();
+      repo.budgetList = _withMemberBudget(repo, category: true);
+      await _pumpPage(tester, repo);
+      await _reviewMember(tester, category: '餐饮');
+      expect(find.textContaining('修改对象：家人 · 餐饮'), findsOneWidget);
+      expect(find.textContaining('已有额度：¥500.00'), findsOneWidget);
+      expect(find.textContaining('新额度：¥900.00'), findsOneWidget);
+      await _confirmRevision(tester);
+      final call = repo.revisionCalls.single;
+      expect(call.categoryId, 'cat-food');
+      expect(call.memberId, 'member-family');
+      expect(call.expectedRevision, 3);
+      expect(call.amount, 900);
+    });
+
+    for (final (basis, label) in [
+      ('unknown', '未记录'),
+      ('inactive', '已停用'),
+      ('current_settings_trial', '试算 ¥500.00'),
+      ('absent', '未记录'),
+    ]) {
+      testWidgets('成员分类 $basis 状态核对为 $label', (tester) async {
+        final repo = _FakeBudgetRepository();
+        if (basis != 'absent') {
+          repo.budgetList = _withMemberBudget(
+            repo,
+            category: true,
+            basis: basis,
+          );
+        }
+        await _pumpPage(tester, repo);
+        await _reviewMember(tester, category: '餐饮');
+        expect(find.textContaining('修改对象：家人 · 餐饮'), findsOneWidget);
+        expect(find.textContaining('已有额度：$label'), findsOneWidget);
+        expect(repo.revisionCalls, isEmpty);
+      });
+    }
+
+    testWidgets('选下月时核对下月额度，确认后按下月版本提交', (tester) async {
+      final repo = _FakeBudgetRepository();
+      repo.targetMonth = Future.value(_withMemberBudget(repo, nextMonth: true));
+      await _pumpPage(tester, repo);
+      await _reviewMember(tester, nextMonth: true);
+      expect(repo.getListMonthCalls.whereType<String>(), ['2026-12']);
+      expect(find.textContaining('生效月：2026-12 起生效'), findsOneWidget);
+      expect(find.textContaining('已有额度：¥700.00'), findsOneWidget);
+      expect(find.textContaining('新额度：¥900.00'), findsOneWidget);
+      expect(repo.revisionCalls, isEmpty);
+      await _confirmRevision(tester);
+      final call = repo.revisionCalls.single;
+      expect(call.memberId, 'member-family');
+      expect(call.effectiveMonth, '2026-12');
+      expect(call.expectedRevision, 4);
+      expect(call.amount, 900);
+    });
+
+    for (final failure in ['读取失败', '月份不匹配']) {
+      testWidgets('下月额度$failure时不确认也不写入', (tester) async {
+        final repo = _FakeBudgetRepository();
+        await _pumpPage(tester, repo);
+        // By default the fake returns the current month even for future reads.
+        if (failure == '读取失败') repo.getListErrors = 1;
+        await _reviewMember(tester, nextMonth: true);
+        expect(repo.getListMonthCalls.whereType<String>(), ['2026-12']);
+        expect(find.textContaining('目标月份预算读取失败'), findsOneWidget);
+        expect(find.widgetWithText(FilledButton, '确认生效'), findsNothing);
+        expect(repo.revisionCalls, isEmpty);
+      });
+    }
+
+    testWidgets('下月读取期间阻止重复打开，切换会话后丢弃旧结果', (tester) async {
+      final repo = _FakeBudgetRepository();
+      final response = Completer<BudgetListResponse>();
+      repo.targetMonth = response.future;
+      await _pumpPage(tester, repo);
+      await tester.scrollUntilVisible(find.text('成员'), 300);
+      final add = find.byKey(const ValueKey('budget-member-add'));
+      final open = tester.widget<IconButton>(add).onPressed!;
+      await _reviewMember(tester, nextMonth: true, pending: true);
+      expect(find.bySemanticsLabel('正在核对生效月额度'), findsOneWidget);
+      expect(add, findsNothing);
+      open();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(TextFormField), findsNothing);
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(BudgetPage)),
+      );
+      container.read(ledgerSessionRevisionProvider.notifier).bump();
+      response.complete(_withMemberBudget(repo, nextMonth: true));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(FilledButton, '确认生效'), findsNothing);
+      expect(repo.revisionCalls, isEmpty);
+    });
   });
+}
+
+BudgetListResponse _withMemberBudget(
+  _FakeBudgetRepository repo, {
+  bool category = false,
+  bool nextMonth = false,
+  String basis = 'recorded',
+}) {
+  final list = repo.budgetList;
+  final known = basis != 'inactive' && basis != 'unknown';
+  final amount = nextMonth ? 700.0 : 500.0;
+  return BudgetListResponse(
+    metadata: nextMonth
+        ? const BudgetMetadata(
+            contractVersion: 1,
+            month: '2026-12',
+            currentMonth: '2026-11',
+            nextMonth: '2026-12',
+            monthTimezone: 'Local',
+          )
+        : list.metadata,
+    totalBudget: list.totalBudget,
+    categoryBudgets: list.categoryBudgets,
+    memberBudgets: [
+      if (category) ...list.memberBudgets,
+      BudgetItem(
+        id: 'member-budget-test',
+        categoryId: category ? 'cat-food' : null,
+        categoryName: category ? '餐饮' : '',
+        memberId: 'member-family',
+        memberName: '家人',
+        amount: known ? amount : null,
+        spent: 0,
+        remaining: known ? amount : null,
+        percentage: known ? 0 : null,
+        alertThreshold: 80,
+        latestRevision: nextMonth ? 4 : 3,
+        scopeBasis: basis,
+        isActive: known,
+      ),
+    ],
+  );
+}
+
+Future<void> _reviewMember(
+  WidgetTester tester, {
+  String? category,
+  bool nextMonth = false,
+  bool pending = false,
+}) async {
+  await tester.scrollUntilVisible(find.text('成员'), 300);
+  await tester.tap(find.byKey(const ValueKey('budget-member-add')));
+  await tester.pumpAndSettle();
+  if (category != null) await _chooseCategory(tester, category);
+  await tester.enterText(find.byType(TextFormField), '900');
+  await (nextMonth ? _chooseNextMonth(tester) : _chooseCurrentMonth(tester));
+  await tester.tap(find.widgetWithText(FilledButton, '保存预算'));
+  if (pending) {
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    return;
+  }
+  await tester.pumpAndSettle();
 }
 
 Future<void> _chooseCurrentMonth(WidgetTester tester) async {
   await tester.tap(find.byKey(const ValueKey('budget-effective-month')));
   await tester.pumpAndSettle();
   await tester.tap(find.text('本月（2026-11）').last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _chooseNextMonth(WidgetTester tester) async {
+  await tester.tap(find.byKey(const ValueKey('budget-effective-month')));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('下月（2026-12）').last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _chooseCategory(WidgetTester tester, String label) async {
+  final dropdown = find.ancestor(
+    of: find.text('支出分类'),
+    matching: find.byType(DropdownButtonFormField<String>),
+  );
+  await tester.tap(dropdown);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(label).last);
   await tester.pumpAndSettle();
 }
 
@@ -318,6 +556,9 @@ Future<void> _pumpPage(
   WidgetTester tester,
   _FakeBudgetRepository budgetRepository, {
   AppThemePalette palette = AppThemePalette.teal,
+  bool narrow = false,
+  AppThemeAppearance appearance = AppThemeAppearance.classic,
+  ThemeMode mode = ThemeMode.light,
   List<Category> categories = const [
     Category(
       id: 'cat-food',
@@ -349,7 +590,9 @@ Future<void> _pumpPage(
     ),
   ],
 }) async {
-  tester.view.physicalSize = const Size(1200, 1600);
+  tester.view.physicalSize = narrow
+      ? const Size(320, 740)
+      : const Size(1200, 1600);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
@@ -364,9 +607,16 @@ Future<void> _pumpPage(
         familyMembersProvider.overrideWith((ref) async => familyMembers),
       ],
       child: MaterialApp(
-        theme: AppTheme.lightTheme(palette),
-        darkTheme: AppTheme.darkTheme(palette),
-        home: const BudgetPage(),
+        theme: AppTheme.lightTheme(palette, appearance),
+        darkTheme: AppTheme.darkTheme(palette, appearance),
+        themeMode: mode,
+        home: Builder(
+          builder: (context) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(narrow ? 1.6 : 1)),
+            child: const BudgetPage(),
+          ),
+        ),
       ),
     ),
   );
@@ -422,6 +672,8 @@ class _FakeBudgetRepository implements BudgetRepository {
 
   var getListCalls = 0;
   var getListErrors = 0;
+  Future<BudgetListResponse>? targetMonth;
+  final List<String?> getListMonthCalls = [];
   String? setTotalError;
 
   final List<_SetTotalCall> setTotalCalls = [];
@@ -459,10 +711,12 @@ class _FakeBudgetRepository implements BudgetRepository {
   @override
   Future<BudgetListResponse?> getList({String? month}) async {
     getListCalls += 1;
+    getListMonthCalls.add(month);
     if (getListErrors > 0) {
       getListErrors -= 1;
       throw StateError('预算加载失败');
     }
+    if (month != null && targetMonth != null) return targetMonth!;
     return budgetList;
   }
 

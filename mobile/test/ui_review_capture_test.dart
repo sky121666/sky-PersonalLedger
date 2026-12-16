@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +12,8 @@ import 'package:personal_ledger/app/theme/theme_mode_controller.dart';
 import 'package:personal_ledger/features/accounts/application/account_controller.dart';
 import 'package:personal_ledger/features/accounts/data/account.dart';
 import 'package:personal_ledger/features/accounts/data/account_repository.dart';
+import 'package:personal_ledger/features/ai/data/ai_report_repository.dart';
+import 'package:personal_ledger/features/smart_quick_ledger/data/ai_quick_entry.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_models.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_picker_service.dart';
 import 'package:personal_ledger/features/attachments/data/attachment_repository.dart';
@@ -123,7 +125,7 @@ void main() {
             ),
             familyMembersProvider.overrideWith((ref) async => _familyMembers),
             themeControllerProvider.overrideWith(
-              (ref) => _FixedThemeController(AppThemePalette.teal),
+              () => _FixedThemeController(AppThemePalette.teal),
             ),
             attachmentPickerServiceProvider.overrideWithValue(
               const _EmptyAttachmentPickerService(),
@@ -160,7 +162,7 @@ void main() {
               _FakeLendingRepository(),
             ),
             themeControllerProvider.overrideWith(
-              (ref) => _FixedThemeController(AppThemePalette.teal),
+              () => _FixedThemeController(AppThemePalette.teal),
             ),
             accountRepositoryProvider.overrideWithValue(
               _FakeAccountRepository(),
@@ -189,6 +191,33 @@ void main() {
       } finally {
         debugDefaultTargetPlatformOverride = null;
       }
+    });
+
+    testWidgets('capture optional AI recognition before sending', (
+      tester,
+    ) async {
+      await _pumpSmartQuickLedger(tester, initialDrafts: const []);
+      await tester.tap(find.text('AI 识别 · 文字、拍照或选图'));
+      await tester.pumpAndSettle();
+      for (final label in [
+        '模型',
+        'DeepSeek · deepseek-flash',
+        '记入账户',
+        '日常银行卡',
+        '自动记一笔',
+      ]) {
+        final target = find.text(label).last;
+        await tester.ensureVisible(target);
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+      }
+      await tester.enterText(
+        find.byType(TextField).first,
+        '今天 街角面馆 支付成功 32.80 元',
+      );
+      await tester.enterText(find.byType(TextField).last, '50.00');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await _capture(tester, 'ai-quick-entry-phone');
     });
 
     testWidgets('capture smart quick ledger iOS import flow', (tester) async {
@@ -337,7 +366,7 @@ Future<void> _pumpCoreShell(
         ),
         familyMembersProvider.overrideWith((ref) async => _familyMembers),
         themeControllerProvider.overrideWith(
-          (ref) => _FixedThemeController(AppThemePalette.teal),
+          () => _FixedThemeController(AppThemePalette.teal),
         ),
         attachmentPickerServiceProvider.overrideWithValue(
           const _EmptyAttachmentPickerService(),
@@ -366,8 +395,9 @@ Future<void> _pumpSmartQuickLedger(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        aiQuickEntryProvider.overrideWithValue(_ReviewAIQuickEntry()),
         quickLedgerDraftsProvider.overrideWith(
-          (ref) => QuickLedgerDraftController(
+          () => QuickLedgerDraftController(
             transactionWriter: const _ReviewQuickLedgerWriter(),
             initialDrafts: initialDrafts,
           ),
@@ -397,6 +427,28 @@ final _smartLedgerDraft = QuickLedgerDraft(
   suggestedAccountName: '微信钱包',
   suggestedCategoryName: '餐饮',
 );
+
+class _ReviewAIQuickEntry extends Fake implements AiQuickEntry {
+  @override
+  Future<void>? get inFlight => null;
+  @override
+  Map<String, dynamic>? get pending => null;
+  @override
+  Future<QuickChoices> choices() async => QuickChoices(
+    const [
+      AIProviderSummary(
+        id: 'model',
+        name: 'DeepSeek',
+        providerType: 'openai_compatible',
+        baseUrl: 'https://example.invalid',
+        model: 'deepseek-flash',
+        enabled: true,
+      ),
+    ],
+    const [LedgerAccount(id: 'bank', name: '日常银行卡', type: 'bank_card')],
+    const [LedgerCategory(id: 'food', name: '餐饮', type: 'expense')],
+  );
+}
 
 class _ReviewQuickLedgerWriter implements QuickLedgerTransactionWriter {
   const _ReviewQuickLedgerWriter();
@@ -438,9 +490,10 @@ Future<void> _stabilize(WidgetTester tester) async {
 }
 
 class _FixedThemeController extends ThemeController {
-  _FixedThemeController(AppThemePalette palette) {
-    state = AppThemeSettings(palette: palette);
-  }
+  _FixedThemeController(this.palette);
+  final AppThemePalette palette;
+  @override
+  AppThemeSettings build() => AppThemeSettings(palette: palette);
 
   @override
   Future<void> load() async {}

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -21,70 +21,68 @@ const _testTimeoutSeconds = int.fromEnvironment(
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets(
-    'connects to a real backend and completes a ledger entry flow',
-    (tester) async {
-      if (_serverUrl.isEmpty) {
-        fail('LEDGER_E2E_SERVER_URL is required for real backend E2E');
-      }
-      if (_password.length < 8) {
-        fail('LEDGER_E2E_PASSWORD must be at least 8 characters');
-      }
+  testWidgets('connects to a real backend and completes a ledger entry flow', (
+    tester,
+  ) async {
+    if (_serverUrl.isEmpty) {
+      fail('LEDGER_E2E_SERVER_URL is required for real backend E2E');
+    }
+    if (_password.length < 8) {
+      fail('LEDGER_E2E_PASSWORD must be at least 8 characters');
+    }
 
-      final storage = _useInMemoryStorage
-          ? _MemorySecureStorageService()
-          : SecureStorageService();
-      await storage.clearAll();
+    final storage = _useInMemoryStorage
+        ? _MemorySecureStorageService()
+        : SecureStorageService();
+    await storage.clearAll();
 
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: _useInMemoryStorage
-              ? [secureStorageServiceProvider.overrideWithValue(storage)]
-              : const [],
-          child: const PersonalLedgerApp(),
-        ),
-      );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: _useInMemoryStorage
+            ? [secureStorageServiceProvider.overrideWithValue(storage)]
+            : const [],
+        child: const PersonalLedgerApp(),
+      ),
+    );
 
-      await _pumpUntilAnyFound(tester, [
-        find.byKey(const ValueKey('server-url-field')),
-        find.text('连接服务器'),
-        find.text('连接账本'),
-        find.byKey(const Key('auth-setup-recheck-button')),
-        find.byKey(const Key('auth-login-password-field')),
-        find.text('首页'),
-      ]);
+    await _pumpUntilAnyFound(tester, [
+      find.byKey(const ValueKey('server-url-field')),
+      find.text('连接服务器'),
+      find.text('连接账本'),
+      find.byKey(const Key('auth-setup-recheck-button')),
+      find.byKey(const Key('auth-login-password-field')),
+      find.text('首页'),
+    ]);
 
-      if (_isServerConfigVisible()) {
-        await _enterAuthTextField(tester, ['服务器地址', '账本地址'], _serverUrl);
-        await _tapTextOrKey(
-          tester,
-          keys: const [Key('server-connect-button')],
-          fallbackTexts: const ['进入账本', '连接'],
-        );
-      }
-
-      if (!_isHomeShellVisible()) {
-        await _waitForAuthForm(tester);
-      }
-
-      await _pumpUntilFound(tester, find.text('首页'));
-      await _pumpUntilFound(
+    if (_isServerConfigVisible()) {
+      await _enterAuthTextField(tester, ['服务器地址', '账本地址'], _serverUrl);
+      await _tapTextOrKey(
         tester,
-        find.byKey(const ValueKey('home-net-assets-card')),
+        keys: const [Key('server-connect-button')],
+        fallbackTexts: const ['进入账本', '连接'],
       );
+    }
 
-      await _createAccount(tester);
-      await _createExpenseTransaction(tester);
-      await _verifyTransactionList(tester);
-      await _verifyAccountBalance(tester, '¥1,188.89');
-      await _editExpenseTransaction(tester);
-      await _verifyAccountBalance(tester, '¥1,184.56');
-      await _deleteExpenseTransaction(tester);
-      await _verifyAccountBalance(tester, '¥1,234.56');
-      await _verifyApiTokenLifecycle(tester);
-    },
-    timeout: Timeout(Duration(seconds: _testTimeoutSeconds)),
-  );
+    if (!_isHomeShellVisible()) {
+      await _waitForAuthForm(tester);
+    }
+
+    await _pumpUntilFound(tester, find.text('首页'));
+    await _pumpUntilFound(
+      tester,
+      find.byKey(const ValueKey('home-net-assets-card')),
+    );
+
+    await _createAccount(tester);
+    await _createExpenseTransaction(tester);
+    await _verifyTransactionList(tester);
+    await _verifyAccountBalance(tester, '¥1,188.89');
+    await _editExpenseTransaction(tester);
+    await _verifyAccountBalance(tester, '¥1,184.56');
+    await _deleteExpenseTransaction(tester);
+    await _verifyAccountBalance(tester, '¥1,234.56');
+    await _verifyApiTokenLifecycle(tester);
+  }, timeout: Timeout(Duration(seconds: _testTimeoutSeconds)));
 }
 
 Future<void> _pumpUntilFound(
@@ -195,7 +193,7 @@ Future<void> _waitForAuthForm(WidgetTester tester) async {
         .byKey(const Key('auth-setup-recheck-button'))
         .evaluate()
         .isNotEmpty) {
-      fail('隔离测试账本尚未初始化。请在启动客户端验收前完成后端初始化；手机端只提供浏览器初始化指引。');
+      fail('隔离测试账本尚未初始化。请在验收前由管理员完成首次设置。');
     }
 
     if (find
@@ -223,7 +221,7 @@ Future<void> _waitForAuthForm(WidgetTester tester) async {
     '${find.text('账本连接失败，请检查地址或网络').evaluate().isNotEmpty ? '账本连接失败；' : ''}'
     '${find.text('连接账本').evaluate().isNotEmpty ? '连接账本；' : ''}'
     '${find.text('连接服务器').evaluate().isNotEmpty ? '连接服务器；' : ''}'
-    '${find.text('先在浏览器初始化').evaluate().isNotEmpty ? '等待浏览器初始化；' : ''}'
+    '${find.text('账本尚未初始化').evaluate().isNotEmpty ? '等待管理员初始化；' : ''}'
     '${find.text('账本解锁').evaluate().isNotEmpty ? '账本解锁；' : ''}'
     '${find.text('登录').evaluate().isNotEmpty ? '登录；' : ''}',
   );

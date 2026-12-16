@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart';
 
@@ -10,13 +10,19 @@ import '../../../app/widgets/adaptive_page_container.dart';
 import '../../../app/widgets/finance_dashboard_widgets.dart';
 import '../../../app/widgets/premium_surface.dart';
 import '../../../core/formatters/money_formatter.dart';
+import '../../../core/network/api_exception.dart';
+import '../../../core/providers/core_providers.dart';
+import '../../../core/storage/pending_write_store.dart';
 import '../../transactions/data/transaction_models.dart';
 import '../../transactions/presentation/widgets/quick_transaction_pickers.dart';
+import '../data/ai_quick_entry.dart';
 import '../data/quick_ledger_draft.dart';
 import '../data/quick_ledger_repository.dart';
+import 'ai_quick_sheet.dart';
 
 class SmartQuickLedgerPage extends ConsumerStatefulWidget {
-  const SmartQuickLedgerPage({super.key});
+  const SmartQuickLedgerPage({super.key, this.takeSharedImage = false});
+  final bool takeSharedImage;
 
   @override
   ConsumerState<SmartQuickLedgerPage> createState() =>
@@ -38,6 +44,60 @@ class _SmartQuickLedgerPageState extends ConsumerState<SmartQuickLedgerPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadPlatformState();
+    if (widget.takeSharedImage && (_isAndroid || _isIOS)) {
+      unawaited(_takeSharedImage());
+    }
+  }
+
+  Future<void> _takeSharedImage() async {
+    const channel = MethodChannel('personal_ledger/shared_receipt');
+    final owner = ref.read(aiQuickEntryProvider);
+    bool current() =>
+        mounted &&
+        ModalRoute.of(context)?.isCurrent == true &&
+        identical(owner, ref.read(aiQuickEntryProvider));
+    final pending = owner.pending != null || owner.inFlight != null;
+    try {
+      // Native take consumes the item even if this route is dismissed.
+      final bytes = await channel.invokeMethod<Uint8List>('takeImage');
+      if (bytes == null) return;
+      late final Uint8List png;
+      try {
+        if (!current()) return;
+        if (!pending && owner.inFlight == null) {
+          await owner.restore();
+          if (!current()) return;
+        }
+        if (pending || owner.pending != null || owner.inFlight != null) {
+          throw const FormatException('请先核对上一笔提交结果，再重新分享图片');
+        }
+        if (bytes.isEmpty || bytes.length > 20 * 1024 * 1024) {
+          throw const FormatException('图片为空或超过 20 MB，请重新选择');
+        }
+        png = await quickPng(bytes);
+      } finally {
+        bytes.fillRange(0, bytes.length, 0);
+      }
+      if (!mounted ||
+          !current() ||
+          owner.pending != null ||
+          owner.inFlight != null) {
+        return;
+      }
+      unawaited(showAiQuickSheet(context, sharedImage: png, owner: owner));
+    } catch (error) {
+      if (!mounted || !current()) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(switch (error) {
+            FormatException e => e.message,
+            PendingWriteException e => e.toString(),
+            SessionChangedException e => e.message,
+            _ => '无法读取分享图片，请重新选择',
+          }),
+        ),
+      );
+    }
   }
 
   @override
@@ -57,6 +117,7 @@ class _SmartQuickLedgerPageState extends ConsumerState<SmartQuickLedgerPage>
   Widget build(BuildContext context) {
     final drafts = ref.watch(quickLedgerDraftsProvider);
     final rows = [
+      const _SmartLedgerRow(AiQuickButton()),
       _SmartLedgerRow(
         _CapabilityCard(
           isAndroid: _isAndroid,
@@ -148,6 +209,7 @@ class _SmartQuickLedgerPageState extends ConsumerState<SmartQuickLedgerPage>
     setState(() => _busyDraftId = draft.id);
     try {
       final controller = ref.read(quickLedgerDraftsProvider.notifier);
+      final ledger = ref.read(ledgerApiClientProvider);
       final options = await controller.loadConfirmationOptions();
       if (!mounted) {
         return;
@@ -161,12 +223,14 @@ class _SmartQuickLedgerPageState extends ConsumerState<SmartQuickLedgerPage>
         builder: (sheetContext) =>
             _DraftConfirmationSheet(draft: draft, options: options),
       );
-      if (!mounted || formData == null) {
+      if (!mounted ||
+          formData == null ||
+          !identical(ref.read(ledgerApiClientProvider), ledger)) {
         return;
       }
       setState(() => _busyDraftId = draft.id);
       await controller.confirm(draft.id, formData);
-      if (!mounted) {
+      if (!mounted || !identical(ref.read(ledgerApiClientProvider), ledger)) {
         return;
       }
       final messenger = ScaffoldMessenger.of(context);
@@ -205,13 +269,11 @@ class _SmartQuickLedgerPageState extends ConsumerState<SmartQuickLedgerPage>
     }
     try {
       ref.read(quickLedgerDraftsProvider.notifier).importText(text);
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已生成待确认候选')));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('已生成待确认候选')));
     } on FormatException catch (error) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message.toString())));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(error.message.toString())));
     }
   }
 }
@@ -284,9 +346,8 @@ class _DraftConfirmationSheetState extends State<_DraftConfirmationSheet> {
             children: [
               Text(
                 '确认候选',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 4),
               Text(
@@ -577,9 +638,8 @@ class _ManualImportSheetState extends State<_ManualImportSheet> {
           children: [
             Text(
               '粘贴支付通知',
-              style: Theme.of(
-                context,
-              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+              style: Theme.of(context).textTheme.titleLarge
+                  ?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 6),
             Text(
@@ -682,9 +742,8 @@ class _CapabilityCard extends StatelessWidget {
                   children: [
                     Text(
                       '智能候选记账',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 3),
                     Text(
@@ -700,20 +759,45 @@ class _CapabilityCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          _CapabilityLine(
-            icon: Icons.android_outlined,
-            title: 'Android',
-            value: _androidStatus,
-            active: isAndroid,
-            onTap: isAndroid ? onOpenNotificationSettings : null,
-          ),
-          const SizedBox(height: 8),
-          _CapabilityLine(
-            icon: Icons.phone_iphone_outlined,
-            title: 'iOS',
-            value: isIOS ? '粘贴导入可用' : '不读取通知',
-            active: isIOS,
-          ),
+          if (isIOS) ...[
+            const _CapabilityLine(
+              icon: Icons.content_paste_rounded,
+              title: 'iOS',
+              value: '粘贴导入可用',
+              active: true,
+            ),
+            const SizedBox(height: 8),
+            _CapabilityLine(
+              icon: Icons.layers_outlined,
+              title: '快捷指令',
+              value: '设置方法',
+              active: true,
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (dialog) => AlertDialog(
+                  title: const Text('iPhone 快捷指令'),
+                  scrollable: true,
+                  content: const Text(
+                    '在 iOS 16 或更高版本的「快捷指令」中搜索 Personal Ledger，选择「记一笔」或「智能快记」。\n\n'
+                    '可以把指令绑定到轻点背面或操作按钮。打开后仍由你确认入账。',
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialog).pop(),
+                      child: const Text('知道了'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ] else
+            _CapabilityLine(
+              icon: Icons.android_outlined,
+              title: 'Android',
+              value: _androidStatus,
+              active: isAndroid,
+              onTap: isAndroid ? onOpenNotificationSettings : null,
+            ),
         ],
       ),
     );
@@ -767,9 +851,8 @@ class _CapabilityLine extends StatelessWidget {
               Expanded(
                 child: Text(
                   title,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w900),
+                  style: Theme.of(context).textTheme.labelLarge
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
               ),
               Flexible(
@@ -777,10 +860,8 @@ class _CapabilityLine extends StatelessWidget {
                   value,
                   maxLines: 2,
                   textAlign: TextAlign.end,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: color,
-                    fontWeight: FontWeight.w800,
-                  ),
+                  style: Theme.of(context).textTheme.labelMedium
+                      ?.copyWith(color: color, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
@@ -817,9 +898,8 @@ class _SourceSettingsCard extends StatelessWidget {
         children: [
           Text(
             '通知来源',
-            style: Theme.of(
-              context,
-            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w900),
+            style: Theme.of(context).textTheme.titleMedium
+                ?.copyWith(fontWeight: FontWeight.w900),
           ),
           const SizedBox(height: 8),
           for (final source in sources)
@@ -881,9 +961,8 @@ class _SourceSwitchTile extends StatelessWidget {
                 Expanded(
                   child: Text(
                     source.title,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w900,
-                    ),
+                    style: Theme.of(context).textTheme.bodyMedium
+                        ?.copyWith(fontWeight: FontWeight.w900),
                   ),
                 ),
                 Switch.adaptive(value: enabled, onChanged: onChanged),
@@ -923,9 +1002,8 @@ class _PendingDraftsCard extends StatelessWidget {
               Expanded(
                 child: Text(
                   '待确认',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w900,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w900),
                 ),
               ),
               Text(
@@ -1027,9 +1105,8 @@ class _DraftTile extends StatelessWidget {
                       draft.merchant,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        fontWeight: FontWeight.w900,
-                      ),
+                      style: Theme.of(context).textTheme.bodyLarge
+                          ?.copyWith(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 2),
                     Text(
@@ -1128,9 +1205,8 @@ class _ManualImportCard extends StatelessWidget {
               children: [
                 Text(
                   '文本导入',
-                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 3),
                 Text(
