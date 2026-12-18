@@ -11,7 +11,7 @@
 
 ## 验证
 
-[质量门禁](.github/workflows/quality-gate.yml) 列出各端检查。本地使用[已有 Demo](docs/development/dev-preview.md)。[完整 E2E](docs/development/clients.md) 会启动单独的后端。
+[CI](.github/workflows/ci.yml) 列出安全、后端、Web 和移动端检查。本地使用[已有 Demo](docs/development/dev-preview.md)。[完整 E2E](docs/development/clients.md) 会启动单独的后端。
 
 ## Pull Request
 
@@ -23,4 +23,4 @@ PR 请保持单一目的，并写明：
 - 数据迁移、隐私、安全或发布风险；
 - 未覆盖的实体设备或外部服务边界。
 
-所有 PR 必须通过项目质量总门禁、依赖审查和公共仓库安全检查。
+所有 PR 必须通过 [CI](.github/workflows/ci.yml)（`Safety`、`Backend`、`Web`、`Mobile`）；如改动涉及专项或手动检查（如跨数据库矩阵、依赖审计、隔离端到端测试或签名发版前预检），需按实际执行记录单列说明，不能用日常 CI 替代专项检查。

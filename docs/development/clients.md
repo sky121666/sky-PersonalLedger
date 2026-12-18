@@ -4,7 +4,7 @@
 
 在仓库根目录用 `./scripts/check-toolchain-consistency.sh --runtime` 核对工具版本，执行 `pnpm --dir web install --frozen-lockfile` 后参照[开发预览](dev-preview.md)。
 
-[Web CI](../../.github/workflows/web.yml) 列出与主分支一致的检查。更新 [OpenAPI](../../web/contracts/openapi.json) 后用 `pnpm --dir web contracts:generate` 生成客户端，`pnpm --dir web verify:contracts` 可只读比对。浏览器检查见[加载与缓存](web-loading.md)。
+[CI 的 Web 任务](../../.github/workflows/ci.yml) 运行 lint、测试和构建。模块边界或主题变化时，在 Web 目录另跑 `pnpm verify:architecture` 或 `pnpm verify:themes`。更新 [OpenAPI](../../web/contracts/openapi.json) 后用 `pnpm --dir web contracts:generate` 生成客户端，`pnpm --dir web verify:contracts` 可只读比对。浏览器检查见[加载与缓存](web-loading.md)。
 
 ## Flutter
 

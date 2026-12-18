@@ -75,7 +75,7 @@ require_file "web/scripts/verify-loading.mjs"
 require_file "scripts/check-backup-api-rehearsal.sh"
 require_file "scripts/check-external-integration-contracts.sh"
 require_file ".github/dependabot.yml"
-require_file ".github/workflows/dependency-review.yml"
+require_file ".github/workflows/ci.yml"
 
 RELEASE_SCOPE="${RELEASE_SCOPE:-signed-mobile}"
 RELEASE_PHASE="${RELEASE_PHASE:-source}"

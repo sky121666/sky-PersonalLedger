@@ -119,7 +119,7 @@ data/backups/
 
 ## 客户端与开发
 
-本地 Web 启动与更新见[开发预览](docs/development/dev-preview.md)。模块边界、生成客户端与主题由 [Web CI](.github/workflows/web.yml) 检查。
+本地 Web 启动与更新见[开发预览](docs/development/dev-preview.md)。[CI](.github/workflows/ci.yml) 运行 Web lint、测试和构建。模块边界、生成客户端与主题的专项检查见[客户端开发](docs/development/clients.md)。
 
 Flutter 客户端输入账本服务器根地址，例如 `https://ledger.example.com`；客户端会自动
 使用 `/api/v1`。本地开发：

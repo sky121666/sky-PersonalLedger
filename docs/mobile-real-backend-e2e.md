@@ -81,9 +81,9 @@ RUN_FLUTTER_TESTER_E2E=0 RUN_IOS_E2E=1 \
 
 ## CI coverage
 
-`.github/workflows/mobile-e2e.yml` runs the real-backend `flutter-tester` path on GitHub push and pull request events that touch backend, mobile, or the E2E script. The workflow is guarded with `github.server_url == 'https://github.com'` so Forgejo does not execute GitHub-specific jobs.
+Daily CI in [CI](../.github/workflows/ci.yml) runs `flutter analyze` and `flutter test`.
 
-`.github/workflows/mobile-platform-e2e.yml` has manual `workflow_dispatch` targets for Android emulator and iOS simulator checks. They are intentionally opt-in because platform runners are slower and more sensitive to SDK/runtime availability.
+`./scripts/verify-mobile-e2e.sh` (for `flutter-tester`, Android emulator, and iOS simulator against an isolated real backend) is executed manually on demand when rehearsing end-to-end flows or platform integrations.
 
 ## Notes
 

@@ -328,7 +328,7 @@ class ReleaseContractTests(unittest.TestCase):
                 contract.compose_config(content)
         command.assert_not_called()
 
-    def plan_fixture(self, mode, *, bad_assets=False, bad_logs=False, missing_gate=False, untrusted=False, verify_only=False):
+    def plan_fixture(self, mode, *, bad_assets=False, bad_logs=False, missing_gate=False, untrusted=False, verify_only=False, ci_gate=False):
         """Exercise orchestration and emitted state, not just the state helper."""
         args = SimpleNamespace(source="source", tag=TAG, run_id="10", verify_only=verify_only,
                                digest="" if mode == "build" else DIGEST,
@@ -337,9 +337,10 @@ class ReleaseContractTests(unittest.TestCase):
             if path.endswith("runs/10") or path.endswith("runs/20"):
                 return source_run()
             if "actions/runs?" in path:
+                gate_paths = ("ci.yml",) if ci_gate else ("quality-gate.yml", "public-git-safety.yml")
                 gates = [{"path": ".github/workflows/" + filename, "head_sha": SHA,
                           "head_branch": "main", "conclusion": "success", "event": "push"}
-                         for filename in ("quality-gate.yml", "public-git-safety.yml")]
+                         for filename in gate_paths]
                 return {"workflow_runs": gates[:1] if missing_gate else gates}
             if "releases/tags/" in path:
                 return metadata() if mode == "verify" else None
@@ -390,6 +391,9 @@ class ReleaseContractTests(unittest.TestCase):
     def test_recovery_orchestration_requires_source_gates_and_trusted_ref(self):
         self.plan_fixture("build", missing_gate=True)
         self.plan_fixture("verify", untrusted=True)
+
+    def test_recovery_orchestration_accepts_unified_ci_gate(self):
+        self.plan_fixture("build", ci_gate=True)
 
     def test_verify_only_can_never_authorize_build_or_resume(self):
         for mode in ("build", "resume", "verify"):

@@ -51,7 +51,7 @@ require_file ".forgejo/workflows/ci.yml"
 require_file ".github/workflows/android.yml"
 require_file ".github/workflows/ios.yml"
 require_file ".github/workflows/release.yml"
-require_file ".github/workflows/web.yml"
+require_file ".github/workflows/ci.yml"
 require_file "scripts/check-public-git-safety.sh"
 require_file "scripts/check-github-actions-pinning.sh"
 require_file "scripts/check-backend-coverage.sh"
@@ -211,8 +211,8 @@ require_text ".github/workflows/release.yml" "actions: read"
 require_text ".github/workflows/release.yml" "REQUIRE_ANDROID_ARTIFACTS: '0'"
 require_text ".github/workflows/release.yml" "REQUIRE_IOS_ARTIFACT: '0'"
 require_text ".github/workflows/release.yml" "VERIFY_ARTIFACT_SIGNATURES: '1'"
-require_text ".github/workflows/backend-database.yml" "check-backend-coverage\\.sh"
-require_text ".github/workflows/backend-database.yml" "check-backend-performance\\.sh"
+require_text ".github/workflows/ci.yml" "go vet"
+require_text ".github/workflows/ci.yml" "go test"
 require_text "scripts/check-docker-release-evidence.sh" 'pick_port'
 require_text "scripts/check-docker-release-evidence.sh" 'Image healthcheck: healthy'
 require_text "scripts/check-docker-release-evidence.sh" 'Persistent paths: ledger\.db, uploads, backups'
@@ -248,8 +248,8 @@ require_text "scripts/check-final-release-gates.sh" 'RELEASE_PHASE:-source'
 require_text "scripts/check-final-release-gates.sh" 'Docker/Web .* release gate checks passed'
 require_text "scripts/check-final-release-gates.sh" 'RUNTIME_DOCKER_RELEASE_EVIDENCE=1'
 require_text "scripts/check-docker-release-evidence.sh" 'RUNTIME_DOCKER_RELEASE_EVIDENCE:-0'
-require_text ".github/workflows/release-web.yml" 'Docker/Web source release contract'
-require_text ".github/workflows/release-web.yml" 'Published Docker image runtime gate'
+require_text ".github/workflows/release-web.yml" "uses: \\.\\/\\.github\\/workflows\\/ci\\.yml"
+require_text ".github/workflows/release-web.yml" "Create Docker/Web Release"
 require_text "scripts/check-mobile-device-qa-preflight.sh" 'REQUIRE_ANDROID_EMULATOR=1'
 require_text "scripts/check-mobile-device-qa-preflight.sh" 'No Android emulator detected'
 require_text "scripts/check-mobile-device-qa-preflight.sh" 'ANDROID_EMULATOR_BOOT_TIMEOUT:-300'

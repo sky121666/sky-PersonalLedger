@@ -476,10 +476,14 @@ def recover_plan(args):
     validate_source_run(source_run, args.tag, sha, repository)
     gates = api(f"repos/{repository}/actions/runs?head_sha={sha}&event=push&status=success&per_page=100",
                 stage="successful source quality gates")["workflow_runs"]
-    for path in ("quality-gate.yml", "public-git-safety.yml"):
-        require(any(r.get("path") == f".github/workflows/{path}" and r.get("head_sha") == sha
-                    and r.get("head_branch") == default_branch and r.get("conclusion") == "success"
-                    and r.get("event") == "push" for r in gates), f"Missing successful source gate: {path}")
+    def has_gate(path):
+        return any(r.get("path") == f".github/workflows/{path}" and r.get("head_sha") == sha
+                   and r.get("head_branch") == default_branch and r.get("conclusion") == "success"
+                   and r.get("event") == "push" for r in gates)
+
+    if not has_gate("ci.yml"):
+        for path in ("quality-gate.yml", "public-git-safety.yml"):
+            require(has_gate(path), f"Missing successful source gate: {path}")
     release = api(f"repos/{repository}/releases/tags/{args.tag}", optional=True, stage="existing Release state")
     digest = image_digest(f"ghcr.io/{repository.lower()}:{args.tag[1:]}")
     mode = recovery_mode(release is not None, digest, args.digest, args.publisher_run_id)

@@ -31,7 +31,7 @@ require_absent_text() {
   fi
 }
 
-required_files=(.github/workflows/docker.yml .github/workflows/release-web.yml .github/workflows/release-web-recovery.yml .github/workflows/release.yml Dockerfile .dockerignore docker-entrypoint.sh docker-compose.yml docker-compose.debug.yml .env.example web/pnpm-workspace.yaml scripts/generate-release-compose.sh scripts/check-toolchain-consistency.sh scripts/release_contract.py scripts/test_release_contract.py scripts/docker_persistence_probe.py scripts/test_docker_persistence_probe.py)
+required_files=(.github/workflows/docker.yml .github/workflows/release-web.yml .github/workflows/release.yml Dockerfile .dockerignore docker-entrypoint.sh docker-compose.yml docker-compose.debug.yml .env.example web/pnpm-workspace.yaml scripts/generate-release-compose.sh scripts/check-toolchain-consistency.sh scripts/release_contract.py scripts/test_release_contract.py scripts/docker_persistence_probe.py scripts/test_docker_persistence_probe.py)
 for path in "${required_files[@]}"; do
   require_file "$path"
 done
@@ -43,15 +43,14 @@ for tool in docker python3; do
   }
 done
 
-python3 - "$ROOT_DIR/.github/workflows/docker.yml" "$ROOT_DIR/.github/workflows/release-web.yml" "$ROOT_DIR/.github/workflows/release-web-recovery.yml" "$ROOT_DIR/.github/workflows/release.yml" <<'PY'
+python3 - "$ROOT_DIR/.github/workflows/docker.yml" "$ROOT_DIR/.github/workflows/release-web.yml" "$ROOT_DIR/.github/workflows/release.yml" <<'PY'
 import re
 import sys
 
 
 docker = open(sys.argv[1], encoding="utf-8").read()
 release = open(sys.argv[2], encoding="utf-8").read()
-recovery = open(sys.argv[3], encoding="utf-8").read()
-signed_release = open(sys.argv[4], encoding="utf-8").read()
+signed_release = open(sys.argv[3], encoding="utf-8").read()
 
 
 def job_block(workflow, name):
@@ -64,14 +63,12 @@ def job_block(workflow, name):
     return match.group(0)
 
 expected_concurrency = "group: personal-ledger-release-publish"
-if any(workflow.count(expected_concurrency) != 1 for workflow in (release, recovery, signed_release)):
-    raise SystemExit("Docker/Web, recovery, and signed mobile workflows must share one global concurrency group")
-if any("cancel-in-progress: false" not in workflow for workflow in (release, recovery, signed_release)):
+if any(workflow.count(expected_concurrency) != 1 for workflow in (release, signed_release)):
+    raise SystemExit("Docker/Web and signed mobile workflows must share one global concurrency group")
+if any("cancel-in-progress: false" not in workflow for workflow in (release, signed_release)):
     raise SystemExit("Release workflows must queue rather than cancel an in-progress publisher")
 if release.count("uses: actions/checkout@") != release.count("persist-credentials: false"):
     raise SystemExit("Every Docker/Web release checkout must disable persisted credentials")
-if recovery.count("uses: actions/checkout@") != recovery.count("persist-credentials: false"):
-    raise SystemExit("Every recovery checkout must disable persisted credentials")
 if "workflow_dispatch:" in docker:
     raise SystemExit("Docker publishing must only be callable by the gated tag workflow")
 if docker.count("uses: docker/build-push-action@") != 1:
@@ -248,44 +245,7 @@ for contract in (
     if contract not in release_docker:
         raise SystemExit(f"Tag release Docker caller is missing nested permission or source contract: {contract}")
 
-recovery_validate = job_block(recovery, "validate")
-recovery_docker = job_block(recovery, "docker")
-recovery_release = job_block(recovery, "release")
-required_recovery_contracts = [
-    "workflow_dispatch:",
-    "failed_run_id:",
-    "expected_digest:",
-    "publisher_run_id:",
-    "verify_only:",
-    "mode_args+=(--verify-only)",
-    "ref: refs/tags/${{ inputs.tag }}",
-    "ref: ${{ github.sha }}",
-    "path: tooling",
-    "path: source",
-    "working-directory: tooling",
-    "scripts/release_contract.py recover-plan --source ../source",
-    "scripts/release_contract.py publish --source ../source",
-    "scripts/release_contract.py verify-image",
-    "needs.validate.outputs.mode == 'build'",
-    "needs.validate.outputs.mode != 'verify'",
-    "needs.docker.result == 'skipped'",
-    "needs.release.result == 'skipped'",
-    "source_ref: ${{ needs.validate.outputs.release_sha }}",
-    "source_sha: ${{ needs.validate.outputs.release_sha }}",
-    "publish_environment: release-recovery",
-    "environment: release-recovery",
-    "RUNTIME_DOCKER_RELEASE_EVIDENCE: '1'",
-    "RUN_DOCKER_RELEASE_SMOKE: '1'",
-    "scripts/check-docker-release-evidence.sh",
-    "needs.validate.outputs.tag_object",
-]
-for contract in required_recovery_contracts:
-    if contract not in recovery:
-        raise SystemExit(f"Missing immutable release recovery contract: {contract}")
-for writer in (recovery_docker, recovery_release):
-    if "!inputs.verify_only" not in writer:
-        raise SystemExit("Read-only dispatch must explicitly disable each publisher")
-for workflow in (release, recovery):
+for workflow in (release,):
     if "target_commitish:" in workflow or "--target " in workflow or "softprops/action-gh-release@" in workflow:
         raise SystemExit("Docker/Web creation must use the verified existing tag, without target override or update actions")
     verifier = job_block(workflow, "verify-assets")
@@ -300,17 +260,6 @@ for workflow in (release, recovery):
         raise SystemExit("Only the protected Release creator may have contents write access")
     if "scripts/release_contract.py verify-assets" in writer:
         raise SystemExit("Public verification must have a separate job, not redefine publication outcome")
-if ": write" in recovery_validate or " publish " in recovery_validate:
-    raise SystemExit("Recovery inspection cannot write remote state")
-if "environment:" in recovery_validate or "packages: write" in recovery_validate:
-    raise SystemExit("Recovery validation must remain read-only and outside a deployment environment")
-for contract in ("actions: read", "packages: write", "publish_environment: release-recovery"):
-    if contract not in recovery_docker:
-        raise SystemExit(f"Recovery Docker caller is missing protected publisher contract: {contract}")
-if "environment: release-recovery" not in recovery_release or "contents: write" not in recovery_release:
-    raise SystemExit("Recovered GitHub Release writer must use the protected recovery environment")
-if "softprops/action-gh-release@" in recovery:
-    raise SystemExit("Recovery must use create-only gh release create instead of an action that can update a Release")
 
 PY
 
