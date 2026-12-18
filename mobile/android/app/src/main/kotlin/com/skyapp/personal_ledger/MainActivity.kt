@@ -68,6 +68,7 @@ class MainActivity : FlutterActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         shortcuts = LedgerShortcuts(messenger)
         protection = DeviceProtection(this, messenger)
+        InventoryBarcodeScanner.install(messenger)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             smartQuickLedgerChannel,

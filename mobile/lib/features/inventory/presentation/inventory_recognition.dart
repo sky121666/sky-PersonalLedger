@@ -1,8 +1,107 @@
 part of 'inventory_page.dart';
 
+class _BarcodeScanButton extends ConsumerStatefulWidget {
+  const _BarcodeScanButton({
+    required this.enabled,
+    required this.onBarcodeDetected,
+    required this.onStatus,
+  });
+
+  final bool enabled;
+  final ValueChanged<String> onBarcodeDetected;
+  final void Function(String message, {required bool isError}) onStatus;
+
+  @override
+  ConsumerState<_BarcodeScanButton> createState() => _BarcodeScanButtonState();
+}
+
+class _BarcodeScanButtonState extends ConsumerState<_BarcodeScanButton> {
+  bool _scanning = false;
+
+  Future<void> _scan() async {
+    if (!widget.enabled || _scanning) return;
+    final scanner = ref.read(inventoryBarcodeScannerProvider);
+    if (!scanner.isSupported) {
+      widget.onStatus('当前平台暂不支持本地图片扫码，请直接输入条码或使用 AI 识别', isError: false);
+      return;
+    }
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const ListTile(
+              title: Text('本地扫码填条码'),
+              subtitle: Text('仅在设备本地离线识别条码，无需 AI 与网络'),
+            ),
+            ListTile(
+              key: const ValueKey('inventory-barcode-camera'),
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('拍照扫码'),
+              onTap: () => Navigator.of(context).pop(ImageSource.camera),
+            ),
+            ListTile(
+              key: const ValueKey('inventory-barcode-gallery'),
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('从相册选图'),
+              onTap: () => Navigator.of(context).pop(ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    setState(() => _scanning = true);
+    try {
+      final picked = await pickValidatedInventoryImage(
+        ref.read(inventoryImagePickerProvider),
+        source,
+      );
+      if (picked == null || !mounted) return;
+      final barcode = await scanner.decodeImageBytes(picked.bytes);
+      if (!mounted) return;
+      if (barcode == null) {
+        widget.onStatus('未在图片中识别到条码，请正对清晰条码重试', isError: true);
+        return;
+      }
+      widget.onBarcodeDetected(barcode);
+    } on FormatException catch (error) {
+      if (mounted) {
+        widget.onStatus(error.message, isError: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        widget.onStatus('无法读取图片，请检查相机或相册权限。', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: const ValueKey('inventory-barcode-scan'),
+      tooltip: '本地扫码填条码',
+      onPressed: widget.enabled && !_scanning ? _scan : null,
+      icon: _scanning
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.qr_code_scanner_outlined),
+    );
+  }
+}
+
 class _RecognitionCard extends ConsumerStatefulWidget {
-  const _RecognitionCard({required this.onRecognized});
+  const _RecognitionCard({required this.onRecognized, this.onBarcodeDetected});
   final ValueChanged<InventoryRecognizeCandidate> onRecognized;
+  final ValueChanged<String>? onBarcodeDetected;
 
   @override
   ConsumerState<_RecognitionCard> createState() => _RecognitionCardState();
@@ -44,29 +143,21 @@ class _RecognitionCardState extends ConsumerState<_RecognitionCard> {
       _message = null;
     });
     try {
-      final file = await ImagePicker().pickImage(source: source);
-      if (file == null || !mounted) return;
-      const limit = 4 * 1024 * 1024;
-      if (await file.length() > limit) {
-        throw const FormatException('图片不能超过 4 MiB');
+      final picked = await pickValidatedInventoryImage(
+        ref.read(inventoryImagePickerProvider),
+        source,
+      );
+      if (picked == null || !mounted) return;
+      _image =
+          'data:image/${picked.mimeSubtype};base64,${base64Encode(picked.bytes)}';
+      final barcode = await ref
+          .read(inventoryBarcodeScannerProvider)
+          .decodeImageBytes(picked.bytes);
+      if (!mounted) return;
+      if (barcode != null) {
+        widget.onBarcodeDetected?.call(barcode);
+        _message = '已本地识别条码 $barcode（可直接保存，或点开始识别由 AI 补充）';
       }
-      final bytes = await file.readAsBytes();
-      if (bytes.length > limit) throw const FormatException('图片不能超过 4 MiB');
-      bool startsWith(List<int> header) {
-        if (bytes.length < header.length) return false;
-        for (var i = 0; i < header.length; i++) {
-          if (header[i] != bytes[i]) return false;
-        }
-        return true;
-      }
-
-      final type = startsWith(const [0xff, 0xd8, 0xff])
-          ? 'jpeg'
-          : startsWith(const [137, 80, 78, 71, 13, 10, 26, 10])
-          ? 'png'
-          : null;
-      if (type == null) throw const FormatException('请选择 PNG 或 JPEG 图片');
-      if (mounted) _image = 'data:image/$type;base64,${base64Encode(bytes)}';
     } on FormatException catch (error) {
       _image = null;
       _message = error.message;

@@ -25,6 +25,7 @@
 		A3ADD9398B9A8F5D12A1AFD6 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E446D6E07E87DD0BB624D23A /* ShareViewController.swift */; };
 		A402E33FF4A48C3A8AE30D52 /* SharedReceipt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81D87F756DE26DE0AD260392 /* SharedReceipt.swift */; };
 		BE9316F3260412B1220FD103 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = BE9316F3260412B1220FD102 /* AppShortcuts.strings */; };
+		B49C85C4FC912375FDD969B3 /* LedgerBarcodeScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4F45C9895BAD19136E8D4DD /* LedgerBarcodeScanner.swift */; };
 		C29C85C4FC912375FDD969B2 /* LedgerDeviceProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = AAF45C9895BAD19136E8D4DC /* LedgerDeviceProtection.swift */; };
 /* End PBXBuildFile section */
 
@@ -102,6 +103,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A992B078AEDCFE39A0CE4573 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		AAF45C9895BAD19136E8D4DC /* LedgerDeviceProtection.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerDeviceProtection.swift; sourceTree = "<group>"; };
+		B4F45C9895BAD19136E8D4DD /* LedgerBarcodeScanner.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerBarcodeScanner.swift; sourceTree = "<group>"; };
 		BE9316F3260412B1220FD101 /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/AppShortcuts.strings"; sourceTree = "<group>"; };
 		E446D6E07E87DD0BB624D23A /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
 		F5F725541CFA269260350D75 /* Ledger.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = Ledger.entitlements; sourceTree = "<group>"; };
@@ -222,6 +224,7 @@
 				74A99FAE1ED2DC5600515810 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				AAF45C9895BAD19136E8D4DC /* LedgerDeviceProtection.swift */,
+				B4F45C9895BAD19136E8D4DD /* LedgerBarcodeScanner.swift */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -483,6 +486,7 @@
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				1C622740CEB2A4F3EBD5CE9C /* SharedReceipt.swift in Sources */,
 				C29C85C4FC912375FDD969B2 /* LedgerDeviceProtection.swift in Sources */,
+				B49C85C4FC912375FDD969B3 /* LedgerBarcodeScanner.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

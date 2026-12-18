@@ -19,6 +19,7 @@ import 'inventory_attention_card.dart';
 import '../data/inventory_models.dart';
 import '../data/inventory_pending_write.dart';
 import '../data/inventory_repository.dart';
+import '../data/inventory_barcode_scanner.dart';
 import '../data/inventory_rules.dart';
 
 part 'inventory_editors.dart';

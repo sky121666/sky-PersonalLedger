@@ -8,6 +8,7 @@ import UIKit
     let registry = engineBridge.pluginRegistry
     GeneratedPluginRegistrant.register(with: registry)
     LedgerDeviceProtection.install(registrar: registry.registrar(forPlugin: "LedgerDeviceProtection"))
+    LedgerBarcodeScanner.install(registrar: registry.registrar(forPlugin: "LedgerBarcodeScanner"))
     if let registrar = registry.registrar(forPlugin: "LedgerShortcuts") {
       LedgerShortcutBridge.shared.install(on: registrar.messenger())
     }

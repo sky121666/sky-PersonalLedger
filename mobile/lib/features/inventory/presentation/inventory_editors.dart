@@ -372,6 +372,8 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
   StockStatus _status = StockStatus.have;
   InventoryAppearance? _appearance;
   String? _error;
+  String? _barcodeMessage;
+  bool _barcodeMessageIsError = false;
   bool _submitting = false;
 
   bool get _creating => widget.item == null;
@@ -449,6 +451,17 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
           barcode: _barcode.text,
           name: _name.text,
         );
+  }
+
+  void _applyDetectedBarcode(String barcode) {
+    if (!mounted || _submitting) return;
+    setState(() {
+      _barcode.text = barcode;
+      _matchedId = null;
+      _error = null;
+      _barcodeMessage = '已本地识别条码 $barcode';
+      _barcodeMessageIsError = false;
+    });
   }
 
   void _applyCandidate(InventoryRecognizeCandidate candidate) {
@@ -563,7 +576,10 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (_creating) ...[
-              _RecognitionCard(onRecognized: _applyCandidate),
+              _RecognitionCard(
+                onRecognized: _applyCandidate,
+                onBarcodeDetected: _applyDetectedBarcode,
+              ),
               for (final warning in _warnings) Text(warning),
               const SizedBox(height: 12),
             ],
@@ -599,14 +615,42 @@ class _ItemEditorSheetState extends State<_ItemEditorSheet> {
             TextFormField(
               key: const ValueKey('inventory-item-barcode'),
               controller: _barcode,
-              onChanged: (_) => setState(() => _matchedId = null),
-              decoration: const InputDecoration(
+              onChanged: (_) => setState(() {
+                _matchedId = null;
+                _barcodeMessage = null;
+                _barcodeMessageIsError = false;
+              }),
+              decoration: InputDecoration(
                 labelText: '条码（选填）',
-                border: OutlineInputBorder(),
+                border: const OutlineInputBorder(),
+                suffixIcon: _BarcodeScanButton(
+                  enabled: !_submitting,
+                  onBarcodeDetected: _applyDetectedBarcode,
+                  onStatus: (message, {required bool isError}) {
+                    if (!mounted) return;
+                    setState(() {
+                      _barcodeMessage = message;
+                      _barcodeMessageIsError = isError;
+                    });
+                  },
+                ),
               ),
               validator: (value) =>
                   validateOptionalInventoryText(value, maxLength: 64),
             ),
+            if (_barcodeMessage != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _barcodeMessage!,
+                key: const ValueKey('inventory-barcode-message'),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _barcodeMessageIsError
+                      ? scheme.error
+                      : scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               key: const ValueKey('inventory-item-category'),
