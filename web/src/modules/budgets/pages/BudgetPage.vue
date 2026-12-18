@@ -223,7 +223,10 @@ function chipToneClass(chip: string | null) {
         <div v-else-if="memberBudgets.length === 0" class="budget-member-add">
           <h2 class="budget-section-title">家庭成员预算</h2>
           <button v-if="enabledFamilyMembers.length" type="button" :class="uiFinanceSubtleButton" @click="openEditor('member', null, $event)"><Plus :size="14" aria-hidden="true" /> 添加成员预算</button>
-          <RouterLink v-else to="/family" :class="uiFinanceSubtleButton"><Users :size="14" aria-hidden="true" /> {{ familyMembers.length ? '管理家庭成员' : '创建家庭成员' }}</RouterLink>
+          <template v-else>
+            <span v-if="familyMembers.length" :class="uiFinanceMuted">暂无启用成员</span>
+            <RouterLink to="/family" :class="uiFinanceSubtleButton"><Users :size="14" aria-hidden="true" /> {{ familyMembers.length ? '管理家庭成员' : '创建家庭成员' }}</RouterLink>
+          </template>
         </div>
         <div v-else class="budget-member-list">
           <div v-for="row in memberRows" :key="row.budget.id" class="finance-card budget-row group">

@@ -24,13 +24,13 @@ class _Storage extends Fake implements FlutterSecureStorage {
 }
 
 void main() {
-  Future<ProviderContainer> show(
+  Future<ProviderContainer> showResult(
     WidgetTester tester,
-    SecureStorageUpgradeStatus status,
+    SecureStorageUpgradeCheckResult result,
   ) async {
     final scope = ProviderContainer.test(
       overrides: [
-        initialSecureStorageUpgradeStatusProvider.overrideWithValue(status),
+        initialSecureStorageUpgradeResultProvider.overrideWithValue(result),
       ],
     );
     await tester.pumpWidget(
@@ -51,7 +51,10 @@ void main() {
     const SecureStorageUpgradeStatus(state: SecureStorageUpgradeState.unknown),
   ]) {
     testWidgets('无需提示 ${status.state} ${status.reason}', (tester) async {
-      await show(tester, status);
+      await showResult(
+        tester,
+        SecureStorageUpgradeCheckResult.completed(status),
+      );
       expect(find.byType(MaterialBanner), findsNothing);
       expect(find.text('账本'), findsOneWidget);
     });
@@ -73,17 +76,47 @@ void main() {
     ),
   ]) {
     testWidgets('升级提示可关闭 ${status.state} ${status.reason}', (tester) async {
-      final scope = await show(tester, status);
+      final scope = await showResult(
+        tester,
+        SecureStorageUpgradeCheckResult.completed(status),
+      );
       final notice = scope.read(secureStorageUpgradeNoticeProvider)!;
       expect(notice.state, status.state);
       expect(notice.reason, status.reason);
       expect(notice.entryCount, status.entryCount);
       expect(notice.willDiscardOnNextAccess, status.willDiscardOnNextAccess);
+      expect(notice.checkFailure, isNull);
       expect(
         find.textContaining(status.willDiscardOnNextAccess ? '无法读取' : '已重置'),
         findsOneWidget,
       );
       for (final text in ['服务器', '登录', '应用锁', '离线账目']) {
+        expect(find.textContaining(text), findsOneWidget);
+      }
+      final child = tester.element(find.text('账本'));
+      await tester.tap(find.text('知道了'));
+      await tester.pumpAndSettle();
+      expect(scope.read(secureStorageUpgradeNoticeProvider), isNull);
+      expect(find.byType(MaterialBanner), findsNothing);
+      expect(tester.element(find.text('账本')), same(child));
+    });
+  }
+
+  for (final failure in SecureStorageUpgradeCheckFailure.values) {
+    testWidgets('预检失败横幅提示并可关闭 $failure', (tester) async {
+      final scope = await showResult(
+        tester,
+        SecureStorageUpgradeCheckResult.failed(failure),
+      );
+      final notice = scope.read(secureStorageUpgradeNoticeProvider)!;
+      expect(notice.checkFailure, failure);
+      expect(
+        find.textContaining(
+          failure == SecureStorageUpgradeCheckFailure.timeout ? '超时' : '异常',
+        ),
+        findsOneWidget,
+      );
+      for (final text in ['登录会话', '应用锁', '离线账目']) {
         expect(find.textContaining(text), findsOneWidget);
       }
       final child = tester.element(find.text('账本'));
@@ -101,34 +134,45 @@ void main() {
       reason: SecureStorageUpgradeReason.removedCipher,
       entryCount: 3,
     );
-    expect(
-      await checkInitialSecureStorageUpgradeStatus(
-        storage: _Storage(() async => status),
-      ),
-      same(status),
+    final result = await checkInitialSecureStorageUpgradeStatus(
+      storage: _Storage(() async => status),
     );
+    expect(result.checkFailure, isNull);
+    expect(result.status, same(status));
+    expect(result.shouldShowNotice, isTrue);
+  });
+
+  test('缺少原生插件时静默降级为 unsupported', () async {
+    final result = await checkInitialSecureStorageUpgradeStatus(
+      storage: _Storage(() async => throw MissingPluginException()),
+    );
+    expect(result.checkFailure, isNull);
+    expect(result.status, same(SecureStorageUpgradeStatus.unsupported));
+    expect(result.shouldShowNotice, isFalse);
   });
 
   for (final error in [
     PlatformException(code: 'unavailable'),
-    MissingPluginException(),
     StateError('failure'),
   ]) {
-    test('升级检查异常时继续启动 ${error.runtimeType}', () async {
-      expect(
-        await checkInitialSecureStorageUpgradeStatus(
-          storage: _Storage(() async => throw error),
-        ),
-        same(SecureStorageUpgradeStatus.unsupported),
+    test('升级检查异常时返回失败结果并继续启动 ${error.runtimeType}', () async {
+      final result = await checkInitialSecureStorageUpgradeStatus(
+        storage: _Storage(() async => throw error),
       );
+      expect(result.checkFailure, SecureStorageUpgradeCheckFailure.error);
+      expect(result.status, same(SecureStorageUpgradeStatus.unsupported));
+      expect(result.shouldShowNotice, isTrue);
     });
   }
 
-  testWidgets('平台无响应时继续启动', (tester) async {
-    final result = checkInitialSecureStorageUpgradeStatus(
+  testWidgets('平台无响应时返回超时结果并继续启动', (tester) async {
+    final future = checkInitialSecureStorageUpgradeStatus(
       storage: _Storage(() => Completer<SecureStorageUpgradeStatus>().future),
     );
     await tester.pump(const Duration(seconds: 4));
-    expect(await result, same(SecureStorageUpgradeStatus.unsupported));
+    final result = await future;
+    expect(result.checkFailure, SecureStorageUpgradeCheckFailure.timeout);
+    expect(result.status, same(SecureStorageUpgradeStatus.unsupported));
+    expect(result.shouldShowNotice, isTrue);
   });
 }

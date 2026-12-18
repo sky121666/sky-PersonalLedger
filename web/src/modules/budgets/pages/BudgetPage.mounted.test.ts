@@ -215,6 +215,15 @@ it('folds the empty member state into a compact add entry', async () => {
 
   const noMembers = await budgetPage({ total_budget: null, category_budgets: [], member_budgets: [] })
   expect(noMembers.get('.budget-member-add').text()).toContain('创建家庭成员')
+  expect(noMembers.get('.budget-member-add').text()).not.toContain('暂无启用成员')
+
+  const disabledMembers = await budgetPage(
+    { total_budget: null, category_budgets: [], member_budgets: [] },
+    '2026-10',
+    [{ id: 'parent', name: '家人', relationship: '', avatar: '', color: '#007aff', sort_order: 0, is_default: false, is_enabled: false }],
+  )
+  expect(disabledMembers.get('.budget-member-add').text()).toContain('暂无启用成员')
+  expect(disabledMembers.get('.budget-member-add').text()).toContain('管理家庭成员')
 })
 
 it('uses a pause icon with a named stop action and no delete affordance', async () => {

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { QueryIdentity } from '@/platform/query'
 import { ledgerStamp } from '@/platform/storage/ledgerDatabase'
 import { createIdempotencyKey } from '@/utils/formSubmission'
+import { encodeTransactionTags, parseTransactionTags } from '@/utils/tagValues'
 import type { CreateTransactionParams, TransactionDetail } from './api'
 import { transactionDraftDatabase, type DraftDatabase } from './draftDatabase'
 import { isTransactionWriteRejection } from './transactionWriteJournal'
@@ -37,12 +38,19 @@ const entrySchema = z.strictObject({
 export type OfflineEntry = z.infer<typeof entrySchema>
 
 // An HTTP success alone does not establish which write the server acknowledged.
+function normalizeTags(value?: string) {
+  return encodeTransactionTags(parseTransactionTags(value))
+}
+
 function matchesReceipt(saved: TransactionDetail, entry: OfflineEntry) {
   const p = entry.payload
   return !!saved?.id?.trim() && !!saved.edit_version?.trim() &&
     (saved.user_id == null || saved.user_id === entry.userId) &&
     saved.account_id === p.account_id && saved.type === p.type && saved.amount === p.amount &&
     (saved.category_id ?? '') === (p.category_id ?? '') && (saved.to_account_id ?? '') === (p.to_account_id ?? '') &&
+    (saved.member_id ?? '') === (p.member_id ?? '') &&
+    (saved.paid_by_member_id ?? '') === (p.paid_by_member_id ?? '') &&
+    normalizeTags(saved.tags) === normalizeTags(p.tags) &&
     (saved.remark ?? '') === (p.remark ?? '') &&
     Math.floor(Date.parse(saved.transaction_date) / 1000) === Math.floor(Date.parse(p.transaction_date) / 1000)
 }

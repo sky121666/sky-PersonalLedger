@@ -157,3 +157,19 @@ test.each([
   expect(published.required).toContain('deleted_at')
   if (baseName === 'backupTransaction') expect(published.required).toContain('import_fingerprint')
 })
+
+test.each([
+  'InventoryBatchInput',
+  'CreateInventoryBatchRequest',
+  'UpdateInventoryBatchRequest',
+])('%s constrains inventory quantity to at most two decimals within backend limits', (schemaName) => {
+  const quantity = contract.components.schemas[schemaName]?.properties?.quantity as Schema & {
+    exclusiveMinimum?: number
+    maximum?: number
+    multipleOf?: number
+  }
+  expect(quantity).toBeDefined()
+  expect(quantity.exclusiveMinimum).toBe(0)
+  expect(quantity.maximum).toBe(1000000)
+  expect(quantity.multipleOf).toBe(0.01)
+})

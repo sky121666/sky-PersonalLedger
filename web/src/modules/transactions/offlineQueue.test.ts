@@ -123,3 +123,50 @@ it('keeps the original key for manual review when the server returns another tra
   await queue.send(pending, () => true, create)
   expect(create).toHaveBeenCalledTimes(1)
 })
+
+it('treats receipt mismatches on member_id, paid_by_member_id, or tags as unknown and accepts equivalent tags', async () => {
+  const basePayload = {
+    ...payload,
+    member_id: 'm1',
+    paid_by_member_id: 'm2',
+    tags: '["餐饮","报销"]',
+  }
+  const cases = [
+    { name: 'member_id', response: { ...basePayload, member_id: 'other' } },
+    { name: 'paid_by_member_id', response: { ...basePayload, paid_by_member_id: '' } },
+    { name: 'tags', response: { ...basePayload, tags: '["餐饮"]' } },
+  ]
+  for (const item of cases) {
+    const { repo, queue } = setup()
+    const saved = await repo.save(null, null, draft)
+    await repo.enqueue(owner, saved.revision, basePayload, '')
+    const entry = (await queue.list())[0]!
+    const create = vi.fn().mockResolvedValue({ ...item.response, id: `tx-${item.name}`, edit_version: 'v1' })
+    await queue.send(entry, () => true, create)
+    const pending = (await queue.list())[0]!
+    expect(pending).toMatchObject({ state: 'unknown', key: entry.key, payload: entry.payload })
+  }
+
+  const { repo, queue } = setup()
+  const saved = await repo.save(null, null, draft)
+  await repo.enqueue(owner, saved.revision, { ...basePayload, tags: undefined }, '')
+  const emptyTagsEntry = (await queue.list())[0]!
+  await queue.send(emptyTagsEntry, () => true, vi.fn().mockResolvedValue({
+    ...emptyTagsEntry.payload,
+    tags: '[]',
+    id: 'tx-empty-tags',
+    edit_version: 'v1',
+  }))
+  expect(await queue.list()).toEqual([])
+
+  const reordered = await repo.save(null, null, draft)
+  await repo.enqueue(owner, reordered.revision, { ...basePayload, tags: '报销, 餐饮' }, '')
+  const reorderedEntry = (await queue.list())[0]!
+  await queue.send(reorderedEntry, () => true, vi.fn().mockResolvedValue({
+    ...reorderedEntry.payload,
+    tags: '["餐饮","报销"]',
+    id: 'tx-reordered-tags',
+    edit_version: 'v1',
+  }))
+  expect(await queue.list()).toEqual([])
+})

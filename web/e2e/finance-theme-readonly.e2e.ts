@@ -247,7 +247,7 @@ for (const width of [390, 1440]) {
       await route.fulfill({ status: 422, json: { code: 422, message: '演示校验失败，未保存' } })
     })
     await page.goto('/#/budgets')
-    const trigger = page.getByRole('button', { name: '添加分类预算', exact: true })
+    const trigger = page.locator('.finance-head-actions').getByRole('button', { name: '添加分类预算', exact: true })
     await trigger.click()
     const dialog = page.getByRole('dialog', { name: '添加分类预算', exact: true })
     const amount = dialog.getByRole('textbox', { name: '预算金额', exact: true })

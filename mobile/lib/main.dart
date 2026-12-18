@@ -9,14 +9,14 @@ import 'core/storage/secure_storage_upgrade.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   _configureSystemUi();
-  final secureStorageUpgradeStatus =
+  final secureStorageUpgradeResult =
       await checkInitialSecureStorageUpgradeStatus();
   runApp(
     ProviderScope(
       retry: manualRetryOnly,
       overrides: [
-        initialSecureStorageUpgradeStatusProvider.overrideWithValue(
-          secureStorageUpgradeStatus,
+        initialSecureStorageUpgradeResultProvider.overrideWithValue(
+          secureStorageUpgradeResult,
         ),
       ],
       child: const PersonalLedgerApp(),

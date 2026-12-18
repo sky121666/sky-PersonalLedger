@@ -9298,7 +9298,8 @@
               "null"
             ],
             "exclusiveMinimum": 0,
-            "maximum": 1000000
+            "maximum": 1000000,
+            "multipleOf": 0.01
           },
           "unit": {
             "type": "string",
@@ -9423,7 +9424,8 @@
               "null"
             ],
             "exclusiveMinimum": 0,
-            "maximum": 1000000
+            "maximum": 1000000,
+            "multipleOf": 0.01
           },
           "unit": {
             "type": "string",
@@ -9463,7 +9465,8 @@
               "null"
             ],
             "exclusiveMinimum": 0,
-            "maximum": 1000000
+            "maximum": 1000000,
+            "multipleOf": 0.01
           },
           "unit": {
             "type": "string",

@@ -51,7 +51,9 @@ for (const width of [320, 390, 1440]) {
     await page.goto('/#/reminders')
     const overview = page.getByRole('region', { name: '分期余额概览' })
     await expect(overview).toContainText('19,420.00')
-    for (const amount of await overview.locator('.debt-figure').all()) {
+    const amounts = overview.locator('.debt-balance-total, .debt-balance-raw .font-nums')
+    expect(await amounts.count()).toBeGreaterThan(0)
+    for (const amount of await amounts.all()) {
       const layout = await amount.evaluate(el => {
         const range = document.createRange(); range.selectNodeContents(el)
         const rects = Array.from(range.getClientRects())
@@ -240,7 +242,7 @@ test('long signed amount reflows at narrow width and 200 percent page zoom', asy
   await fixture(page, 'top', -1234567.89)
   await page.setViewportSize({ width: 320, height: 900 })
   await page.goto('/#/reminders')
-  const amount = page.getByRole('region', { name: '分期余额概览' }).locator('.debt-figure').first()
+  const amount = page.getByRole('region', { name: '分期余额概览' }).locator('.debt-balance-total, .debt-balance-raw .font-nums').first()
   await expect(amount).toContainText('-1,234,567.89')
   expect(await amount.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true)
   await page.setViewportSize({ width: 1440, height: 1000 })
@@ -249,7 +251,7 @@ test('long signed amount reflows at narrow width and 200 percent page zoom', asy
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: info.outputPath('zoom-200.png') })
   await zoom.evaluate(el => el.parentNode?.removeChild(el))
-  await page.locator('.debt-caption, .debt-figure, .finance-title-line h1, .finance-subtitle').evaluateAll(elements => {
+  await page.locator('.debt-caption, .debt-balance-total, .debt-balance-raw .font-nums, .finance-title-line h1, .finance-subtitle').evaluateAll(elements => {
     const sizes = elements.map(el => parseFloat(getComputedStyle(el).fontSize) * 2)
     elements.forEach((el, index) => (el as HTMLElement).style.fontSize = `${sizes[index]}px`)
   })
@@ -263,7 +265,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await fixture(page)
     await page.emulateMedia({ colorScheme: scheme })
     await page.goto('/#/reminders')
-    const label = page.getByRole('region', { name: '分期余额概览' }).locator('.debt-caption').first()
+    const label = page.locator('.debt-workspace .debt-caption').first()
     await expect(label).toBeVisible()
     const sample = await label.evaluate(el => {
       const rgb = (value: string) => value.match(/[\d.]+/g)!.map(Number)
