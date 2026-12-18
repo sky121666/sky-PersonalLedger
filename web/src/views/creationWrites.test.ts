@@ -190,6 +190,52 @@ for (const kind of ['Template', 'Lending'] as const) {
         expect(view.payload(send.mock.calls[1]!).idempotency_key).not.toBe(view.payload(send.mock.calls[0]!).idempotency_key)
         expect(view.isOpen()).toBe(false)
       })
+      it('retains a definitively rejected first attempt if rejection lands mid-restore after unmount', async () => {
+        const session = storage(), response = deferred(), reopenProfile = deferred<{ id: number }>()
+        const storageKey = `personal-ledger:${kind.toLowerCase()}-creation-write:v1:7`
+        const send = vi.fn().mockImplementationOnce(() => response.promise).mockResolvedValue({})
+        let view = setup(send, session)
+        await view.open(); view.edit()
+        const first = view.submit(); await flushWork()
+        const original = JSON.parse(session.getItem(storageKey)!)
+        view.unmount()
+        let pauseNextRestore = false
+        const profile = vi.fn(() => {
+          if (pauseNextRestore) {
+            pauseNextRestore = false
+            return reopenProfile.promise
+          }
+          return Promise.resolve({ id: 7 })
+        })
+        view = setup(send, session, profile)
+        await view.entry.writeState.restore()
+        await flushWork()
+        expect(view.entry.writeState.pending.value?.key).toBe(original.key)
+        pauseNextRestore = true
+        const reopening = view.open()
+        await flushWork()
+        response.reject(Object.assign(Error('definitively rejected'), { status: 400 }))
+        await first
+        reopenProfile.resolve({ id: 7 })
+        await reopening
+        expect(session.getItem(storageKey)).toBeNull()
+        expect(view.entry.writeState.pending.value).toBeNull()
+        expect(view.entry.writeState.locked.value).toBe(false)
+        expect(view.entry.writeState.error.value).toContain('definitively rejected')
+        if (kind === 'Template') {
+          expect(view.entry.applyForm.value.transaction_date).toBe('2026-10-31T08:30')
+          view.entry.applyForm.value.amount = '200'
+        } else {
+          expect(view.entry.form.value.contact_name).toBe('测试借款人')
+          expect(view.entry.form.value.lend_date).toBe('2026-10-31T08:30')
+          view.entry.form.value.principal = 200
+        }
+        await view.submit()
+        expect(send).toHaveBeenCalledTimes(2)
+        expect(view.payload(send.mock.calls[1]!)[kind === 'Template' ? 'amount' : 'principal']).toBe(200)
+        expect(view.payload(send.mock.calls[1]!).idempotency_key).not.toBe(original.key)
+        expect(view.isOpen()).toBe(false)
+      })
     }
 
     it('keeps an unknown intent when storage disappears without an explicit rejection', async () => {

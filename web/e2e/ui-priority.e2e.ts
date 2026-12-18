@@ -36,8 +36,8 @@ for (const width of [320, 390, 1440]) {
   test.describe(`${width}px priority UI`, () => {
     test.use({ viewport: { width, height: 844 } })
     test.beforeEach(async ({ page }) => {
-      await login(page)
       await mockOptions(page)
+      await login(page)
       await page.emulateMedia({ reducedMotion: 'reduce' })
     })
 

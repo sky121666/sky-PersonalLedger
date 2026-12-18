@@ -236,7 +236,10 @@ for (const width of [320, 390]) for (const outcome of ['failure', 'success']) {
     await expect(retry).toBeEnabled()
     const heading = page.getByRole('heading', { name: '快捷模板', exact: true })
     await heading.click()
-    await page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab')
+    const tabKey = process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab'
+    await page.keyboard.press(tabKey)
+    await expect(page.getByRole('button', { name: /^周期账单/ })).toBeFocused()
+    await page.keyboard.press(tabKey)
     await expect(retry).toBeFocused()
     await page.keyboard.press('Enter')
     await expect(page.getByRole('button', { name: '重新加载中…', exact: true })).toBeDisabled()
@@ -273,7 +276,10 @@ for (const theme of THEME_IDS) for (const scheme of ['light', 'dark']) {
     expect(await contrast(retry)).toBeGreaterThanOrEqual(4.5)
     expect(await contrast(page.getByRole('status').filter({ hasText: '模板加载失败' }))).toBeGreaterThanOrEqual(4.5)
     await page.getByRole('heading', { name: '快捷模板', exact: true }).click()
-    await page.keyboard.press(process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab')
+    const tabKey = process.platform === 'darwin' && page.context().browser()?.browserType().name() === 'webkit' ? 'Alt+Tab' : 'Tab'
+    await page.keyboard.press(tabKey)
+    await expect(page.getByRole('button', { name: /^周期账单/ })).toBeFocused()
+    await page.keyboard.press(tabKey)
     await expect(retry).toBeFocused()
     await page.keyboard.press('Enter')
     const busy = page.getByRole('button', { name: '重新加载中…', exact: true })

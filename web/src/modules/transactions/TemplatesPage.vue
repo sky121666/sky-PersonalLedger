@@ -120,14 +120,18 @@ watch(() => identity.value.sessionGeneration, () => {
   applyingTemplate.value = null
   deletingTemplate.value = null
 }, { flush: 'sync' })
+function pendingTemplateForm(pending: Extract<NonNullable<typeof pendingApply.value>, { kind: 'template' }>) {
+  return {
+    amount: String(pending.payload.amount),
+    transaction_date: dayjs(pending.payload.transaction_date).format('YYYY-MM-DDTHH:mm'),
+  }
+}
+
 watch(applyingTemplate, (template) => { if (!template) applyWrite.close() }, { flush: 'sync' })
 watch(pendingApply, (pending) => {
   if (!applyingTemplate.value || pending?.kind !== 'template') return
   applyingTemplate.value = { id: pending.templateID, name: pending.templateName, amount: pending.payload.amount || 0 }
-  applyForm.value = {
-    amount: String(pending.payload.amount),
-    transaction_date: dayjs(pending.payload.transaction_date).format('YYYY-MM-DDTHH:mm'),
-  }
+  applyForm.value = pendingTemplateForm(pending)
 }, { flush: 'sync' })
 
 async function loadData() {
@@ -210,14 +214,18 @@ async function createTemplate() {
 async function openApply(template: Pick<QuickTemplate, 'id' | 'name' | 'amount'>, event?: Event) {
   captureDialogTrigger(event)
   applyErrors.value = {}
-  applyingTemplate.value = template
-  applyForm.value = {
+  const existingPending = pendingApply.value?.kind === 'template' ? pendingApply.value : null
+  applyingTemplate.value = existingPending
+    ? { id: existingPending.templateID, name: existingPending.templateName, amount: existingPending.payload.amount || 0 }
+    : template
+  const expectedId = applyingTemplate.value.id
+  applyForm.value = existingPending ? pendingTemplateForm(existingPending) : {
     amount: template.amount > 0 ? String(template.amount) : '',
     transaction_date: dayjs().format('YYYY-MM-DDTHH:mm'),
   }
   await applyWrite.restore()
   await nextTick()
-  if (!applyLocked.value && applyingTemplate.value?.id === template.id) applyAmount.value?.focus()
+  if (!applyLocked.value && applyingTemplate.value?.id === expectedId) applyAmount.value?.focus()
 }
 
 async function applyTemplate() {

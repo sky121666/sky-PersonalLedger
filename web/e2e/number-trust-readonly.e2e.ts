@@ -37,8 +37,9 @@ for (const size of ['small', 'medium', 'large'] as const) {
       failed = true
       await page.getByRole('button', { name: '刷新首页数据', exact: true }).click()
       await expect(widget.locator('.widget-error')).toBeVisible()
+      await expect(widget.locator('.widget-error')).toContainText('上次已用 3%')
       await expect(widget).toContainText('试算 · 按当前设置')
-      await expect(widget.locator('.widget-badge')).toHaveText('3%')
+      await expect(widget.locator('.widget-badge')).toHaveText('还剩 12 天')
       expect(await widget.evaluate(element => {
         const body = element.querySelector('.home-widget-body')!
         return body.scrollHeight <= body.clientHeight + 1 && element.scrollWidth <= element.clientWidth + 1

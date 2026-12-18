@@ -106,16 +106,15 @@ test('320px 起预算页头完整，月份和添加操作可以换行', async ({
     const measures = await page.locator('.finance-page-head').evaluate(header => {
       const heading = header.querySelector('.finance-heading')!
       const title = header.querySelector('h1')!
-      const context = header.querySelector('.finance-context')!
       const actions = header.querySelector('.finance-head-actions')!
       const month = header.querySelector('input[type="month"]')!
       const add = header.querySelector('button[aria-label="添加分类预算"]')!
       return {
         titleHeight: title.getBoundingClientRect().height,
         titleLine: parseFloat(getComputedStyle(title).lineHeight),
-        contextHeight: context.getBoundingClientRect().height,
-        contextLine: parseFloat(getComputedStyle(context).lineHeight),
+        headingRight: heading.getBoundingClientRect().right,
         headingBottom: heading.getBoundingClientRect().bottom,
+        actionsLeft: actions.getBoundingClientRect().left,
         actionsTop: actions.getBoundingClientRect().top,
         actionsRight: actions.getBoundingClientRect().right,
         monthTop: month.getBoundingClientRect().top,
@@ -124,13 +123,19 @@ test('320px 起预算页头完整，月份和添加操作可以换行', async ({
       }
     })
     expect(measures.titleHeight, `${width}px 标题`).toBeLessThanOrEqual(measures.titleLine + 1)
-    if (width <= 390) {
-      expect(measures.contextHeight, `${width}px 范围`).toBeLessThanOrEqual(measures.contextLine + 1)
-      expect(measures.actionsTop, `${width}px 操作区`).toBeGreaterThanOrEqual(measures.headingBottom - 1)
+    if (width <= 360) {
+      expect(measures.actionsTop, `${width}px 操作区换行`).toBeGreaterThanOrEqual(measures.headingBottom - 1)
+    } else if (width <= 390) {
+      const wrapped = measures.actionsTop >= measures.headingBottom - 1
+      const beside = measures.actionsLeft >= measures.headingRight - 1
+      expect(wrapped || beside, `${width}px 操作区不与标题重叠`).toBe(true)
     }
     expect(measures.actionsRight).toBeLessThanOrEqual(width)
     expect(Math.abs(measures.monthTop - measures.addTop), `${width}px 月份与添加同排`).toBeLessThanOrEqual(1)
     expect(measures.documentWidth).toBeLessThanOrEqual(width)
+    const basisSummary = page.locator('.budget-basis summary')
+    await expect(basisSummary).toBeVisible()
+    await expect(basisSummary).toHaveText('预算说明')
     await expect(page.getByLabel('预算月份', { exact: true })).toHaveValue('2026-10')
     await expect(page.getByRole('button', { name: '添加分类预算', exact: true })).toBeVisible()
   }

@@ -21,6 +21,23 @@ export function onCreationRejection(listener: (rejection: CreationRejection) => 
   return () => { rejectionListeners.delete(listener) }
 }
 
+/** Captures an initial rejection arriving while an async restore overlaps in-flight submission. */
+export function captureCreationRejection(kind: CreationCommand['kind'], expected?: PendingCreationWrite | null) {
+  let caught: CreationRejection | null = null
+  const stop = onCreationRejection(rejection => {
+    if (rejection.kind !== kind) return
+    if (expected && (rejection.key !== expected.key || rejection.attempt !== expected.attempt)) return
+    caught = rejection
+  })
+  return {
+    take(userId: number) {
+      stop()
+      return caught && caught.userId === userId ? caught : null
+    },
+    stop,
+  }
+}
+
 export function createCreationJournal(userId: number, kind: CreationCommand['kind'], storage: StorageAccess = sessionStorage) {
   if (!Number.isSafeInteger(userId) || userId <= 0) throw Error('尚未确认当前用户，不能发送操作')
   // Same-origin session storage, separately scoped by authenticated owner and operation.

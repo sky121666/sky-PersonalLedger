@@ -138,7 +138,7 @@ test('暂停提醒提交期间阻止重复操作，失败持续可见且可重�
   })
   await page.goto('/#/reminders?view=reminders')
   const toggle = page.getByRole('button', { name: '暂停提醒 主题验收提醒', exact: true })
-  try { await toggle.click(); await expect(toggle).toBeDisabled(); expect(writes).toBe(1) } finally { release() }
+  try { await toggle.click(); await expect(toggle).toBeDisabled(); await expect.poll(() => writes).toBe(1) } finally { release() }
   await expect(page.getByRole('region', { name: '还款提醒内容', exact: true }).getByRole('alert')).toContainText('暂时无法暂停')
   await expect(toggle).toBeEnabled()
   expect(errors).toEqual([])

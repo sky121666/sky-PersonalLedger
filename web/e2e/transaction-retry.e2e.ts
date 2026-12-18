@@ -106,7 +106,7 @@ for (const width of [1440, 390]) {
     await expect(dialog.getByRole('button', { name: '关闭交易表单' })).toBeDisabled()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByRole('button', { name: '保存中...', exact: true })).toBeDisabled()
+    await expect(dialog.getByRole('button', { name: '保存中…', exact: true })).toBeDisabled()
     release()
     await expect(dialog).toHaveCount(0)
     await expect.poll(() => page.evaluate(() => Object.keys(sessionStorage)

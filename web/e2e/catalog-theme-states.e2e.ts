@@ -97,7 +97,8 @@ async function setup(page: Page, path: string, read: (route: Route) => Promise<v
   const errors = await financeFixture(page, 'top', { contextRoutes: true })
   const writes: string[] = []
   await page.context().route(url => url.origin === origin &&
-    (url.pathname === `/api/v1/${path}` || url.pathname.startsWith(`/api/v1/${path}/`)), async route => {
+    (url.pathname === `/api/v1/${path}` || url.pathname.startsWith(`/api/v1/${path}/`)) &&
+    !(path === 'categories' && url.pathname === '/api/v1/categories' && !url.searchParams.has('type')), async route => {
     if (route.request().method() !== 'GET') {
       writes.push(`${route.request().method()} ${route.request().url()}`)
       return route.abort('blockedbyclient')
@@ -177,10 +178,16 @@ async function toneSnapshot(tile: Locator) {
     }
     const style = getComputedStyle(element)
     const root = getComputedStyle(document.documentElement)
+    const probe = document.createElement('span')
+    probe.style.color = 'color-mix(in srgb, #34c759 68%, var(--ledger-text))'
+    element.appendChild(probe)
+    const classicDisplay = rgba(getComputedStyle(probe).color)
+    probe.remove()
     return {
       raw: (element as HTMLElement).style.getPropertyValue('--classification-raw').trim(),
       slot: (element as HTMLElement).style.getPropertyValue('--classification-series').trim(),
       series: rgba(style.getPropertyValue('--classification-series').trim()),
+      classicDisplay,
       foreground: rgba(style.color), background: rgba(style.backgroundColor),
       surface: rgba(root.getPropertyValue('--ledger-surface').trim()),
       text: rgba(root.getPropertyValue('--ledger-text').trim()),
@@ -210,7 +217,7 @@ for (const screen of screens) {
       const tone = await toneSnapshot(tile)
       expect(tone.raw).toBe('#34c759')
       expect(tone.slot).toBe(expectedSlot)
-      const basis = theme === 'classic' ? [52, 199, 89, 255] : tone.series
+      const basis = theme === 'classic' ? tone.classicDisplay : tone.series
       for (let channel = 0; channel < 3; channel++) {
         expect(Math.abs(tone.background[channel]! - (basis[channel]! * .09 + tone.surface[channel]! * .91))).toBeLessThanOrEqual(1)
       }

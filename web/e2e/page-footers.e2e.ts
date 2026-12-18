@@ -90,6 +90,7 @@ for (const width of [320, 390, 768, 1440]) {
         await expect(more).toBeDisabled()
         await expect(footer).toContainText('正在加载')
         await expect(footer.locator('.finance-list-spinner')).toHaveCSS('animation-name', 'none')
+        await expect.poll(() => typeof release).toBe('function')
         release!()
         await expect(footer.getByRole('alert')).toContainText('已加载的')
         await expect(footer).toContainText('已加载 1 条记录')
@@ -97,11 +98,17 @@ for (const width of [320, 390, 768, 1440]) {
         await page.screenshot({ path: test.info().outputPath(`${kind}-retry-${width}-${theme}.png`), animations: 'disabled' })
         failMore = false
         await footer.getByRole('button').click()
-        await expect(footer).toContainText('已加载 2 条记录')
-        await expect(footer.getByRole('button')).toHaveCount(0)
-        await expect(footer.getByRole('alert')).toHaveCount(0)
+        if (kind === 'transactions') {
+          await expect(page.getByText('页脚模拟交易1', { exact: true })).toBeVisible()
+          await expect(page.getByText('页脚模拟交易2', { exact: true })).toBeVisible()
+          await expect(footer).toHaveCount(0)
+        } else {
+          await expect(footer).toContainText('已加载 2 条记录')
+          await expect(footer.getByRole('button')).toHaveCount(0)
+          await expect(footer.getByRole('alert')).toHaveCount(0)
+          await footerFits(page, '.finance-list-footer')
+        }
         expect(requestPages).toEqual([1, 2, 2])
-        await footerFits(page, '.finance-list-footer')
         empty = true
         await page.reload()
         await expect(page.getByText(kind === 'transactions' ? '暂无交易记录' : '暂无余额流水', { exact: true })).toBeVisible()

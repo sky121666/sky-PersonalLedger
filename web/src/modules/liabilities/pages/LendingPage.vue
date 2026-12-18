@@ -139,9 +139,17 @@ const displayList = computed(() => {
   return settledLendings.value
 })
 
+function pendingLendingForm(pending: Extract<NonNullable<typeof pendingCreation.value>, { kind: 'lending' }>): CreateLendingParams {
+  return {
+    ...pending.payload,
+    lend_date: dayjs(pending.payload.lend_date).format('YYYY-MM-DDTHH:mm'),
+    due_date: pending.payload.due_date ? dayjs(pending.payload.due_date).format('YYYY-MM-DDTHH:mm') : undefined,
+  }
+}
+
 // When account is selected, default to sync balance
 watch(() => form.value.account_id, (newVal) => {
-  if (newVal && !editingLending.value && !pendingCreation.value) {
+  if (newVal && !editingLending.value && !pendingCreation.value && !restoringCreation.value) {
     form.value.create_transaction = true
   }
 })
@@ -158,11 +166,7 @@ onMounted(() => {
 
 watch(pendingCreation, (pending) => {
   if (!showDialog.value || editingLending.value || pending?.kind !== 'lending') return
-  form.value = {
-    ...pending.payload,
-    lend_date: dayjs(pending.payload.lend_date).format('YYYY-MM-DDTHH:mm'),
-    due_date: pending.payload.due_date ? dayjs(pending.payload.due_date).format('YYYY-MM-DDTHH:mm') : undefined,
-  }
+  form.value = pendingLendingForm(pending)
 }, { flush: 'sync' })
 
 onBeforeUnmount(() => {
@@ -207,7 +211,8 @@ async function openCreate(type: 'lend_out' | 'borrow_in', event?: Event) {
   originalEvidence.value = ''
   editorValidation.reset()
   editorRequestError.value = ''
-  form.value = {
+  const existingPending = pendingCreation.value?.kind === 'lending' ? pendingCreation.value : null
+  form.value = existingPending ? pendingLendingForm(existingPending) : {
     type,
     contact_name: '',
     contact_phone: '',

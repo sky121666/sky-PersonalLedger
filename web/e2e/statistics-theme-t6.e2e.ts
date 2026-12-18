@@ -168,10 +168,17 @@ for (const width of [320, 390, 768, 1440]) test(`长金额和环图四主题明�
     await fullTextFits(page.locator('.statistics-ring strong, .statistics-category-name, .statistics-category-row strong'))
     const ring = page.locator('.statistics-ring')
     expect(await ring.getAttribute('style')).toContain('var(--ledger-series-')
-    const painted = await ring.evaluate(element => getComputedStyle(element).backgroundImage)
-    if (id === 'classic') expect(painted).toContain('rgb(52, 199, 89)')
-    else expect(painted).not.toContain('rgb(52, 199, 89)')
-    expect(await ring.evaluate(element => getComputedStyle(element).backgroundImage)).toContain('conic-gradient')
+    const painted = await ring.evaluate(element => {
+      const probe = document.createElement('span')
+      element.appendChild(probe)
+      probe.style.backgroundColor = 'color-mix(in srgb, #34C759 68%, var(--ledger-text))'
+      const classicGreen = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return { backgroundImage: getComputedStyle(element).backgroundImage, classicGreen }
+    })
+    if (id === 'classic') expect(painted.backgroundImage).toContain(painted.classicGreen)
+    else expect(painted.backgroundImage).not.toContain(painted.classicGreen)
+    expect(painted.backgroundImage).toContain('conic-gradient')
     expect(await contrast(ring.locator('strong'))).toBeGreaterThanOrEqual(4.5)
     await ring.screenshot({ path: info.outputPath(`ring-${width}-${id}-${mode}.png`) })
   }
@@ -400,7 +407,9 @@ for (const colors of [['#00FF00', '#FF0000'], ['#007aff', '#ff9500']]) {
         const probe = document.createElement('span')
         element.appendChild(probe)
         const resolve = (color: string) => { probe.style.backgroundColor = color; return getComputedStyle(probe).backgroundColor }
-        const expected = (document.documentElement.dataset.ledgerTheme === 'classic' ? colors : ['var(--ledger-series-1)', 'var(--ledger-series-1)']).map(resolve)
+        const expected = (document.documentElement.dataset.ledgerTheme === 'classic'
+          ? colors.map(color => `color-mix(in srgb, ${color} 68%, var(--ledger-text))`)
+          : ['var(--ledger-series-1)', 'var(--ledger-series-1)']).map(resolve)
         const separator = resolve('var(--fp-solid)')
         probe.remove()
         return { expected, separator, image: getComputedStyle(element).backgroundImage,
@@ -442,7 +451,7 @@ test('1280分类保留classic同原色压缩与新主题独立分界', async ({ 
     raw: (element as HTMLElement).style.getPropertyValue('--statistics-pie-raw'),
     adapted: (element as HTMLElement).style.getPropertyValue('--statistics-pie-adapted'),
   }))
-  expect(definitions.raw).toBe('conic-gradient(#007AFF 0% 50%, #34C759 50% 100%)')
+  expect(definitions.raw).toBe('conic-gradient(color-mix(in srgb, #007AFF 68%, var(--ledger-text)) 0% 50%, color-mix(in srgb, #34C759 68%, var(--ledger-text)) 50% 100%)')
   expect(definitions.raw.length).toBeLessThan(256)
   expect(definitions.adapted.match(/var\(--ledger-series-/g)).toHaveLength(1280)
   expect(definitions.adapted.match(/var\(--fp-solid\)/g)).toHaveLength(1280)

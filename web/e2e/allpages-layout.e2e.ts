@@ -279,9 +279,10 @@ test('account log pages keep the account-log entry current in the common navigat
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/#/account-logs')
   await expect(page.getByRole('heading', { name: '账户流水', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: '设置', exact: true })).not.toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: '更多导航', exact: true }).click()
-  await expect(page.getByRole('region', { name: '更多功能' }).getByRole('link', { name: '账户流水', exact: true })).toHaveAttribute('aria-current', 'page')
+  const more = page.getByRole('region', { name: '更多功能' })
+  await expect(more.getByRole('link', { name: '设置', exact: true })).not.toHaveAttribute('aria-current', 'page')
+  await expect(more.getByRole('link', { name: '账户流水', exact: true })).toHaveAttribute('aria-current', 'page')
 })
 
 test('account hover effects respect reduced motion and do not expand the scroll area', async ({ page }) => {

@@ -239,7 +239,7 @@ for (const scheme of ['light', 'dark'] as const) {
       let release!: () => void
       const pending = new Promise<void>(resolve => { release = resolve })
       let requests = 0
-      await page.route(url => url.pathname === `/api/v1/${screen.path}`, async route => {
+      await page.route(url => url.pathname === `/api/v1/${screen.path}` && (screen.path !== 'accounts' || url.searchParams.get('include_archived') === 'true'), async route => {
         expect(route.request().method()).toBe('GET')
         const attempt = ++requests
         if (attempt === 1) await pending
@@ -353,11 +353,11 @@ for (const scheme of ['light', 'dark'] as const) {
     await preview(page, scheme)
     await readableText(total)
     await readableText(page.getByRole('link', { name: '查看总预算已用明细', exact: true }))
-    await readableText(page.getByText('剩余 ¥-1,234,567,890.12', { exact: true }))
+    const exceeded = page.locator('.budget-total-usage')
+    await expect(exceeded).toHaveText('超支 ¥1,234,567,890.12')
+    await readableText(exceeded)
+    expect(await contrast(exceeded)).toBeGreaterThanOrEqual(4.5)
     await readableText(page.locator('.budget-row-title'))
-    const exceeded = page.getByRole('status').filter({ hasText: '已超出预算' })
-    await expect(exceeded).toBeVisible()
-    expect(await contrast(exceeded.locator('span'))).toBeGreaterThanOrEqual(4.5)
     const progress = page.getByRole('progressbar', { name: '月度总预算使用率', exact: true })
     await expect(progress).toHaveAttribute('aria-valuenow', '100')
     await expect(progress).toHaveAttribute('aria-valuetext', '已使用 110%')

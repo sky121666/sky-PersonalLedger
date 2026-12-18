@@ -2,7 +2,7 @@ import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { useQueryIdentity } from '@/platform/query'
 import { authApi } from '@/modules/identity'
 import {
-  createCreationJournal, creationConflict, onCreationRejection,
+  captureCreationRejection, createCreationJournal, creationConflict, onCreationRejection,
   type CreationCommand, type PendingCreationWrite,
 } from '@/utils/creationWriteJournal'
 import { requireTransactionOwner } from './queries'
@@ -47,6 +47,8 @@ export function useTemplateWrite() {
   onBeforeUnmount(() => { close(); stopRejection() })
 
   async function restore() {
+    const previousPending = pending.value
+    const rejectionWatcher = captureCreationRejection('template', previousPending)
     close()
     const current = generation
     const session = identity.value.sessionGeneration
@@ -58,6 +60,7 @@ export function useTemplateWrite() {
       const profile = await authApi.getProfile()
       if (generation !== current || session !== identity.value.sessionGeneration) return false
       if (requireTransactionOwner(identity.value).userId !== profile.id) throw Error('无法确认当前用户，请稍后重试。')
+      const missedRejection = rejectionWatcher.take(profile.id)
       const nextJournal = createCreationJournal(profile.id, 'template')
       const saved = nextJournal.read()
       owner = profile.id
@@ -65,11 +68,13 @@ export function useTemplateWrite() {
       pending.value = saved
       ready.value = true
       if (saved) error.value = pendingMessage
+      else if (missedRejection) error.value = message(missedRejection.cause, '操作未保存，请检查内容后重新提交。')
       return true
     } catch (cause) {
       if (generation === current) error.value = message(cause, '无法确认当前用户，已暂停操作，请重新打开后重试。')
       return false
     } finally {
+      rejectionWatcher.stop()
       if (generation === current) restoring.value = false
     }
   }

@@ -147,8 +147,8 @@ test('T0 locked Nuxt UI keeps public customization contracts', async ({}, info) 
   const packageRoot = 'node_modules/@nuxt/ui'
   const pkg = JSON.parse(await readFile(`${packageRoot}/package.json`, 'utf8'))
   const lock = await readFile('pnpm-lock.yaml', 'utf8')
-  expect(pkg.version).toBe('4.12.0')
-  expect(lock).toContain("'@nuxt/ui@4.12.0'")
+  expect(pkg.version).toBe('4.13.2')
+  expect(lock).toContain("'@nuxt/ui@4.13.2'")
   const contracts = [
     {
       component: 'Modal',

@@ -156,7 +156,7 @@ for (const kind of ['template', 'lending'] as const) {
       }
     })
     await dialog.getByRole('button', { name: kind === 'template' ? '确认记账' : '确认', exact: true }).click()
-    await expect(dialog.getByRole('status')).toContainText('尚未发送')
+    await expect(dialog.getByRole(kind === 'template' ? 'alert' : 'status')).toContainText('尚未发送')
     expect(app.requests).toHaveLength(0)
     expect(app.errors).toEqual([])
   })

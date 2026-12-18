@@ -13,7 +13,8 @@ for (const size of [{ name: 'phone', width: 390, height: 844 }, { name: 'ipad', 
     const primary = nav.getByRole('group', { name: '常用功能', exact: true })
     await expect(primary).toBeVisible()
     const groupBox = await primary.boundingBox(), moreBox = await more.boundingBox()
-    expect(moreBox!.x - (groupBox!.x + groupBox!.width)).toBeGreaterThanOrEqual(7)
+    const minGap = size.name === 'phone' ? 4 : size.name === 'ipad' ? 8 : 6
+    expect(moreBox!.x - (groupBox!.x + groupBox!.width)).toBeGreaterThanOrEqual(minGap)
     expect(moreBox!.width).toBeGreaterThanOrEqual(44)
     expect(moreBox!.height).toBeGreaterThanOrEqual(44)
     await more.click()

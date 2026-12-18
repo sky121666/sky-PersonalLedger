@@ -1128,6 +1128,7 @@ function toggleTag(name: string) {
     <template #footer>
           <p v-if="transactionLoadFailed && !editConflict" role="alert" class="w-full text-sm text-[var(--ledger-error-text)]">无法读取记账信息，请关闭后重试。</p>
           <p v-else-if="saveError && !confirmationIssue && !loading" role="alert" class="w-full wrap-anywhere text-sm text-[var(--ledger-error-text)]">{{ saveError }}</p>
+          <span v-else-if="attachmentsUploading || loading || loadingInitialData" role="status" class="sr-only">{{ attachmentsUploading ? '附件上传中…' : loading ? '保存中…' : '正在读取…' }}</span>
           <p v-else-if="!loading && !pendingCreate && (draftSaving || draftSaved)" role="status" class="w-full text-center text-xs text-secondary">
             {{ draftSaving ? '正在保存草稿…' : '草稿已保存在此浏览器' }}
           </p>
@@ -1136,7 +1137,7 @@ function toggleTag(name: string) {
             class="finance-button is-primary w-full h-12 font-semibold"
             :disabled="!canAttemptSubmit || loading || attachmentsUploading"
           >
-            <span :role="attachmentsUploading || loading || loadingInitialData ? 'status' : undefined">{{ attachmentsUploading ? '附件上传中…' : loading ? '保存中…' : loadingInitialData ? '正在读取…' : pendingCreate ? '确认上次记账结果' : offline && !editTargetId ? '保存到待同步' : '保存记录' }}</span>
+            {{ attachmentsUploading ? '附件上传中…' : loading ? '保存中…' : loadingInitialData ? '正在读取…' : pendingCreate ? '确认上次记账结果' : offline && !editTargetId ? '保存到待同步' : '保存记录' }}
           </button>
     </template>
   </AppDialog>

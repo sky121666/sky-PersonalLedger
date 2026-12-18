@@ -1,6 +1,6 @@
 import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { authApi } from '@/modules/identity'
-import { createCreationJournal, creationConflict, onCreationRejection, type CreationCommand, type PendingCreationWrite } from '@/utils/creationWriteJournal'
+import { captureCreationRejection, createCreationJournal, creationConflict, onCreationRejection, type CreationCommand, type PendingCreationWrite } from '@/utils/creationWriteJournal'
 
 export function useLendingCreationWrite() {
   const kind = 'lending'
@@ -33,6 +33,8 @@ export function useLendingCreationWrite() {
   onBeforeUnmount(() => { close(); stopRejection() })
 
   async function restore() {
+    const previousPending = pending.value
+    const rejectionWatcher = captureCreationRejection(kind, previousPending)
     close()
     const current = generation
     pending.value = null
@@ -42,6 +44,7 @@ export function useLendingCreationWrite() {
     try {
       const profile = await authApi.getProfile()
       if (generation !== current) return false
+      const missedRejection = rejectionWatcher.take(profile.id)
       const nextJournal = createCreationJournal(profile.id, kind)
       const saved = nextJournal.read()
       owner = profile.id
@@ -49,11 +52,13 @@ export function useLendingCreationWrite() {
       pending.value = saved
       ready.value = true
       if (saved) error.value = pendingMessage
+      else if (missedRejection) error.value = message(missedRejection.cause, '操作未保存，请检查内容后重新提交。')
       return true
     } catch (cause) {
       if (generation === current) error.value = message(cause, '无法确认当前用户，已暂停操作，请重新打开后重试。')
       return false
     } finally {
+      rejectionWatcher.stop()
       if (generation === current) restoring.value = false
     }
   }

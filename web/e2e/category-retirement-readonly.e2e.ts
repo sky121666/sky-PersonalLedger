@@ -28,6 +28,7 @@ for (const width of [390, 834, 1440]) for (const colorScheme of ['light', 'dark'
         return route.abort()
       } else if (path === '/auth/status') data = { initialized: true }
       else if (path === '/auth/profile') data = { id: 904, username: '分类回归' }
+      else if (path === '/accounts') data = { list: [], total_assets: 0, total_liabilities: 0, net_assets: 0 }
       else if (path === '/categories') data = { list }
       else {
         unexpected.push(`${request.method()} ${path}`)

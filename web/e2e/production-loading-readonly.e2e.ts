@@ -11,7 +11,7 @@ if (typeof base !== 'string') throw new Error('Missing build base metadata')
 const documentUrl = productionDocumentUrl(base, process.env.LEDGER_WEB_E2E_BASE_URL || 'http://127.0.0.1:4173')
 const routeSourcesInBuild = routeSources(await readFile(resolve('src/router/index.ts'), 'utf8'))
 const screens = [
-  { path: '/', source: 'src/app/workspace/HomePage.vue', title: '首页', ready: '.widget-grid' },
+  { path: '/', source: 'src/app/workspace/HomePage.vue', title: /^首页 · \d{4}年(?:[1-9]|1[0-2])月$/, ready: '.widget-grid' },
   { path: '/inventory', source: 'src/modules/inventory/pages/InventoryPage.vue', title: '物品', ready: '.inventory-row-button' },
   { path: '/transactions', source: 'src/modules/transactions/TransactionsPage.vue', title: '账单明细', ready: '.transaction-row' },
   { path: '/statistics', source: 'src/modules/statistics/pages/StatisticsPage.vue', title: '统计分析', ready: '[data-drilldown-day]' },
@@ -22,7 +22,7 @@ const routeFiles = new Set(routeSourcesInBuild.filter(name => name !== 'src/app/
 const assets = new Set(Object.values(manifest).flatMap(chunk => [chunk.file, ...(chunk.css || [])]))
 
 async function ready(page: Page, screen: typeof screens[number]) {
-  await expect(page.getByRole('heading', { name: screen.title, exact: true, level: 1 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: screen.title, exact: typeof screen.title === 'string', level: 1 })).toBeVisible()
   await expect(page.locator(screen.ready).first()).toBeVisible()
   await expect(page.locator('.ledger-workspace')).toHaveAttribute('aria-busy', 'false')
 }

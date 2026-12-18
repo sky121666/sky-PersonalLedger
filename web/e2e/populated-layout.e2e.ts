@@ -104,7 +104,7 @@ for (const width of [320, 390, 1280]) {
 }
 
 test('home distinguishes near-limit warnings and prioritizes actual overspending', async ({ page }) => {
-  let alerts = [{ name: '居住', percentage: 0 }, { name: '购物', percentage: 32 }]
+  let alerts = [{ name: '居住', status: 'near', percentage: 0 }, { name: '购物', status: 'over', percentage: 32 }]
   await page.route('**/api/v1/budgets/summary', route => route.fulfill({
     json: { code: 0, data: {
       total_amount: 10000, total_spent: 8100, percentage: 81,
@@ -114,7 +114,7 @@ test('home distinguishes near-limit warnings and prioritizes actual overspending
   await page.reload()
   await expect(page.getByText('购物超支', { exact: true })).toBeVisible()
   await expect(page.getByText('居住超支', { exact: true })).toHaveCount(0)
-  alerts = [{ name: '居住', percentage: 0 }]
+  alerts = [{ name: '居住', status: 'near', percentage: 0 }]
   await page.getByRole('button', { name: '刷新首页数据', exact: true }).click()
   await expect(page.getByText('居住接近上限', { exact: true })).toBeVisible()
   await expect(page.getByText('居住超支', { exact: true })).toHaveCount(0)
@@ -187,6 +187,7 @@ for (const width of [390, 1440]) {
       } },
     }))
     await page.goto('/#/statistics')
+    await page.getByRole('button', { name: '同看', exact: true }).click()
     const chart = page.locator('.statistics-chart-card')
     const firstDay = chart.getByText('1', { exact: true })
     const lastDay = chart.getByText('22', { exact: true })
@@ -221,6 +222,7 @@ test('category ranking orders the displayed amounts without changing the total',
     ] } },
   }))
   await page.goto('/#/statistics')
+  await page.reload()
   const housing = page.getByText('模拟居住', { exact: true })
   const food = page.getByText('模拟餐饮', { exact: true })
   const travel = page.getByText('模拟交通', { exact: true })
@@ -228,7 +230,7 @@ test('category ranking orders the displayed amounts without changing the total',
   expect((await housing.boundingBox())!.y).toBeLessThan((await food.boundingBox())!.y)
   expect((await food.boundingBox())!.y).toBeLessThan((await travel.boundingBox())!.y)
   await expect(page.getByText('共 ¥1,300.00', { exact: true })).toBeVisible()
-  await page.getByText('环形图', { exact: true }).click()
+  await page.getByText('分类环形图', { exact: true }).click()
   await expect(page.getByText('¥1,300.00', { exact: true })).toBeVisible()
 })
 
@@ -265,6 +267,7 @@ test('dense trend values stay inside the chart visible area', async ({ page }) =
     } },
   }))
   await page.goto('/#/statistics')
+  await page.getByRole('button', { name: '同看', exact: true }).click()
   await expect(page.locator('.finance-page')).not.toHaveClass(/(fade|page-continuity[^ ]*)-(enter|leave)-/)
   const chart = page.locator('.statistics-chart-card')
   for (const [label, value] of [[/^10月8日，收入/, '收入 ¥800.00'], [/^10月16日，收入/, '收入 ¥1,600.00']] as const) {
@@ -285,11 +288,16 @@ test.describe('touch statistics values', () => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.route('**/api/v1/statistics/trend*', route => route.fulfill({
       json: { code: 0, data: {
-        items: [{ date: '2026-10-10', income: 321.09, expense: 87.65, balance: 233.44 }],
-        total_income: 321.09, total_expense: 87.65,
+        items: [
+          { date: '2026-10-10', income: 321.09, expense: 87.65, balance: 233.44 },
+          { date: '2026-10-12', income: 10, expense: 5, balance: 5 },
+          { date: '2026-10-14', income: 20, expense: 8, balance: 12 },
+        ],
+        total_income: 351.09, total_expense: 100.65,
       } },
     }))
     await page.goto('/#/statistics')
+    await page.getByRole('button', { name: '同看', exact: true }).click()
     const chart = page.locator('.statistics-chart-card')
     await chart.getByRole('button', { name: /^10月10日，收入/ }).tap()
     const tip = chart.getByRole('tooltip')
