@@ -135,7 +135,7 @@ for (const width of [390, 1440]) {
       if (await chart.locator('.statistics-sparse').count()) {
         const peak = chart.locator(`[data-drilldown-day="${month}-21"]`)
         await expect(peak).toHaveAttribute('href', new RegExp(`start_date=${month}-21`))
-        await expect(chart.locator('.statistics-sparse-amount.expense').first()).toContainText(expectedExpense.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
+        await expect(chart.locator('.statistics-sparse-row', { has: page.locator(`[data-drilldown-day="${month}-21"]`) }).locator('.statistics-sparse-amount.expense')).toContainText(expectedExpense.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
       } else {
         const zero = page.locator('.statistics-trend-day').first()
         await expect(zero.locator('.statistics-bar')).toHaveCount(0)

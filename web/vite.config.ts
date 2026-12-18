@@ -56,6 +56,9 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'ui-icons', test: /[\\/]@lucide[\\/]vue[\\/]/, minShareCount: 2, priority: 110 },
+            { name: 'vue-core', test: /[\\/]node_modules[\\/](vue|@vue|vue-router|pinia)[\\/]/, minShareCount: 2, priority: 108 },
+            { name: 'ui-kit', test: /[\\/]node_modules[\\/](@nuxt[\\/]ui|reka-ui|tailwind-variants|motion-v|@vueuse)[\\/]/, minShareCount: 2, priority: 106 },
+            { name: 'data-vendor', test: /[\\/]node_modules[\\/](@tanstack|axios|zod|dayjs)[\\/]/, minShareCount: 2, priority: 104 },
             { name: 'vendor', test: /node_modules/, minShareCount: 2, priority: 100 },
             {
               name: 'ui-shared',

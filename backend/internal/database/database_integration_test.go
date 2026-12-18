@@ -34,6 +34,7 @@ func TestInitWithConfigPostgresIntegration(t *testing.T) {
 	assertAPITokenScopesRoundTrip(t, db)
 	assertTransactionImportBatchRoundTrip(t, db)
 	assertAIReportProviderRevisionRoundTrip(t, db)
+	assertInventoryV19RoundTrip(t, db)
 }
 
 func TestInitWithConfigMySQLIntegration(t *testing.T) {
@@ -57,6 +58,7 @@ func TestInitWithConfigMySQLIntegration(t *testing.T) {
 	assertAPITokenScopesRoundTrip(t, db)
 	assertTransactionImportBatchRoundTrip(t, db)
 	assertAIReportProviderRevisionRoundTrip(t, db)
+	assertInventoryV19RoundTrip(t, db)
 }
 
 func assertAIReportProviderRevisionRoundTrip(t *testing.T, db *gorm.DB) {
@@ -184,6 +186,11 @@ func assertMigratedLedgerSchema(t *testing.T, db *gorm.DB) {
 		&model.Transaction{},
 		&model.TransactionImportBatch{},
 		&model.SystemSetting{},
+		&model.InventoryCategory{},
+		&model.InventoryItem{},
+		&model.InventoryBatch{},
+		&model.DebtPlan{},
+		&model.BudgetRevision{},
 		&schemaMigration{},
 	} {
 		if !migrator.HasTable(table) {
@@ -200,10 +207,81 @@ func assertMigratedLedgerSchema(t *testing.T, db *gorm.DB) {
 		{model: &model.Reminder{}, name: "current_balance_cents"},
 		{model: &model.Lending{}, name: "principal_cents"},
 		{model: &model.AccountLog{}, name: "balance_after_cents"},
+		{model: &model.InventoryItem{}, name: "barcode"},
+		{model: &model.InventoryItem{}, name: "need_restock"},
+		{model: &model.InventoryBatch{}, name: "quantity"},
+		{model: &model.InventoryBatch{}, name: "unit"},
+		{model: &model.InventoryBatch{}, name: "opened_on"},
 	} {
 		if !migrator.HasColumn(column.model, column.name) {
 			t.Fatalf("expected integer money column %s for %T", column.name, column.model)
 		}
+	}
+}
+
+func assertInventoryV19RoundTrip(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	suffix := db.Dialector.Name()
+	catID := "inv-cat-" + suffix
+	itemID := "inv-item-" + suffix
+	batchID := "inv-batch-" + suffix
+	cleanup := func() error {
+		for _, stmt := range []struct {
+			model any
+			id    string
+		}{
+			{model: &model.InventoryBatch{}, id: batchID},
+			{model: &model.InventoryItem{}, id: itemID},
+			{model: &model.InventoryCategory{}, id: catID},
+		} {
+			if err := db.Unscoped().Where("id = ?", stmt.id).Delete(stmt.model).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := cleanup(); err != nil {
+		t.Fatalf("clear previous inventory v19 fixture: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := cleanup(); err != nil {
+			t.Errorf("clean inventory v19 fixture: %v", err)
+		}
+	})
+
+	if err := db.Create(&model.InventoryCategory{
+		ID: catID, UserID: 42, Name: "Matrix Meds", Kind: "medical", Version: 1,
+	}).Error; err != nil {
+		t.Fatalf("create inventory category: %v", err)
+	}
+	if err := db.Create(&model.InventoryItem{
+		ID: itemID, UserID: 42, Name: "Ibuprofen", Spec: "200mg",
+		Barcode: "6901234567890", NeedRestock: true, CategoryID: &catID, Version: 1,
+	}).Error; err != nil {
+		t.Fatalf("create inventory item: %v", err)
+	}
+	qty := 1.25
+	if err := db.Create(&model.InventoryBatch{
+		ID: batchID, UserID: 42, ItemID: itemID, Location: "Cabinet", Status: "active",
+		ExpiresOn: "2027-06-01", ConfirmedOn: "2026-12-01",
+		Quantity: &qty, Unit: "盒", OpenedOn: "2026-12-01", Version: 1,
+	}).Error; err != nil {
+		t.Fatalf("create inventory batch: %v", err)
+	}
+
+	var gotItem model.InventoryItem
+	if err := db.First(&gotItem, "id = ?", itemID).Error; err != nil {
+		t.Fatalf("read inventory item: %v", err)
+	}
+	if gotItem.Barcode != "6901234567890" || !gotItem.NeedRestock {
+		t.Fatalf("unexpected inventory item v19 fields: %+v", gotItem)
+	}
+	var gotBatch model.InventoryBatch
+	if err := db.First(&gotBatch, "id = ?", batchID).Error; err != nil {
+		t.Fatalf("read inventory batch: %v", err)
+	}
+	if gotBatch.Quantity == nil || *gotBatch.Quantity != 1.25 || gotBatch.Unit != "盒" || gotBatch.OpenedOn != "2026-12-01" {
+		t.Fatalf("unexpected inventory batch v19 fields: %+v", gotBatch)
 	}
 }
 
